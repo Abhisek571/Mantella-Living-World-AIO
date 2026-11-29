@@ -65,7 +65,7 @@ def part_wording():
     hooded = MD.first_person('Gerdur and the player finished having sex. Climaxes: The Player once.', 'Gerdur', 'the hooded stranger')
     check('...the hooded stranger for someone who does not know him', hooded == 'The hooded stranger and I finished having sex. '
           'The hooded stranger climaxed once.', hooded)
-    psc = CODING / 'Mantella-Living-World-OStim-Expansion' / 'Source' / 'Scripts' / 'MAE_Live.psc'
+    psc = CODING / 'OStim Expansion' / 'Source' / 'Scripts' / 'MAE_Live.psc'
     if psc.is_file():
         src = psc.read_text(encoding='utf-8')
         check('the typo is fixed at its source (whole-word literals, no lone "s")', 'line += "s"' not in src
@@ -84,7 +84,7 @@ def part_greeting():
 
 
 def part_after_scene():
-    psc = CODING / 'Mantella-Living-World-Relationships' / 'Source' / 'Scripts' / 'MRB_Ledger.psc'
+    psc = CODING / 'Relationships' / 'Source' / 'Scripts' / 'MRB_Ledger.psc'
     if not psc.is_file():
         return print('SKIP the Relationships repository is not next to this one')
     src = psc.read_text(encoding='utf-8')

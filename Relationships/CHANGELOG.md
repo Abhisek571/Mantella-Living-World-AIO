@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Relationships. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.2.2 (2026-11-24)
 
 ### Changed
 - Code cleanup of the offline check and simulation tools: long functions split into smaller steps, new tests for the Papyrus checker. No change in game behaviour.

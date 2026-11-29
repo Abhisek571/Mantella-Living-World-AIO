@@ -237,7 +237,7 @@ def part_ties(tmp):
 # --- B. a first meeting's greeting ------------------------------------------------------------------------------------------------
 def installed_gates():
     gates = {}
-    for path in SERVER.parent.parent.glob('Mantella-Living-World-*/SKSE/Plugins/MantellaSoftware/data/actions/*.json'):
+    for path in SERVER.parent.parent.glob('*/SKSE/Plugins/MantellaSoftware/data/actions/*.json'):
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):

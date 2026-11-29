@@ -7,10 +7,11 @@ So every key must be read with exactly one getter, the one that matches the type
     when it was 0" fallback that crashed Trade);
   - an argument an action file declares is read only with the getter of its declared type
     (integer -> getInt, number -> getFloat, string -> getString, boolean -> getBool, array of strings -> getStringArray).
-usage: py -3 tools/check_action_getters.py <repo> [<repo> ...]   (default: every Mantella-Living-World-* next to the Hub)
+usage: py -3 tools/check_action_getters.py <repo> [<repo> ...]   (default: every * next to the Hub)
 Exit code 1 when any check fails.
 """
 import glob
+from pathlib import Path
 import json
 import os
 import re
@@ -29,7 +30,8 @@ def declared_types(repo):
     types = {}
     for path in glob.glob(os.path.join(repo, 'SKSE', 'Plugins', 'MantellaSoftware', 'data', 'actions', '*.json')):
         try:
-            data = json.load(open(path, encoding='utf-8'))
+            with open(path, encoding='utf-8') as f:
+                data = json.load(f)
         except Exception:
             continue
         for name, spec in (data.get('parameters') or {}).items():
@@ -84,13 +86,13 @@ def check_repo(repo):
     declared = declared_types(repo)
     found = []
     for path in sorted(glob.glob(os.path.join(repo, 'Source', 'Scripts', '*.psc'))):
-        found += problems_in(open(path, encoding='utf-8', errors='replace').read(), declared, os.path.basename(path) + ' ')
+        found += problems_in(Path(path).read_text(encoding='utf-8', errors='replace'), declared, os.path.basename(path) + ' ')
     return found
 
 
 def main(argv):
     repos = argv or sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '..',
-                                                  'Mantella-Living-World-*')))
+                                                  '*')))
     bad = 0
     for repo in repos:
         if not os.path.isdir(os.path.join(repo, 'Source', 'Scripts')):

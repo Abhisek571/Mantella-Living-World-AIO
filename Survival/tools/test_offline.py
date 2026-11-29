@@ -1,10 +1,10 @@
 """Offline checks for the Survival module, no game needed: the action files, the settings file, and that the fact
 strings the scripts write parse with the Hub's own reader (lw_state.game_facts). Run from the project root:
     py -3 tools/test_offline.py"""
-import functools, glob, json, os, re, sys
+import functools, glob, json, os, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HUB = os.path.join(os.path.dirname(ROOT), 'Mantella-Living-World-Hub', 'server')
+HUB = os.path.join(os.path.dirname(ROOT), 'Integration Hub', 'server')
 ACTIONS_DIR = 'SKSE/Plugins/MantellaSoftware/data/actions'
 fails = 0
 
@@ -99,6 +99,26 @@ check('no warning in beast form or while movement is disabled',
       'MLWS_Util.InBeastForm(PlayerRef) || !Game.IsMovementControlsEnabled()' in condition_src)
 check('the vampire races have a warm homeland',
       all(i in condition_src for i in ('0x08883A', '0x08883D', '0x088840', '0x088844', '0x088845', '0x088846', '0x088884')))
+
+def file_bytes(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+# make_records.py writes exactly the shipped files: run it in an empty folder and compare every output byte for byte
+# (the repo stores LF; a checkout with core.autocrlf may have added CRs to the shipped copy).
+with tempfile.TemporaryDirectory() as out:
+    run = subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'tools', 'make_records.py')], cwd=out,
+                         capture_output=True, text=True, timeout=60)
+    check('make_records.py runs', run.returncode == 0)
+    generated = sorted(os.path.relpath(os.path.join(parent, name), out) for parent, _, files in os.walk(out) for name in files)
+    check('make_records.py writes files', bool(generated))
+    for rel in generated:
+        shipped = os.path.join(ROOT, rel)
+        check(f'make_records.py output {rel} is shipped with the same bytes', os.path.isfile(shipped)
+              and file_bytes(os.path.join(out, rel)) == file_bytes(shipped).replace(b'\r\n', b'\n'))
+    check('every shipped action file comes from make_records.py',
+          all(os.path.relpath(p, ROOT) in generated for p in actions))
 
 sys.path.insert(0, HUB)
 try:

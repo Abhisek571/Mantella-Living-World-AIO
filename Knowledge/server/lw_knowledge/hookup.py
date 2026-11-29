@@ -464,8 +464,18 @@ def _player_line(ctx) -> str:
         content = message.get('content')
         if isinstance(content, list):
             content = ' '.join(p.get('text', '') for p in content if isinstance(p, dict) and p.get('type') == 'text')
-        return re.sub(r'\([^)]*\)', ' ', content or '').strip()
+        return _without_events(content)
     return ''
+
+
+def _without_events(text) -> str:
+    """The player's words without the bracketed event lines Mantella puts before them, nested ones too: a one-level
+    strip of "(Characters nearby (from nearest to furthest): Diego, Pedro)" left the bystanders' names to look up as if
+    the player had asked about them."""
+    text = str(text or '')
+    for _ in range(3):
+        text = re.sub(r'\([^()]*\)', ' ', text)
+    return ' '.join(text.split())
 
 
 class _NpcSent:

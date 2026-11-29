@@ -280,7 +280,7 @@ def all_sources(mo2, profile):
         p = os.path.join(mo2, 'mods', m, 'Scripts', 'Source', 'MantellaInterface.psc')
         if os.path.exists(p):
             iface = p; break
-    modules = [p for p in glob.glob(os.path.join(CODING, 'Mantella-Living-World-*', 'Source', 'Scripts', '*.psc'))]
+    modules = [p for p in glob.glob(os.path.join(CODING, '*', 'Source', 'Scripts', '*.psc'))]
     return mantella, iface, modules
 
 
@@ -351,7 +351,7 @@ def check_events(mo2, profile):
 
 def check_storageutil():
     print('== StorageUtil keys shared with other scripts')
-    modules = glob.glob(os.path.join(CODING, 'Mantella-Living-World-*', 'Source', 'Scripts', '*.psc'))
+    modules = glob.glob(os.path.join(CODING, '*', 'Source', 'Scripts', '*.psc'))
     consts = {}
     for p in modules:
         consts.update(constants(strip_comments(read(p))))
@@ -387,7 +387,7 @@ def check_storageutil():
 
 def check_forms():
     print('== GetFormFromFile targets and filled properties')
-    yamls = glob.glob(os.path.join(CODING, 'Mantella-Living-World-*', 'esp', '**', '*.yaml'), recursive=True)
+    yamls = glob.glob(os.path.join(CODING, '*', 'esp', '**', '*.yaml'), recursive=True)
     records = {}
     for y in yamls:
         txt = read(y)

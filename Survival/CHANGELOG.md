@@ -2,7 +2,11 @@
 
 Every change to Mantella Living World - Survival. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.0.2 (2026-11-24)
+
+### Fixed
+- A follower who sleeps in a bed on their own (at an inn, at home) now counts as rested, not only when they sleep beside the player. Followers no longer complain that they have not slept in weeks after a night in bed.
+- Days a follower spent away from the party no longer count as days without sleep; existing saves start fresh.
 
 ### Changed
 - Code cleanup of the offline tools: shared file readers, fewer repeated reads. No change in game behaviour.

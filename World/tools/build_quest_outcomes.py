@@ -14,7 +14,7 @@ ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, 'SKSE', 'Plugins', 'StorageUtilData', 'MantellaLivingWorld', 'quest_outcomes.json')
 # Local folders: the environment (MLW_MO2, MLW_GAME) or the untracked tools/local-paths.json of the Integration Hub
 # repository ({"mo2": "<Mod Organizer 2 instance>", "game": "<Skyrim Special Edition folder>"}).
-HUB_LOCAL_PATHS = os.path.join(os.path.dirname(ROOT), 'Mantella-Living-World-Hub', 'tools', 'local-paths.json')
+HUB_LOCAL_PATHS = os.path.join(os.path.dirname(ROOT), 'Integration Hub', 'tools', 'local-paths.json')
 
 
 def _local(key, env):

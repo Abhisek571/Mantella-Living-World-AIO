@@ -107,8 +107,9 @@ Function WriteNear(string asNames)
 EndFunction
 
 Event OnMenuOpen(string asMenuName)
-	; Mantella's text box: the line typed there goes out without the far child; nothing when no talk is watched
-	If asMenuName == "CustomMenu" && watchTick > 0.0
+	; Mantella's text box: the line typed there goes out without the far child, and a talk the watch missed is watched
+	; from now on (live test 19: no join event had started it); nothing when the player is in no talk
+	If asMenuName == "CustomMenu" && (watchTick > 0.0 || MAE_Text.PlayerInTalk())
 		CheckChildren()
 	EndIf
 EndEvent
@@ -228,7 +229,7 @@ Event OnSexNpcAdvanced(Form akSpeaker, Form akConversation, int aiArguments)
 			Log("SKIPPED|already in a scene")
 			Return
 		EndIf
-		Log("FAILED|QuickStart")
+		MAE_Text.LogStartFailure(actors, "NPC|", MAE_TestMode.GetValueInt() == 1)
 		Positions.AddMantellaEvent("The scene could not start, so " + source.GetDisplayName() + " and " + target.GetDisplayName() + " carry on as they were.")
 	Else
 		Log("SEX NPC|" + source.GetDisplayName() + "|" + target.GetDisplayName())

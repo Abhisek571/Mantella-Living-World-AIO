@@ -2,7 +2,10 @@
 
 Every change to Mantella Living World - Knowledge. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.1.2 (2026-11-24)
+
+### Fixed
+- Lore lookups read only what the player said: names in Mantella's list of nearby people are no longer looked up as if the player had asked about them, so an NPC no longer volunteers "I know nothing about Pedro".
 
 ### Changed
 - Code cleanup: long functions split into smaller steps, condition checks in a lookup table, files closed after reading, more tests. No change in game behaviour.

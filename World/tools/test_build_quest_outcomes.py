@@ -14,9 +14,10 @@ def fake_qjo(entries, types=None):
     os.makedirs(os.path.join(quests, 'categories'))
     data = {'Skyrim.esm': {q: dict({'location': loc}, **({'type': types[q]} if types and q in types else {}))
                            for q, loc in entries.items()}}
-    json.dump(data, open(os.path.join(quests, 'skyrim.json'), 'w', encoding='utf-8'))
-    json.dump({'main': [1, 10, 11, 13], 'faction': [2, 3, 4, 5, 9, 12]},
-              open(os.path.join(quests, 'categories', 'mapping.json'), 'w', encoding='utf-8'))
+    with open(os.path.join(quests, 'skyrim.json'), 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+    with open(os.path.join(quests, 'categories', 'mapping.json'), 'w', encoding='utf-8') as f:
+        json.dump({'main': [1, 10, 11, 13], 'faction': [2, 3, 4, 5, 9, 12]}, f)
     return root
 
 
@@ -160,7 +161,8 @@ def test_qjo_hold_never_widens_audience():
 def test_write_is_valid_json():
     out = os.path.join(tempfile.mkdtemp(), 'quest_outcomes.json')
     B.write(built(), out)
-    data = json.load(open(out, encoding='utf-8'))
+    with open(out, encoding='utf-8') as f:
+        data = json.load(f)
     assert data['rows'] and data['version'] == 1
 
 

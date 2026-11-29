@@ -55,11 +55,11 @@ def part_backend(tmp):
               re.match(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}$', rows[0][0]), rows[0][0])
         from living_world import ui_overrides
         said = ui_overrides.set_speed_testing(True, True, str(tmp / 'settings.json'))
-        perf = json.load(open(tmp / stage_timing.PERF, encoding='utf-8'))
+        perf = json.loads(Path(tmp / stage_timing.PERF).read_text(encoding='utf-8'))
         check('the Settings page switches write perf.json for the game side', perf == {'int': {'timing': 1, 'prepare': 1}}
               and settings.load(str(tmp / 'settings.json'))['prepare_npc_data'] is True and 'next NPC' in said, (perf, said))
         ui_overrides.set_speed_testing(False, False, str(tmp / 'settings.json'))
-        check('...and back off', json.load(open(tmp / stage_timing.PERF, encoding='utf-8')) == {'int': {'timing': 0, 'prepare': 0}}
+        check('...and back off', json.loads(Path(tmp / stage_timing.PERF).read_text(encoding='utf-8')) == {'int': {'timing': 0, 'prepare': 0}}
               and not stage_timing._state['on'])
     finally:
         lw_state.DATA_DIR = old
@@ -226,11 +226,11 @@ def part_game():
           'If StorageUtil.GetIntValue(None, "MLW_TimingOn", 0) == 1' in _func(timing, 'Function Mark(')
           and 'timing_game.csv' in timing and 'timing_talk.json' in timing and 'MLW_Timing.NewTalk("talk_key")' in channel
           and 'MLW_Timing.Mark("hub", "started_request_sent")' in channel)
-    handlers = [('Mantella-Living-World-World', 'MLWW_Meetings', 'OnNpcAdded'), ('Mantella-Living-World-World', 'MLWW_Trade', 'OnTalkStarted'),
-                ('Mantella-Living-World-Relationships', 'MRB_MARAS', 'OnNpcAdded'), ('Mantella-Living-World-OStim-Expansion', 'MAE_Live', 'OnNpcAdded'),
-                ('Mantella-Living-World-Followers', 'MLWF_Main', 'OnNpcAdded'), ('Mantella-Living-World-Knowledge', 'MLWK_Checks', 'OnNpcAdded'),
-                ('Mantella-Living-World-Missives', 'MLWM_Jobs', 'OnNpcAdded'), ('Mantella-Living-World-Survival', 'MLWS_Facts', 'OnNpcAdded'),
-                ('Mantella-Living-World-Arousal', 'MantellaOSLA_Main', 'OnMantellaStarted')]
+    handlers = [('World', 'MLWW_Meetings', 'OnNpcAdded'), ('World', 'MLWW_Trade', 'OnTalkStarted'),
+                ('Relationships', 'MRB_MARAS', 'OnNpcAdded'), ('OStim Expansion', 'MAE_Live', 'OnNpcAdded'),
+                ('Followers', 'MLWF_Main', 'OnNpcAdded'), ('Knowledge', 'MLWK_Checks', 'OnNpcAdded'),
+                ('Missives', 'MLWM_Jobs', 'OnNpcAdded'), ('Survival', 'MLWS_Facts', 'OnNpcAdded'),
+                ('Arousal', 'MantellaOSLA_Main', 'OnMantellaStarted')]
     missing = []
     for repo, script, event in handlers:
         path = CODING / repo / 'Source' / 'Scripts' / f'{script}.psc'

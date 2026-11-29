@@ -15,7 +15,7 @@ import tempfile
 
 HUB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HUB, 'server'))
-KNOWLEDGE = os.path.join(os.path.dirname(HUB), 'Mantella-Living-World-Knowledge', 'data')
+KNOWLEDGE = os.path.join(os.path.dirname(HUB), 'Knowledge', 'data')
 if os.path.isdir(KNOWLEDGE):
     os.environ.setdefault('LW_KNOWLEDGE_DATA', KNOWLEDGE)
 

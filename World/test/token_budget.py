@@ -8,20 +8,21 @@ Fails when the worst case is above LIMIT tokens.
 usage: py -3 test/token_budget.py [--player-name-length N]
 """
 import argparse
+from pathlib import Path
 import ast
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-HUB = os.path.join(os.path.dirname(ROOT), 'Mantella-Living-World-Hub', 'server')
+HUB = os.path.join(os.path.dirname(ROOT), 'Integration Hub', 'server')
 sys.path.insert(0, HERE)
 sys.path.insert(0, HUB)
 from simulate_events import facts_of  # noqa: E402
 from living_world import lw_state, memory  # noqa: E402
 
 LIMIT = 125  # about 120
-FACTS = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Facts.psc'), encoding='utf-8').read()
+FACTS = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Facts.psc')).read_text(encoding='utf-8')
 FOLLOWER = 1
 
 
@@ -66,7 +67,7 @@ def main():
     fails = 0
 
     # The port must say what MLWW_Facts.psc says: every fixed text piece of the port is in the script.
-    tree = ast.parse(open(os.path.join(HERE, 'simulate_events.py'), encoding='utf-8').read())
+    tree = ast.parse(Path(os.path.join(HERE, 'simulate_events.py')).read_text(encoding='utf-8'))
     port = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'facts_of')
     pieces = {n.value.strip(' ,:') for n in ast.walk(port) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
     pieces = {p for p in pieces if len(p) > 4 and not p.startswith(('MLWW_', 'fact_')) and '|' not in p}

@@ -27,6 +27,13 @@ check('speakers and player ignored', not asked_before.topics('Camilla, tell Play
 check("Mantella's instruction words ignored", not asked_before.topics('Greet them. Ensure you Respond in character, Keep it short.', exclude=set()),
       asked_before.topics('Greet them. Ensure you Respond in character, Keep it short.', exclude=set()))
 check('parenthesized events ignored', not asked_before.topics('Hi. (The location is now Riverwood.)', exclude=set()))
+# Mantella's nearby list nests brackets; the bystanders' names are no topic the player brought up
+nearby = '(Characters nearby (from nearest to furthest): Diego, Pedro) Hi Juan, how is your day going?'
+t = asked_before.topics(nearby, exclude={'Juan', 'Player'})
+check('nested nearby event ignored', 'Diego' not in t and 'Pedro' not in t, t)
+check('player words still read after the event', asked_before.topics(nearby + ' Where is Lydia?', exclude={'Juan', 'Player'}) == ['Lydia'],
+      asked_before.topics(nearby + ' Where is Lydia?', exclude={'Juan', 'Player'}))
+check('a name the player says is still a topic', 'Pedro' in asked_before.topics('(Characters nearby (from nearest to furthest): Diego, Pedro) What about Pedro?', exclude={'Juan'}))
 
 with tempfile.TemporaryDirectory() as tmp:
     store = memory.MemoryStore(str(Path(tmp) / 'conversations'), 'Player1')

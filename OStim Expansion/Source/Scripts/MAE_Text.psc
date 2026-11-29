@@ -41,6 +41,49 @@ bool Function CannotConsent(Actor akActor) Global
 			|| PO3_SKSEFunctions.GetActorKnockState(akActor) != 0 || akActor.IsInCombat() || akActor.IsOnMount() || OActor.IsInOStim(akActor)
 EndFunction
 
+; Why OStim may have refused to start a scene with these actors (OThread.QuickStart gave -1), for the logs. With the
+; player in the list OStim refuses only an actor that is disabled, deleted, a child, dead, of a race it has no actor
+; type for, already in one of its threads, not loaded, or listed twice (OStim Standalone ThreadStarter / Core
+; isEligible), and it writes nothing to OStim.log then. Live test 19: QuickStart failed twice for one NPC with nothing
+; in OStim.log while another NPC started every time: this names OStim's own verdict for each actor (VerifyActors) and
+; what each was doing. Built only when a start failed; nothing is kept.
+string Function StartFailure(Actor[] akActors) Global
+	string line = "VerifyActors=" + OActor.VerifyActors(akActors) + " threads=" + OThread.GetThreadCount() + " playerThread=" + OThread.IsRunning(0)
+	int i = 0
+	While i < akActors.Length
+		line += "|" + ActorStartState(akActors[i])
+		i += 1
+	EndWhile
+	Return line
+EndFunction
+
+string Function ActorStartState(Actor akActor) Global
+	If !akActor
+		Return "(none)"
+	EndIf
+	Actor[] one = new Actor[1]
+	one[0] = akActor
+	string raceId = "none"
+	Race actorRace = akActor.GetRace()
+	If actorRace
+		raceId = MiscUtil.GetRaceEditorID(actorRace)
+	EndIf
+	Return akActor.GetDisplayName() + ": eligible=" + OActor.VerifyActors(one) + " loaded=" + akActor.Is3DLoaded() + " child=" + IsChildActor(akActor) 		+ " dead=" + akActor.IsDead() + " disabled=" + akActor.IsDisabled() + " inOStim=" + OActor.IsInOStim(akActor) + " thread=" + OActor.GetThreadID(akActor) 		+ " race=" + raceId + " mounted=" + akActor.IsOnMount() + " combat=" + akActor.IsInCombat() + " sit=" + akActor.GetSitState() 		+ " sleep=" + akActor.GetSleepState() + " furniture=" + (akActor.GetFurnitureReference() != None)
+EndFunction
+
+; A refused scene start: the reasons go to the test log (test mode) and the Integration Hub's debug log (its Debug log
+; setting), so a live test can read them without test mode's dry runs.
+Function LogStartFailure(Actor[] akActors, string asTestPrefix, bool abTestMode) Global
+	string why = StartFailure(akActors)
+	If abTestMode
+		TestLog(asTestPrefix + "FAILED|QuickStart|" + why)
+	EndIf
+	MLW_Hub hub = Game.GetFormFromFile(0x000820, "Mantella Living World - Integration Hub.esp") as MLW_Hub
+	If hub
+		hub.Log("ostim", "OStim refused the scene start: " + why)
+	EndIf
+EndFunction
+
 ; The player can agree: not fighting, not riding, and not a werewolf or a vampire lord.
 bool Function PlayerCanConsent() Global
 	Actor player = Game.GetPlayer()
@@ -201,6 +244,104 @@ Function WaitAfterScene() Global
 	float left = 5.0 - SecondsSinceSceneEnd()
 	If left > 0.0
 		Utility.Wait(left)
+	EndIf
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Climax guard
+; ---------------------------------------------------------------------------
+; OStim 7.5.1 can crash (OStim.dll, ThreadActor::incrementStatFaction from loopClimax) when a thread is stopped or
+; warped while it works through a climax. Every stop and warp from this mod waits while ClimaxBusy is true.
+
+; Seconds after a climax event that count as busy: OStim's climax scene and its stat updates come around it.
+float Function ClimaxHoldSeconds() Global
+	Return 8.0
+EndFunction
+
+; The longest any stop or warp waits for the climax to pass (a climax stalled by another mod must not freeze us).
+float Function ClimaxWaitLimit() Global
+	Return 15.0
+EndFunction
+
+string Function KeyClimaxAt(int aiThreadID) Global
+	Return "MAE_ClimaxAt" + aiThreadID
+EndFunction
+
+; Called on every ostim_actor_orgasm.
+Function MarkClimax(int aiThreadID) Global
+	StorageUtil.SetFloatValue(None, KeyClimaxAt(aiThreadID), Utility.GetCurrentRealTime())
+EndFunction
+
+; True while OStim may be in a climax in this thread: just after a climax event, in a transition scene (OStim's
+; climax scenes are transitions), or with anyone at full excitement (about to climax).
+bool Function ClimaxBusy(int aiThreadID) Global
+	If aiThreadID < 0 || !OThread.IsRunning(aiThreadID)
+		Return false
+	EndIf
+	; A stamp from an earlier launch is ahead of now (real time restarts at 0) and does not count.
+	float since = Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(None, KeyClimaxAt(aiThreadID), -1000.0)
+	If since >= 0.0 && since < ClimaxHoldSeconds()
+		Return true
+	EndIf
+	string sceneID = OThread.GetScene(aiThreadID)
+	If sceneID != "" && OMetadata.IsTransition(sceneID)
+		Return true
+	EndIf
+	Actor[] actors = OThread.GetActors(aiThreadID)
+	int i = 0
+	While i < actors.Length
+		If actors[i] && OActor.GetExcitement(actors[i]) >= 99.0
+			Return true
+		EndIf
+		i += 1
+	EndWhile
+	Return false
+EndFunction
+
+; Waits (at most ClimaxWaitLimit) until no climax is going on in the thread. True if the thread still runs after.
+bool Function WaitForClimax(int aiThreadID) Global
+	float startAt = Utility.GetCurrentRealTime()
+	float giveUpAt = startAt + ClimaxWaitLimit()
+	bool waited = false
+	While ClimaxBusy(aiThreadID) && Utility.GetCurrentRealTime() < giveUpAt
+		waited = true
+		Utility.Wait(0.5)
+	EndWhile
+	If waited
+		GuardLog("waited " + (Utility.GetCurrentRealTime() - startAt) + " s for a climax in thread " + aiThreadID)
+	EndIf
+	Return aiThreadID >= 0 && OThread.IsRunning(aiThreadID)
+EndFunction
+
+; A stop asked for this thread (MAE_Affection.StopThread marks it before it waits out a climax): no warp may race it.
+string Function KeyStopAsked(int aiThreadID) Global
+	Return "MAE_StopAsked" + aiThreadID
+EndFunction
+
+Function MarkStopAsked(int aiThreadID) Global
+	StorageUtil.SetFloatValue(None, KeyStopAsked(aiThreadID), Utility.GetCurrentRealTime())
+EndFunction
+
+Function ClearStopAsked(int aiThreadID) Global
+	StorageUtil.UnsetFloatValue(None, KeyStopAsked(aiThreadID))
+EndFunction
+
+; True for the whole wait of a stop and a few seconds after (OStim ends a thread a moment after Stop).
+bool Function StopAsked(int aiThreadID) Global
+	float since = Utility.GetCurrentRealTime() - StorageUtil.GetFloatValue(None, KeyStopAsked(aiThreadID), -1000.0)
+	Return since >= 0.0 && since < ClimaxWaitLimit() + 5.0
+EndFunction
+
+; Checked right before a warp: the thread runs, no climax is going on, and no stop was asked for it.
+bool Function CanWarp(int aiThreadID) Global
+	Return aiThreadID >= 0 && OThread.IsRunning(aiThreadID) && !ClimaxBusy(aiThreadID) && !StopAsked(aiThreadID)
+EndFunction
+
+; The Hub's debug log (only while it is on): when a stop or warp waited for a climax.
+Function GuardLog(string asText) Global
+	MLW_Hub hub = Game.GetFormFromFile(0x000820, "Mantella Living World - Integration Hub.esp") as MLW_Hub
+	If hub
+		hub.Log("ostim", "climax guard: " + asText)
 	EndIf
 EndFunction
 

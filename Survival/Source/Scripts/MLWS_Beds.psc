@@ -10,6 +10,13 @@ float Property SIT_WINDOW = 0.02 AutoReadOnly   ; half an hour of game time
 float Property SHARE_RADIUS = 4096.0 AutoReadOnly
 float Property MIN_HOURS = 0.25 AutoReadOnly
 int Property REAL_BED_KIND = 3 AutoReadOnly
+float Property REST_POLL_HOURS = 1.0 AutoReadOnly     ; game hours between looks for party members asleep on their own
+float Property LOADED_RADIUS = 100000.0 AutoReadOnly  ; any party member loaded near the player
+float Property AWAY_DAYS = 2.0 AutoReadOnly           ; a longer gap with the party: they slept wherever they were
+int Property ASLEEP = 3 AutoReadOnly                  ; GetSleepState(): asleep
+string Property KEY_ASLEEP_FROM = "MLWS_AsleepFrom" AutoReadOnly
+string Property KEY_WITH_PARTY_AT = "MLWS_WithPartyAt" AutoReadOnly
+string Property KEY_BACK_AT = "MLWS_BackAt" AutoReadOnly
 
 ObjectReference lastSat
 float lastSatAt = -1.0
@@ -20,6 +27,74 @@ Actor[] sharers
 
 bool Function WantsSleep()
 	Return true
+EndFunction
+
+Function Register()
+	RegisterForSingleUpdateGameTime(REST_POLL_HOURS)
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Party members' own sleep: a follower who goes to bed on their own (sandboxing at an inn or at home) slept too, not
+; only when the player sleeps beside them.
+; ---------------------------------------------------------------------------
+
+Event OnUpdateGameTime()
+	CheckPartyRest(Utility.GetCurrentGameTime())
+	RegisterForSingleUpdateGameTime(REST_POLL_HOURS)
+EndEvent
+
+Function CheckPartyRest(float afNow)
+	Actor[] party = MLWS_Native.PartyNear(LOADED_RADIUS)
+	int i = 0
+	While party && i < party.Length
+		If party[i]
+			NoteRest(party[i], afNow)
+		EndIf
+		i += 1
+	EndWhile
+EndFunction
+
+Function NoteRest(Actor akWho, float afNow)
+	ReturnFromAway(akWho, afNow)
+	If akWho.GetSleepState() != ASLEEP
+		StorageUtil.UnsetFloatValue(akWho, KEY_ASLEEP_FROM)
+		Return
+	EndIf
+	; first seen asleep: they may have lain down up to one look earlier
+	If !StorageUtil.HasFloatValue(akWho, KEY_ASLEEP_FROM)
+		StorageUtil.SetFloatValue(akWho, KEY_ASLEEP_FROM, afNow - REST_POLL_HOURS / 24.0)
+	EndIf
+	float hours = (afNow - StorageUtil.GetFloatValue(akWho, KEY_ASLEEP_FROM)) * 24.0
+	Location here = akWho.GetCurrentLocation()
+	string place = ""
+	If here
+		place = here.GetName()
+	EndIf
+	Apply(akWho, KindOf(akWho.GetFurnitureReference(), here), place, hours, afNow)
+EndFunction
+
+; Back with the party after days apart (or first looked at, as in a save from before this check): the days away are no
+; days without sleep, so the sleep clock starts again here. Only the clock: no bed is made up.
+Function ReturnFromAway(Actor akWho, float afNow)
+	bool known = StorageUtil.HasFloatValue(akWho, KEY_WITH_PARTY_AT)
+	float lastWith = StorageUtil.GetFloatValue(akWho, KEY_WITH_PARTY_AT, afNow)
+	StorageUtil.SetFloatValue(akWho, KEY_WITH_PARTY_AT, afNow)
+	If !known || afNow - lastWith > AWAY_DAYS
+		StorageUtil.SetFloatValue(akWho, KEY_BACK_AT, afNow)
+	EndIf
+EndFunction
+
+; Whole days without sleep: since the last bed, or since coming back to the party if that was later.
+int Function DaysAwake(Actor akWho, float afNow)
+	int sinceBed = MLWS_Util.DaysSince(akWho, "MLWS_BedAt", afNow)
+	If !StorageUtil.HasFloatValue(akWho, KEY_BACK_AT)
+		Return sinceBed
+	EndIf
+	int sinceBack = (afNow - StorageUtil.GetFloatValue(akWho, KEY_BACK_AT)) as int
+	If sinceBack < sinceBed
+		Return sinceBack
+	EndIf
+	Return sinceBed
 EndFunction
 
 Function Sat(ObjectReference akFurniture)
@@ -183,7 +258,7 @@ Function WriteFacts(Actor akNpc, string asPath, bool abParty, float afNow, bool 
 		MLWS_Util.ClearFact(asPath, "fact_surv_road")
 	EndIf
 
-	int awake = MLWS_Util.DaysSince(akNpc, "MLWS_BedAt", afNow)
+	int awake = DaysAwake(akNpc, afNow)
 	int most = MLWS_Util.SettingInt("follower_hungry_max", 7)  ; days apart from the party count too, so capped like food
 	If awake > most && awake >= 2
 		MLWS_Util.SetNowFact(asPath, "fact_surv_rest", today, 3, "You have not slept in over " + most + " days.")

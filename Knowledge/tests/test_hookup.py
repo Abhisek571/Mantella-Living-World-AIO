@@ -14,6 +14,10 @@ from lw_knowledge import hookup as H  # noqa: E402
 from lw_knowledge import knows as N  # noqa: E402
 from lw_knowledge import lore as L  # noqa: E402
 
+# data/lore.sqlite is a build output (tools/build_lore.py, git-ignored): the lore and secret tests need it
+HAS_DB = os.path.exists(L.default_db_path())
+NO_DB = "data/lore.sqlite not built (tools/build_lore.py)"
+
 
 class FakeApi:
     def __init__(self):
@@ -302,6 +306,7 @@ class Hookup(unittest.TestCase):
         finally:
             H.HUB_SETTINGS = old
 
+    @unittest.skipUnless(HAS_DB, NO_DB)
     def test_group_talk_marks_secrets(self):
         # FAC-6: with two NPCs in the talk, the secret says the others must not hear it
         conversation(self.tmp.name, [("Camilla Valerius", "01347B"), ("Serana", "002B6C")])
@@ -311,6 +316,7 @@ class Hookup(unittest.TestCase):
         parts = H.system_parts({"background": "Bio."}, {})
         self.assertIn("- Secret: ", parts.get("knows", ""))
 
+    @unittest.skipUnless(HAS_DB, NO_DB)
     def test_lore_line_for_a_named_place(self):
         conversation(self.tmp.name, [("Camilla Valerius", "01347B")])
         text = H.extra_user_text(user("What do you know about Bleak Falls Barrow?"))
@@ -321,6 +327,7 @@ class Hookup(unittest.TestCase):
         conversation(self.tmp.name, [("Camilla Valerius", "01347B")])
         self.assertEqual(H.extra_user_text(user("Nice weather today.")), "")
 
+    @unittest.skipUnless(HAS_DB, NO_DB)
     def test_same_fact_not_repeated_in_one_talk(self):
         conversation(self.tmp.name, [("Camilla Valerius", "01347B")])
         first = H.extra_user_text(user("What do you know about Bleak Falls Barrow?"))
@@ -333,6 +340,7 @@ class Hookup(unittest.TestCase):
         self.assertEqual(H.extra_user_text(user("(Player walked past Bleak Falls Barrow.) Hello.")), "")
 
     # production call shape: the Hub's 6-digit base id with the npc file's name, no race
+    @unittest.skipUnless(HAS_DB, NO_DB)
     def test_namesake_mod_npc_gets_no_profile_or_secret(self):
         # KNOW-1: a mod's "Astrid" (another base record) never gets vanilla Astrid's profile, knowledge or secret
         conversation(self.tmp.name, [("Astrid", "80F123")])
@@ -357,6 +365,7 @@ class Hookup(unittest.TestCase):
         self.assertFalse(H.K.same_base("01BDB4", "80F123"))
         self.assertFalse(H.K.same_base("", "01BDB4"))
 
+    @unittest.skipUnless(HAS_DB, NO_DB)
     def test_each_speaker_gets_their_own_lore(self):
         # KNOW-4: the second NPC is not left with the first one's leftovers
         conversation(self.tmp.name, [("Camilla Valerius", "01347B"), ("Alvor", "013475")])

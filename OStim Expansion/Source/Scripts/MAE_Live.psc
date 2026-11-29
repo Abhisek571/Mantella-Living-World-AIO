@@ -26,6 +26,13 @@ string Property EVENT_TURN = "mantella_event_turn" AutoReadOnly
 
 ; Set from Mantella's own HTTP replies: true while Mantella waits for the player.
 bool awaitingPlayer = false
+; Mantella's replies that were not "waiting for the player" (an NPC line or action), counted: an end line queued while
+; Mantella waited for the player and followed by one went out with the player's own line.
+int npcReplies = 0
+; The scene's end line waits this long (real seconds) for Mantella to wait for the player and stop talking before its
+; turn is asked for; past it the line goes with the player's next line, as before.
+float Property END_TURN_WAIT = 30.0 AutoReadOnly
+float Property END_TURN_POLL = 0.5 AutoReadOnly
 float lastTurnTime = -1000.0
 string lastActs = ""
 ; Position changes come fast; only report one every SCENE_LINE_GAP seconds.
@@ -82,6 +89,7 @@ Function Register()
 	RegisterForModEvent("ostim_prestart", "OnPreStart")
 	RegisterForModEvent("MLW_ReportRequest", "OnReportRequest")
 	RegisterForModEvent("MantellaConversation_NPC_Added", "OnNpcAdded")
+	RegisterForModEvent("MAE_SceneEndLine", "OnSceneEndLine")
 	RegisterForMenu("Loading Menu")
 EndFunction
 
@@ -192,6 +200,14 @@ EndEvent
 
 ; A save quit mid-scene comes back quiet: end it once the player is not in a scene.
 Event OnMenuClose(string asMenuName)
+	; Registrations added after a save was made reach it here: live test 19 loaded a save from before this script listened
+	; for MantellaConversation_NPC_Added, so OnNpcAdded never ran and the child watch never started. A talk running
+	; after the load is watched at once.
+	Register()
+	MAE_Npc children = Game.GetFormFromFile(0x000827, "Mantella Living World - OStim Expansion.esp") as MAE_Npc
+	If children
+		children.Watch()
+	EndIf
 	If OActor.IsInOStim(PlayerRef)
 		Return
 	EndIf
@@ -242,7 +258,11 @@ Function TestLog(string asLine)
 EndFunction
 
 Event OnMantellaReply(int aiHandle)
-	awaitingPlayer = SKSE_HTTP.getString(aiHandle, "mantella_reply_type", "") == "mantella_player_talk"
+	string replyType = SKSE_HTTP.getString(aiHandle, "mantella_reply_type", "")
+	awaitingPlayer = replyType == "mantella_player_talk"
+	If replyType != "" && !awaitingPlayer
+		npcReplies += 1
+	EndIf
 EndEvent
 
 Event OnConversationEnded()
@@ -312,6 +332,7 @@ EndEvent
 
 Event OnOrgasm(string asEventName, string asSceneID, float afThreadID, Form akSender)
 	int threadID = afThreadID as int
+	MAE_Text.MarkClimax(threadID)
 	string partners = Partners(threadID)
 	If partners == ""
 		DropChildScene(threadID)
@@ -585,7 +606,7 @@ Function SendSummary()
 	EndIf
 	; told at once with a turn of its own when Mantella waits for the player (live test 18: it only went out with the
 	; player's next line, behind the scene's out-of-date lines, which the Hub now drops)
-	SendLine(line, 0.0)
+	SendEndLine(line)
 EndFunction
 
 ; True when nobody in the scene climaxed.
@@ -794,9 +815,63 @@ Function SendLine(string asLine, float afCooldown, string asExtra = "", float af
 	If !awaitingPlayer
 		Return
 	EndIf
+	RequestTurn(conversation, now)
+EndFunction
+
+; MAE_Ask's Skip (fade to black): its end line, sent by mod event so the box's request is not held during the wait.
+Event OnSceneEndLine(string asEventName, string asLine, float afNum, Form akSender)
+	If asLine != ""
+		SendEndLine(asLine)
+	EndIf
+EndEvent
+
+; A scene's end line always asks for a turn of its own, as the start line does. Live tests 18 and 19: the start line got
+; its turn, the end line never did and went out only with the player's next line; SendLine asks only at that very
+; moment, and at the end Mantella can still be busy (the partner's own voice line keeps GetIsTalking on, or a reply is
+; finishing). So the turn waits (up to END_TURN_WAIT) for Mantella to wait for the player and stop talking. It is not
+; asked for when the player's own line went out meanwhile (it carried the end line), when the talk ended, or when a
+; child is in the talk or the player left it. Test mode logs the line and the turn, as SendLine does.
+Function SendEndLine(string asLine)
+	If MAE_TestMode.GetValueInt() == 1
+		AddEvent(asLine)
+		lastTurnTime = Utility.GetCurrentRealTime()
+		MAE_Text.TestLog("TURN|requested")
+		Return
+	EndIf
+	MantellaConversation conversation = Game.GetFormFromFile(0x03D41A, "Mantella.esp") as MantellaConversation
+	If !conversation || !conversation.IsRunning() || MAE_Text.MinorInTalk() || !MAE_Text.PlayerInTalk()
+		Return
+	EndIf
+	bool queuedWhileWaiting = awaitingPlayer
+	int repliesBefore = npcReplies
+	AddEvent(asLine)
+	float waited = 0.0
+	While waited < END_TURN_WAIT
+		If !conversation.IsRunning() || MAE_Text.MinorInTalk() || !MAE_Text.PlayerInTalk()
+			Return
+		ElseIf queuedWhileWaiting && npcReplies != repliesBefore
+			Return  ; the player's line went out meanwhile and carried the end line
+		ElseIf awaitingPlayer && !conversation.GetIsTalking()
+			; let Mantella take the queued event before the turn reads it
+			Utility.Wait(0.5)
+			If awaitingPlayer && !(queuedWhileWaiting && npcReplies != repliesBefore)
+				RequestTurn(conversation, Utility.GetCurrentRealTime())
+			EndIf
+			Return
+		EndIf
+		If !awaitingPlayer
+			queuedWhileWaiting = false  ; an NPC reply is running: its end hands the turn back to the player
+		EndIf
+		Utility.Wait(END_TURN_POLL)
+		waited += END_TURN_POLL
+	EndWhile
+EndFunction
+
+; Asks Mantella for an event-only turn (the patched backend's mantella_event_turn).
+Function RequestTurn(MantellaConversation akConversation, float afStamp)
 	awaitingPlayer = false
-	lastTurnTime = now
-	conversation.AddExtraRequestAction(EVENT_TURN)
+	lastTurnTime = afStamp
+	akConversation.AddExtraRequestAction(EVENT_TURN)
 	; RequestContinueConversation(true) waits (up to 5 s) for an action result, then re-arms that wait for the next
 	; action. Answer it first: sent after the call, it would cancel the next real action's wait instead.
 	int done = ModEvent.Create("Mantella_ActionResponseCompleted")
@@ -804,7 +879,7 @@ Function SendLine(string asLine, float afCooldown, string asExtra = "", float af
 		ModEvent.PushString(done, EVENT_TURN)
 		ModEvent.Send(done)
 	EndIf
-	conversation.RequestContinueConversation(true)
+	akConversation.RequestContinueConversation(true)
 EndFunction
 
 Function AddEvent(string asLine)

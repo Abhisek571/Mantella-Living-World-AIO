@@ -2,11 +2,31 @@
 
 Every change to Mantella Living World - Integration Hub. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.2.5 (2026-11-24)
+
+### Fixed
+- In a talk with one NPC, people merely standing nearby are no longer treated as something the player said. Mantella's list of nearby people is now marked as background, and names in it are no longer saved as topics the player brought up, so an NPC no longer answers "how is your day?" with "I can't tell you much about Diego" or claims the player asked about someone earlier.
+- Event lines (an item dropped or picked up, a relative's ties) no longer count as the player's words: a merchant no longer names his purse or offers wares nobody asked for after an item event, and a married NPC's ties no longer bring up the marriage note.
+- "How long they have known the player" counts only real talks (no news or rumours) and the right day: a first talk today no longer reads as nothing, and a rumour heard weeks ago no longer makes a stranger an old acquaintance.
+- A topic brought up in a talk that the loaded save never had (an earlier save loaded) no longer counts as asked before.
+- Survival's "right now" state (hungry, freezing, wounded) no longer reaches a talk's greeting or memory block from an earlier talk; it is sent fresh from the first reply on.
+- The memory block uses the day of the talk, not the last talk's day, so "last talked 5 days ago" and due dates are right at a talk's start.
+- Missives job notices written when an NPC joins a talk now reach that talk.
+- A note about an NPC for others is no longer added because that NPC merely stands nearby.
+
+## 1.2.4 (2026-11-22)
+
+### New
+- Status page: an install made from the separate module downloads gets one line under "What needs attention" saying Living World is moving to a single All in One download (Nexus mod 198897). Until that page is public it says the download is not available yet and to keep using the modules; once it is public it says how to switch (run Setup Backend.cmd again, re-tick the Living World plugins, copy settings files you edited by hand). NPC overrides, memories and conversations carry over. The page is checked in the same request as the module updates, on the same schedule; a refused, missing or failed answer just keeps the "not available yet" line. All in One installs never show it.
 
 ### Changed
 - Code cleanup: long functions split into smaller steps, logging in one shared helper, more offline tests. No change in game behaviour.
 - The Nexus update check and the memory search model download now try again with a growing wait when the server answers with a rate limit (429) or a server error (5xx), and every request has a timeout.
+
+### Fixed
+- NPCs no longer remember a trade that did not happen. When World refused a hand-over, the talk's summary could keep the sale as a debt or a payment ("still owe me thirteen gold for that goat cheese"). The summary now reads which trade lines were refused and what really changed hands in the talk (World's trade results, not the words), a promise to pay for goods of a refused trade is not kept, and a memory that speaks of a payment or hand-over that did not happen carries what really happened after it.
+- Someone who is no merchant now asks for the gold first and hands the goods over only once it is in their hand; the player saying it was paid moves no gold. While such a sale is talked about, what has changed hands so far goes with every reply, also on lines with no trade word. With the debug log on, Mantella's log shows the trade line sent.
+- Files read by the server and the build tools are closed right after reading.
 
 ## 1.2.3 (2026-11-18)
 

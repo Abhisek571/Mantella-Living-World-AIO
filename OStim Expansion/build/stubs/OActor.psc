@@ -6,3 +6,5 @@ bool Function IsInOStim(Actor Act) Global Native
 float Function GetExcitement(Actor Act) Global Native
 
 int Function GetThreadID(Actor Act) Global Native
+
+bool Function VerifyActors(Actor[] Actors) Global Native

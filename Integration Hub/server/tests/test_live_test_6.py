@@ -274,7 +274,7 @@ def part_recognition(tmp):
 # --- 4. the greeting offers the same actions as the first reply -------------------------------------------------------------
 def installed_gates():
     gates = {}
-    for path in (HUB.parent).glob('Mantella-Living-World-*/SKSE/Plugins/MantellaSoftware/data/actions/*.json'):
+    for path in (HUB.parent).glob('*/SKSE/Plugins/MantellaSoftware/data/actions/*.json'):
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError):

@@ -13,7 +13,7 @@
 6. Change position in a same-sex or group scene points to OStim's menu instead of failing every time.
 7. The Actions For Mantella fix (D:/coding/ActionsForMantella-OStim, when present): conversation members only, no
    child.
-8. The Hub's standing (Mantella-Living-World-Hub next to this repo): an absolute command makes an NPC close and
+8. The Hub's standing (Integration Hub next to this repo): an absolute command makes an NPC close and
    intimate for these re-checks only after the child check, only until its game time, and never in the NPC file
    Mantella's side reads; the hotkey flags no child.
 9. The NPC decides: the scene actions carry a required decision (accept or decline) and reason; a decline is handled
@@ -21,10 +21,13 @@
 10. No control characters in the sources (a backspace once stood in a regex where a word boundary was meant).
 11. The Hub's intimate standing checks for a child first, in every Intimacy mode.
 12. A child far from the player (another interior cell, past the far distance, or out of sight past the hidden
-    distance) is taken out of the talk: every few seconds while the player talks, when Mantella's text box opens, and
+    distance) is taken out of the talk: every few seconds while the player talks (started at every join, every load and
+    the text box, so a save made before the watch gets it too), when Mantella's text box opens, and
     before every scene action; one close by still blocks. ChildLeaves removes only children and is offered only while
     a child is in the talk; children nearby but not in the talk are written for the Hub's line; the distances are
     settings with defaults; the scene box names OStim.
+13. The scene end line (a real scene's and Skip's) asks for a turn of its own once Mantella waits for the player.
+14. A scene start OStim refuses logs why (OStim's verdict and state per actor).
 
 usage: py -3 check_consent.py [--afm D:/coding/ActionsForMantella-OStim]
 Exit code 1 on any failure.
@@ -319,7 +322,7 @@ def scene_without_talk():
     live = code(os.path.join(SCRIPTS, 'MAE_Live.psc'))
     summary = function(live, 'SendSummary')
     keep, run, minor = summary.find('KeepForLater(line)'), summary.find('!ConversationRunning()'), summary.find('MAE_Text.MinorInTalk()')
-    check(0 <= run < keep and 0 <= minor < keep and 'SendLine(line, 0.0)' in summary[keep:],
+    check(0 <= run < keep and 0 <= minor < keep and 'SendEndLine(line)' in summary[keep:],
           'SendSummary: with no talk running (or a child in it) the line is kept, else told at once with a turn (live test 18)')
     later = function(live, 'KeepForLater')
     check('!MAE_Text.IsChildActor(partner)' in later and 'partner != PlayerRef' in later and 'MAX_PENDING' in later
@@ -334,6 +337,56 @@ def scene_without_talk():
           'MAE_Live listens for a partner joining a talk')
     check('MAE_Text.MinorInTalk()' in added and 'AgoText(' in added and 'StorageUtil.StringListClear(npc, KEY_PENDING)' in added
           and added.find('AddEvent(') < added.find('StringListClear'), 'OnNpcAdded: told with how long ago, then cleared; kept while a child is in the talk')
+
+
+def scene_end_turn():
+    """Live tests 18 and 19: the scene's start line got its own NPC turn, the end line (and Skip's) only went out with
+    the player's next line. The end line waits for Mantella to wait for the player, then asks for its turn once."""
+    print('== the scene end line gets a turn of its own')
+    live = code(os.path.join(SCRIPTS, 'MAE_Live.psc'))
+    end = function(live, 'SendEndLine')
+    test, guard, add = end.find('MAE_TestMode.GetValueInt() == 1'), end.find('MAE_Text.MinorInTalk()'), end.find('AddEvent(asLine)', end.find('Return'))
+    check(0 <= test < end.find('Game.GetFormFromFile(0x03D41A') and 'TestLog("TURN|requested")' in end[test:end.find('Game.GetFormFromFile')],
+          'test mode: the end line and its turn are only logged (a dry run), before Mantella is touched')
+    check(0 <= guard < add and '!MAE_Text.PlayerInTalk()' in end[:add], 'no end line with a child in the talk or outside a talk with the player')
+    loop = end[end.find('While'):]
+    check('END_TURN_WAIT' in loop and 'Utility.Wait(END_TURN_POLL)' in loop, 'the wait for the turn is bounded and polls')
+    check('MAE_Text.MinorInTalk()' in loop and '!MAE_Text.PlayerInTalk()' in loop and '!conversation.IsRunning()' in loop,
+          'the wait stops when a child joins, the player leaves or the talk ends')
+    check('awaitingPlayer && !conversation.GetIsTalking()' in loop and loop.count('RequestTurn(') == 1,
+          'the turn is asked for once, when Mantella waits for the player and nobody talks')
+    check('npcReplies != repliesBefore' in loop, "no extra turn when the player's own line already carried the end line")
+    reply = function(live, 'OnMantellaReply')
+    check('npcReplies += 1' in reply and '"mantella_player_talk"' in reply, "Mantella's NPC replies are counted")
+    check('SendEndLine(line)' in function(live, 'SendSummary'), "the real scene's summary goes through SendEndLine")
+    check('RegisterForModEvent("MAE_SceneEndLine", "OnSceneEndLine")' in function(live, 'Register')
+          and 'SendEndLine(asLine)' in function(live, 'OnSceneEndLine'), "Skip's end line reaches SendEndLine by mod event")
+    check('RequestTurn(conversation, now)' in function(live, 'SendLine'), 'in-scene lines still ask for a turn only at that moment')
+    ask = code(os.path.join(SCRIPTS, 'MAE_Ask.psc'))
+    skip = function(ask, 'Skip')
+    check('SendModEvent("MAE_SceneEndLine", line + ".")' in skip and 'AddMantellaEvent(line' not in skip,
+          "Skip's end line asks for its own turn")
+
+
+def start_failure_log():
+    """Live test 19: OStim's QuickStart refused one NPC twice with nothing in OStim.log. A refused start now logs OStim's
+    own verdict for each actor and what they were doing, in test mode and to the Hub's debug log."""
+    print('== a refused scene start says why')
+    text = code(os.path.join(SCRIPTS, 'MAE_Text.psc'))
+    state = function(text, 'ActorStartState')
+    check(all(k in state for k in ('OActor.VerifyActors(one)', 'Is3DLoaded()', 'IsChildActor(akActor)', 'IsDead()', 'IsDisabled()',
+                                    'OActor.IsInOStim(akActor)', 'OActor.GetThreadID(akActor)', 'GetRaceEditorID')),
+          "each actor: OStim's verdict, loaded, child, dead, disabled, in a scene, thread, race")
+    check('OActor.VerifyActors(akActors)' in function(text, 'StartFailure'), "OStim's verdict for the whole group")
+    log = function(text, 'LogStartFailure')
+    check('If abTestMode' in log and 'TestLog(asTestPrefix + "FAILED|QuickStart|"' in log and 'hub.Log("ostim"' in log,
+          'logged to the test log in test mode and to the Hub debug log')
+    for script, fn in (('MAE_Ask.psc', 'RequestScene'), ('MAE_Npc.psc', 'OnSexNpcAdvanced')):
+        body = function(code(os.path.join(SCRIPTS, script)), fn)
+        fail = body.find('QuickStart(actors) < 0')
+        check(0 <= fail < body.find('MAE_Text.LogStartFailure(actors'), f'{fn}: a refused start is logged with its reasons')
+    check('bool Function VerifyActors(Actor[] Actors) Global Native' in read(os.path.join(REPO, 'build', 'stubs', 'OActor.psc')),
+          "the compile stub carries OStim's VerifyActors")
 
 
 def rating_and_target():
@@ -386,7 +439,7 @@ def scene_results():
           'the kinds cache key carries the kind lists')
     sex = function(code(os.path.join(SCRIPTS, 'MAE_Npc.psc')), 'OnSexNpcAdvanced')
     fail = sex.find('QuickStart(actors) < 0')
-    check(fail >= 0 and 0 <= sex.find('OActor.IsInOStim(source) && OActor.IsInOStim(target)', fail) < sex.find('FAILED|QuickStart'),
+    check(fail >= 0 and 0 <= sex.find('OActor.IsInOStim(source) && OActor.IsInOStim(target)', fail) < sex.find('LogStartFailure(actors'),
           'SexWithNPC: a repeat whose pair is already in a scene reports no failure')
 
 
@@ -414,6 +467,17 @@ def child_far():
     check('IsChildActor(npc)' in leave and 'RemoveActorsFromConversation' in leave, 'ChildLeaves removes only children in the talk')
     live = code(os.path.join(SCRIPTS, 'MAE_Live.psc'))
     check('children.Watch()' in function(live, 'OnNpcAdded'), 'every join starts the watch (saves made before it too)')
+    # live test 19: a save made before MAE_Live listened for joins never ran OnNpcAdded, so the watch never started
+    check('RegisterForModEvent("MantellaConversation_NPC_Added", "OnNpcAdded")' in function(live, 'Register'),
+          'MAE_Live listens for every join')
+    reload = function(live, 'OnMenuClose')
+    guard = reload.find('IsInOStim(PlayerRef)')
+    check(0 <= reload.find('Register()') < guard and 0 <= reload.find('children.Watch()') < guard
+          and 'GetFormFromFile(0x000827' in reload,
+          'every load re-registers MAE_Live (older saves get the join event) and starts the watch, scene or not')
+    check('Register()' in function(npc, 'Watch'), 'the watch registers MAE_Npc (text box, loads, ChildLeaves) for older saves')
+    check('MAE_Text.PlayerInTalk()' in function(npc, 'OnMenuOpen'),
+          "Mantella's text box starts the watch for a talk it missed")
     near = function(npc, 'NearChildren')
     check('IsChildActor(npc)' in near and '!MAE_Text.InTalk(npc)' in near, 'children nearby but not in the talk are listed, never blocked')
     d = json.load(open(os.path.join(ACTIONS, 'mantella_mlw_child_leave.json'), encoding='utf-8'))
@@ -494,7 +558,7 @@ def audit_2026_11():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--afm', default=os.path.join(os.path.dirname(REPO), 'ActionsForMantella-OStim'))
-    ap.add_argument('--hub', default=os.path.join(os.path.dirname(REPO), 'Mantella-Living-World-Hub'))
+    ap.add_argument('--hub', default=os.path.join(os.path.dirname(REPO), 'Integration Hub'))
     a = ap.parse_args()
     actions()
     npc_script()
@@ -508,6 +572,8 @@ def main():
     control_chars()
     hub_intimacy(a.hub)
     scene_without_talk()
+    scene_end_turn()
+    start_failure_log()
     rating_and_target()
     scene_results()
     child_far()

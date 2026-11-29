@@ -7,14 +7,17 @@ usage: py -3 build.py [--version 1.0.0] [--only hub,ostim,...] [--no-pack]
 import argparse, json, os, re, shutil, subprocess, sys
 
 CODING = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-HUB_DIR = os.path.join(CODING, 'Mantella-Living-World-Hub')
+HUB_DIR = os.path.join(CODING, 'Integration Hub')
 # Local folders: the environment (MLW_MO2, MLW_GAME) or the untracked tools/local-paths.json of the Integration Hub
 # repository ({"mo2": "<Mod Organizer 2 instance>", "game": "<Skyrim Special Edition folder>"}).
 def _local(key, env):
     if os.environ.get(env):
         return os.environ[env]
     f = os.path.join(HUB_DIR, 'tools', 'local-paths.json')
-    value = json.load(open(f, encoding='utf-8')).get(key, '') if os.path.isfile(f) else ''
+    value = ''
+    if os.path.isfile(f):
+        with open(f, encoding='utf-8') as fh:
+            value = json.load(fh).get(key, '')
     if not value:
         raise SystemExit(f'Set {env}, or "{key}" in {f}')
     return value
@@ -45,32 +48,32 @@ DEPS = {
 }
 
 PROJECTS = {
-    'hub': dict(dir='Mantella-Living-World-Hub', name='Mantella Living World - Integration Hub',
+    'hub': dict(dir='Integration Hub', name='Mantella Living World - Integration Hub',
                 deps=['skse', 'papyrusutil', 'skymessage', 'po3'], data=['MCM', 'SKSE'], prebuilt=[], extensions=['living_world']),
-    'ostim': dict(dir='Mantella-Living-World-OStim-Expansion', name='Mantella Living World - OStim Expansion',
+    'ostim': dict(dir='OStim Expansion', name='Mantella Living World - OStim Expansion',
                   imports=[os.path.join(HUB_DIR, 'Source', 'Scripts'), os.path.join(HUB_DIR, 'build', 'stubs')],
                   deps=['skse', 'papyrusutil', 'skymessage', 'po3', 'ostim', 'osl'], data=['SKSE'], prebuilt=[],
                   tools=['tools/flowgen.py', 'tools/Build Flows.cmd']),
-    'arousal': dict(dir='Mantella-Living-World-Arousal', name='Mantella Living World - Arousal',
+    'arousal': dict(dir='Arousal', name='Mantella Living World - Arousal',
                     deps=['skse', 'papyrusutil', 'osl', 'maras', 'mantella', 'jcontainers', 'po3'],
                     data=['SKSE'], prebuilt=[]),
-    'relationships': dict(dir='Mantella-Living-World-Relationships', name='Mantella Living World - Relationships',
+    'relationships': dict(dir='Relationships', name='Mantella Living World - Relationships',
                           deps=['skse', 'papyrusutil', 'skymessage', 'maras', 'mantella', 'jcontainers', 'po3',
                                 'relationsfinder'],  # no SkyUI: no script here uses it (like the Hub, only what is called)
                           data=['SKSE'], prebuilt=[],  # Lover's Ledger ships no sources: build/stubs has the five functions MRB_Ledger calls
                           after=['tools/compile_maras2x.py']),  # the M.A.R.A.S 2.x calls need their own MARAS.psc
-    'world': dict(dir='Mantella-Living-World-World', name='Mantella Living World - World',
+    'world': dict(dir='World', name='Mantella Living World - World',
                   deps=['skse', 'papyrusutil', 'skymessage', 'po3', 'mantella'], data=['SKSE'], prebuilt=[],  # Hub and Mantella conversation come from build/stubs
                   dlls=['plugin/build/release/MLWW_Listener.dll']),  # built by plugin/build.ps1
-    'knowledge': dict(dir='Mantella-Living-World-Knowledge', name='Mantella Living World - Knowledge',
+    'knowledge': dict(dir='Knowledge', name='Mantella Living World - Knowledge',
                       deps=['skse', 'papyrusutil', 'mantella'], data=['SKSE'], prebuilt=[],
                       extensions=['lw_knowledge'], extension_data={'lw_knowledge': 'data'}),
-    'missives': dict(dir='Mantella-Living-World-Missives', name='Mantella Living World - Missives',
+    'missives': dict(dir='Missives', name='Mantella Living World - Missives',
                      deps=['skse', 'papyrusutil'], data=['SKSE'], prebuilt=[]),  # no Missives master: quests found by editor id
-    'followers': dict(dir='Mantella-Living-World-Followers', name='Mantella Living World - Followers',
+    'followers': dict(dir='Followers', name='Mantella Living World - Followers',
                       imports=[os.path.join(HUB_DIR, 'Source', 'Scripts'), os.path.join(HUB_DIR, 'build', 'stubs')],
                       deps=['skse', 'papyrusutil', 'skymessage', 'po3'], data=['SKSE'], prebuilt=[]),  # NFF and Mantella come from build/stubs
-    'survival': dict(dir='Mantella-Living-World-Survival', name='Mantella Living World - Survival',
+    'survival': dict(dir='Survival', name='Mantella Living World - Survival',
                      deps=['skse', 'papyrusutil'], data=['SKSE'], prebuilt=[],  # Hub, Mantella and SMI come from build/stubs
                      dlls=['plugin/build/release/MLWS_Listener.dll'],  # built by plugin/build.ps1
                      ),
@@ -82,7 +85,10 @@ MODULE_INFO = {'hub': ('Integration Hub', 196849), 'ostim': ('OStim Expansion', 
 # Never in a release: test harness and logs; extra names and words come from a local, untracked list
 # (tools/release-check.txt: "name:<regex>" or "text:<regex>" per line).
 _CHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'release-check.txt')
-_LINES = [l.strip() for l in open(_CHECK, encoding='utf-8')] if os.path.isfile(_CHECK) else []
+_LINES = []
+if os.path.isfile(_CHECK):
+    with open(_CHECK, encoding='utf-8') as _f:
+        _LINES = [l.strip() for l in _f]
 FORBIDDEN_NAME = re.compile('|'.join([r'(^|[\\/])(test|tests)([\\/]|$)', 'MAE_Test', r'_Test\.(psc|pex)$', r'\.log$', r'\.tmp$', r'update_check\.json$',
                                      r'living_world_bios', r'character_overrides', r'living_world_characters\.json$'] + [l[5:] for l in _LINES if l.startswith('name:')]), re.I)
 FORBIDDEN_TEXT = re.compile('|'.join(l[5:] for l in _LINES if l.startswith('text:')).encode() or rb'(?!)', re.I)
@@ -101,7 +107,8 @@ PEX_MAGIC = b'\xfa\x57\xc0\xde'  # Skyrim .pex, big-endian
 def neutral_pex_header(path):
     """The compiler writes the Windows user name and computer name into every .pex header (after the source file
     name); a release ships 'builder' and 'BUILD' instead. Nothing after the header moves: it is read in order."""
-    data = open(path, 'rb').read()
+    with open(path, 'rb') as f:
+        data = f.read()
     if data[:4] != PEX_MAGIC:
         raise SystemExit(f'not a Skyrim .pex: {path}')
     pos = 4 + 1 + 1 + 2 + 8  # magic, major, minor, game id, compile time
@@ -167,7 +174,9 @@ def check(stage):
             if FORBIDDEN_NAME.search(rel):
                 bad.append(f'name: {rel}')
             elif not f.endswith(('.esp', '.pex', '.7z', '.png', '.jpg')):
-                if FORBIDDEN_TEXT.search(open(os.path.join(d, f), 'rb').read()):
+                with open(os.path.join(d, f), 'rb') as fh:
+                    text = fh.read()
+                if FORBIDDEN_TEXT.search(text):
                     bad.append(f'text: {rel}')
     if bad:
         raise SystemExit('release check failed:\n  ' + '\n  '.join(bad))

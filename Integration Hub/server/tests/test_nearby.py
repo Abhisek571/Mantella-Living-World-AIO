@@ -35,5 +35,19 @@ check('seed while active', nearby.seed({'seed': 'Mjoll heard Serana say that and
 check('no seed when inactive', nearby.seed({'seed': 'old', 'active': 0}) == '')
 check('no seed when missing', nearby.seed({}) == '')
 
+# test_nearby_list_is_background: Mantella's nearby list reads as background nobody said, never as the player's topic
+check('overheard line names its source', 'not in this talk' in text, text)
+events = ['Characters nearby (from nearest to furthest): Diego, Pedro', 'The location is now Riverwood.']
+labelled = nearby.label_nearby_list(events)
+check('nearby list relabelled', labelled[0].startswith('Background, not said by anyone') and 'Diego, Pedro' in labelled[0]
+      and 'only if someone in the talk does' in labelled[0], labelled)
+check('other events untouched', labelled[1] == events[1], labelled)
+vision = nearby.label_nearby_list(['Characters currently in view: Diego (close), Pedro (far)'])
+check('vision-hint list relabelled', vision[0].startswith('Background') and 'Diego (close), Pedro (far)' in vision[0], vision)
+check('empty and odd input', nearby.label_nearby_list(None) == [] and nearby.label_nearby_list([3]) == [3])
+from living_world import asked_before
+check('relabelled list gives no topics', not asked_before.topics(f'({labelled[0]}) Hi Juan.', exclude={'Juan'}),
+      asked_before.topics(f'({labelled[0]}) Hi Juan.', exclude={'Juan'}))
+
 print('RESULT: ' + ('ALL PASS' if not FAILS else f'{len(FAILS)} FAILED: {FAILS}'))
 sys.exit(1 if FAILS else 0)

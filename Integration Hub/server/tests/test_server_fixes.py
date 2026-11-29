@@ -110,9 +110,12 @@ def part_world_note(tmp: Path):
         worlds[0] = {'bounty': {'Whiterun': 900}}  # World rewrites world.json mid-talk
         speaker['job'] = 'Something else.'
         second = LW._system_parts({'mantella': '# Overview\nYou are Lydia.\n\n# Background\nA housecarl.'}, {})
-        check('the world note and the jobs stay the same all talk (a world.json rewrite no longer rewrites the cache)',
-              first.get('world') == second.get('world') and first.get('jobs') == second.get('jobs') and len(built) == 1
-              and 'Clear the barrow.' in first.get('jobs', ''), (first.get('world'), second.get('world')))
+        check('the world note stays the same all talk (a world.json rewrite no longer rewrites the cache)',
+              first.get('world') == second.get('world') and len(built) == 1 and 'Clear the barrow.' in first.get('jobs', ''),
+              (first.get('world'), second.get('world')))
+        # Missives writes the job when the NPC joins, after the first request: a changed job is used (one rebuild)
+        check('a job written after the first request reaches the prompt', 'Something else.' in second.get('jobs', ''),
+              second.get('jobs'))
         npc_block.talk_over()
         third = LW._system_parts({'mantella': '# Overview\nYou are Lydia.\n\n# Background\nA housecarl.'}, {})
         check('...the next talk has the new ones', '900' in third.get('world', '') and 'Something else.' in third.get('jobs', ''), third.get('world'))

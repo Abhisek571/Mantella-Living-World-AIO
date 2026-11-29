@@ -1,8 +1,11 @@
 """Asked-before notes: each NPC remembers which names (places, people, things) the player asked them about, counted
 once per conversation. When the player brings one up again in a later conversation, one line tells the model so:
 "(Player brought up Bleak Falls Barrow with Camilla Valerius before; add something new ...)". Kept in the NPC's memory
-file under "asked" (count per topic, newest last, at most MAX_TOPICS) and "asked_day" (the game day it last came up)."""
+file under "asked" (count per topic, newest last, at most MAX_TOPICS), "asked_day" (the game day it last came up) and
+"asked_talk" (the talk it last came up in, so a save loaded from before that talk does not count it)."""
 import re
+
+from . import memory, timeline
 
 # Capitalized words, joined by "of" / "the" (Jarl of Whiterun, Bleak Falls Barrow).
 _NAME = re.compile(r"[A-Z][\w'-]+(?:\s+(?:of\s+|the\s+)?[A-Z][\w'-]+)*")
@@ -34,7 +37,9 @@ def _mid_sentence(text: str, word: str) -> bool:
 
 def topics(text: str, exclude: set[str]) -> list[str]:
     """Names in the player's line, in order, without the people in the conversation."""
-    text = re.sub(r'\([^)]*\)', ' ', text or '')
+    # every bracketed event line, nested ones too: "(Characters nearby (from nearest to furthest): Diego, Pedro)" is
+    # scene data, and the names left over by a one-level strip were counted as people the player brought up
+    text = memory.spoken_words(text)
     skip = {w.lower() for name in exclude for w in [name, *name.split()] if w}
     out = []
     for m in _NAME.finditer(text):
@@ -132,18 +137,28 @@ class Tracker:
         memory = store.load(name, ref_id)
         asked = memory.setdefault('asked', {})
         days = memory.setdefault('asked_day', {})
+        talks = memory.setdefault('asked_talk', {})  # the talk it last came up in, as memories are stamped
+        branch = timeline.current(store)
         for topic in new:
             count = _count(asked.get(topic))
             if today is not None and _count(days.get(topic), -1) > today:
                 count = 0  # stamped on a day this save has not reached
+            if isinstance(talks.get(topic), dict) and not timeline.usable(branch, talks[topic]):
+                count = 0  # brought up in a talk the loaded save never had (an earlier save loaded the same day)
             if count >= 1:
                 lines.append(f"({player} brought up {topic} with {name} before; add something new if {name} knows more, or say so.)")
             asked.pop(topic, None)  # re-added last, so the newest stay when the list is trimmed
             asked[topic] = min(MAX_COUNT, count + 1)
             if today is not None:
                 days[topic] = today
+            stamp = branch.stamp() if branch is not None else {}
+            if stamp:
+                talks[topic] = stamp
+            else:
+                talks.pop(topic, None)
         for old in list(asked)[:max(0, len(asked) - MAX_TOPICS)]:
             asked.pop(old, None)
             days.pop(old, None)
+            talks.pop(old, None)
         store.save(name, ref_id, memory)  # once per NPC per reply
         return lines
