@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Followers. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.2.2 (2026-11-24)
 
 ### Changed
 - Code cleanup: repeated script code moved into small shared functions. No change in game behaviour.

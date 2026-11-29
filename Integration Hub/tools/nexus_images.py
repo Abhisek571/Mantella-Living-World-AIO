@@ -8,11 +8,11 @@ import html, os, subprocess, tempfile
 CHROME = r'C:\Program Files\Google\Chrome\Application\chrome.exe'
 CODING = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PROJECTS = {
-    'hub': 'Mantella-Living-World-Hub',
-    'ostim': 'Mantella-Living-World-OStim-Expansion',
-    'arousal': 'Mantella-Living-World-Arousal',
-    'relationships': 'Mantella-Living-World-Relationships',
-    'followers': 'Mantella-Living-World-Followers',
+    'hub': 'Integration Hub',
+    'ostim': 'OStim Expansion',
+    'arousal': 'Arousal',
+    'relationships': 'Relationships',
+    'followers': 'Followers',
 }
 # Dark surface that sits well on Nexus; neutral ink, the pages' green accent for the header rule.
 BG, INK, MUTED, RULE, ACCENT = '#1d1e21', '#e8e6e3', '#a9a6a1', '#34363b', '#93c47d'

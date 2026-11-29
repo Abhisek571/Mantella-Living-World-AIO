@@ -25,7 +25,7 @@ ACTIONS = os.path.join(ROOT, 'SKSE', 'Plugins', 'MantellaSoftware', 'data', 'act
 
 
 def mo2_mods():
-    f = os.path.join(CODING, 'Mantella-Living-World-Hub', 'tools', 'local-paths.json')
+    f = os.path.join(CODING, 'Integration Hub', 'tools', 'local-paths.json')
     mo2 = os.environ.get('MLW_MO2') or (json.loads(read_text(f)).get('mo2', '') if os.path.isfile(f) else '')
     return os.path.join(mo2, 'mods') if mo2 else ''
 
@@ -39,7 +39,7 @@ MODS = mo2_mods()
 MARAS011 = os.path.join(MODS, '[NoDelete] M.A.R.A.S - Marry Anyone Rule All Skyrim', 'Scripts', 'Source')
 EXTERNAL = [os.path.join(MODS, '[NoDelete] Mantella - Bring NPCs to Life with AI', 'Scripts', 'Source'), MARAS011,
             os.path.join(MODS, "Lover's Ledger", 'scripts', 'source')]
-SIBLINGS = [d for d in glob.glob(os.path.join(CODING, 'Mantella-Living-World-*', 'Source', 'Scripts'))
+SIBLINGS = [d for d in glob.glob(os.path.join(CODING, '*', 'Source', 'Scripts'))
             if not d.startswith(ROOT)]
 # Mantella builds the action event names at run time (MantellaConversation.psc RaiseActionEvent).
 PREFIX_SIGS = {'MantellaConversation_Advanced_Action_': ['form', 'form', 'int'], 'MantellaConversation_Action_': ['form']}
@@ -506,7 +506,7 @@ def check_results_cap():
     record = re.search(r'^Function RecordResult\(.*?^EndFunction', maras_src, re.M | re.S)
     record = record.group(0) if record else ''
     cap = re.search(r'int Property MAX_RESULTS = (\d+) AutoReadOnly', maras_src)
-    hub_contracts = os.path.join(CODING, 'Mantella-Living-World-Hub', 'server', 'living_world', 'contracts.py')
+    hub_contracts = os.path.join(CODING, 'Integration Hub', 'server', 'living_world', 'contracts.py')
     hub_cap = re.search(r'^MAX_REQUESTS = (\d+)', read_text(hub_contracts), re.M) if os.path.isfile(hub_contracts) else None
     if not cap or not record:
         err('MRB_MARAS.psc: MAX_RESULTS or RecordResult not found')

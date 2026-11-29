@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODING = os.path.dirname(ROOT)
 SRC = os.path.join(ROOT, 'Source', 'Scripts')
 STUBS = os.path.join(ROOT, 'build', 'stubs')
-LOCAL_PATHS = os.path.join(CODING, 'Mantella-Living-World-Hub', 'tools', 'local-paths.json')
+LOCAL_PATHS = os.path.join(CODING, 'Integration Hub', 'tools', 'local-paths.json')
 SETTINGS_FILE = os.path.join(ROOT, 'SKSE/Plugins/StorageUtilData/MantellaLivingWorld/survival_settings.json')
 ACTION_FILES = os.path.join(ROOT, 'SKSE/Plugins/MantellaSoftware/data/actions/*.json')
 _paths = read_json(LOCAL_PATHS) if os.path.isfile(LOCAL_PATHS) else {}
@@ -38,8 +38,8 @@ _mo2 = os.environ.get('MLW_MO2') or _paths.get('mo2', '')
 MODS = os.path.join(_mo2, 'mods') if _mo2 else ''
 VANILLA = os.path.join(_paths.get('game', ''), 'Data', 'Source', 'Scripts')
 REAL = {  # stub -> the real script it stands for
-    'MLW_Hub': os.path.join(CODING, 'Mantella-Living-World-Hub', 'Source', 'Scripts', 'MLW_Hub.psc'),
-    'MLW_Pace': os.path.join(CODING, 'Mantella-Living-World-Hub', 'Source', 'Scripts', 'MLW_Pace.psc'),
+    'MLW_Hub': os.path.join(CODING, 'Integration Hub', 'Source', 'Scripts', 'MLW_Hub.psc'),
+    'MLW_Pace': os.path.join(CODING, 'Integration Hub', 'Source', 'Scripts', 'MLW_Pace.psc'),
     'MantellaConversation': os.path.join(MODS, '[NoDelete] Mantella - Bring NPCs to Life with AI', 'Scripts', 'Source', 'MantellaConversation.psc'),
     'SKSE_HTTP': os.path.join(MODS, '[NoDelete] Mantella - Bring NPCs to Life with AI', 'Scripts', 'Source', 'SKSE_HTTP.psc'),
     'SurvivalModeImprovedApi': os.path.join(MODS, '[NoDelete] Survival Mode Improved - SKSE', 'Source', 'Scripts', 'SurvivalModeImprovedApi.psc'),
@@ -234,7 +234,7 @@ SENDERS = [  # (event name or prefix, is prefix, pushed types, where it comes fr
     ('MantellaConversation_NPC_Added', False, pushes_after(MANTELLA, r'ModEvent\.Create\(EventInterface\.EVENT_CONVERSATION_NPC_ADDED\)') or ['form'], 'MantellaConversation.psc SendActorAddedEvents'),
     ('MantellaConversation_Advanced_Action_', True, pushes_after(MANTELLA, r'EVENT_ADVANCED_ACTIONS_PREFIX \+ actionIdentifier') or ['form', 'form', 'int'], 'MantellaConversation.psc RaiseActionEvent'),
     ('MantellaConversation_Action_', True, pushes_after(MANTELLA, r'EVENT_ACTIONS_PREFIX \+ actionIdentifier') or ['form'], 'MantellaConversation.psc RaiseActionEvent'),
-    ('MLW_ReportRequest', False, pushes_after(os.path.join(CODING, 'Mantella-Living-World-Hub', 'Source', 'Scripts', 'MLW_Hub.psc'), r'ModEvent\.Create\("MLW_ReportRequest"\)'), 'MLW_Hub.psc WriteReport'),
+    ('MLW_ReportRequest', False, pushes_after(os.path.join(CODING, 'Integration Hub', 'Source', 'Scripts', 'MLW_Hub.psc'), r'ModEvent\.Create\("MLW_ReportRequest"\)'), 'MLW_Hub.psc WriteReport'),
 ]
 if re.search(r'ModCallbackEvent\s+event\{\s*"MLWS_Ate"', cpp):
     SENDERS.append(('MLWS_Ate', False, ['string', 'string', 'float', 'form'], 'Survival.cpp OnEquip (SKSE ModCallbackEvent)'))
@@ -342,11 +342,11 @@ for s in scripts.values():
 SU = re.compile(r'StorageUtil\.(Set|Get|Has|Unset|Adjust)(Int|Float|String|Form)(Value)', re.I)
 SUL = re.compile(r'StorageUtil\.(Int|Float|String|Form)List(Add|Get|Set|Count|Find|Clear|RemoveAt|Has|Insert)', re.I)
 EXTERNAL = {  # keys this module reads that another module writes, with the file that writes them
-    'mlw_isclose': os.path.join(CODING, 'Mantella-Living-World-Arousal', 'Source', 'Scripts', 'MantellaOSLA_Main.psc'),
-    'mrb_close': os.path.join(CODING, 'Mantella-Living-World-Relationships', 'Source', 'Scripts', 'MRB_MARAS.psc'),
+    'mlw_isclose': os.path.join(CODING, 'Arousal', 'Source', 'Scripts', 'MantellaOSLA_Main.psc'),
+    'mrb_close': os.path.join(CODING, 'Relationships', 'Source', 'Scripts', 'MRB_MARAS.psc'),
     # speed testing (off by default): the Hub sets the switch and the talk number
-    'mlw_timingon': os.path.join(CODING, 'Mantella-Living-World-Hub', 'Source', 'Scripts', 'MLW_Timing.psc'),
-    'mlw_timingtalk': os.path.join(CODING, 'Mantella-Living-World-Hub', 'Source', 'Scripts', 'MLW_Timing.psc'),
+    'mlw_timingon': os.path.join(CODING, 'Integration Hub', 'Source', 'Scripts', 'MLW_Timing.psc'),
+    'mlw_timingtalk': os.path.join(CODING, 'Integration Hub', 'Source', 'Scripts', 'MLW_Timing.psc'),
 }
 WRITE_ONLY = {'mlws_warmfrom': 'the stage warmed up from; no fact uses it yet'}
 keys = {}  # key pattern -> {'w': [...], 'r': [...], 'types': set()}

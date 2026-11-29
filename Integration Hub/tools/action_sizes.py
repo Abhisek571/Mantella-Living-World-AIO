@@ -68,7 +68,7 @@ def actions():
     stock = load_dir(stock_dir) if stock_dir else []
     lw = []
     for repo in LW_REPOS:
-        lw += load_dir(os.path.join(CODING, 'Mantella-Living-World-' + repo, 'SKSE', 'Plugins', 'MantellaSoftware', 'data', 'actions'))
+        lw += load_dir(os.path.join(CODING, repo.replace('-', ' '), 'SKSE', 'Plugins', 'MantellaSoftware', 'data', 'actions'))
     off = disabled()
     stock = [a for a in stock if a['name'].lower() not in off]
     return stock, lw

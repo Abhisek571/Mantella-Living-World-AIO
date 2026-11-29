@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('fit: whole lines only, within the limit', prompt_rules.fit('a' * 300 + '\n' + 'b' * 299 + '\n' + 'c') == 'a' * 300 + '\n' + 'b' * 299
           and prompt_rules.fit('z' * 601) == '', prompt_rules.fit('a' * 300 + '\n' + 'b' * 299 + '\n' + 'c'))
     # every rule file a Living World module ships (sibling repos next to the Hub) fits, so none is ever cut
-    shipped = sorted(SERVER.resolve().parent.parent.glob('Mantella-Living-World-*/SKSE/Plugins/MantellaSoftware/data/prompt_rules/*.txt'))
+    shipped = sorted(SERVER.resolve().parent.parent.glob('*/SKSE/Plugins/MantellaSoftware/data/prompt_rules/*.txt'))
     long_files = {str(f.relative_to(SERVER.resolve().parent.parent)): n for f in shipped
                   for n in [len('\n'.join(l.strip() for l in f.read_text(encoding='utf-8-sig').splitlines() if l.strip()))] if n > prompt_rules.MAX_CHARS}
     check(f'every shipped rule file is within {prompt_rules.MAX_CHARS} characters ({len(shipped)} files)', shipped and not long_files, long_files)

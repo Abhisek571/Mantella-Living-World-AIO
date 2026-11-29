@@ -88,7 +88,7 @@ check('a declared integer read with getString is caught', getters.problems_in(WR
 check('one getter of the declared type passes', getters.problems_in(WRONG_DECLARED, {'count': {'string'}}) == [])
 check('comments are not code', getters.problems_in('Function F()\n\t; SKSE_HTTP.getInt(aiArguments, "a") SKSE_HTTP.getString(aiArguments, "a")\nEndFunction\n', {}) == [])
 coding = SERVER.parent.parent
-repos = [p for p in sorted(coding.glob('Mantella-Living-World-*')) if (p / 'Source' / 'Scripts').is_dir()]
+repos = [p for p in sorted(coding.glob('*')) if (p / 'Source' / 'Scripts').is_dir()]
 for repo in repos:
     found = getters.check_repo(str(repo))
     check(f'action getters in {repo.name}: one getter of the declared type per key', not found, found)

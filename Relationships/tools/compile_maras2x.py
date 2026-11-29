@@ -7,7 +7,7 @@ import os, shutil, sys
 
 sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(os.path.dirname(ROOT), 'Mantella-Living-World-Hub', 'tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(ROOT), 'Integration Hub', 'tools'))
 import build as hub
 
 SRC = os.path.join(ROOT, 'Source', 'Scripts2x')

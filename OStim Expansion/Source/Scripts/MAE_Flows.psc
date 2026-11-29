@@ -60,6 +60,8 @@ bool climaxPending
 float climaxAt
 ; Any climax in the scene: OStim's own climax transition right after it is not the player navigating.
 float lastClimaxAt = -1000.0
+; When OnUpdate began holding for a climax; -1 when not holding.
+float climaxHoldAt = -1.0
 ; The player navigated by hand: nothing automatic touches this scene any more.
 bool playerControl = false
 string[] favourites
@@ -167,6 +169,7 @@ Event OnSceneChanged(string asEventName, string asArg, float afThreadID, Form ak
 EndEvent
 
 Event OnOrgasm(string asEventName, string asSceneID, float afThreadID, Form akSender)
+	MAE_Text.MarkClimax(afThreadID as int)
 	If (afThreadID as int) == sceneThread
 		lastClimaxAt = Utility.GetCurrentRealTime()
 	EndIf
@@ -194,19 +197,35 @@ Event OnUpdate()
 		Return
 	EndIf
 	float now = Utility.GetCurrentRealTime()
+	; No set or stage change while OStim works through a climax (MAE_Text.ClimaxBusy), up to the wait limit.
+	If MAE_Text.ClimaxBusy(sceneThread)
+		If climaxHoldAt < 0.0
+			climaxHoldAt = now
+			Log("HOLD|climax")
+		EndIf
+		If now - climaxHoldAt < MAE_Text.ClimaxWaitLimit()
+			RegisterForSingleUpdate(0.5)
+			Return
+		EndIf
+	ElseIf climaxHoldAt >= 0.0
+		Log("RESUME|after " + (now - climaxHoldAt) + " s")
+		MAE_Text.GuardLog("flow held " + (now - climaxHoldAt) + " s for a climax")
+		climaxHoldAt = -1.0
+	EndIf
 	; Finish scenes are the man's climax (cumshot, facial, ...), so they wait for his excitement.
 	If !finishPlayed && !finishSearched && OActor.GetExcitement(FinishActor()) >= MAE_FlowFinishExcitement.GetValue()
 		int fin = PickFinish()
-		If fin >= 0
-			finishPlayed = true
-			PlaySet(fin, "finish")
-		Else
+		If fin < 0
 			; OStim's own climax still comes; the set just carries on.
 			finishSearched = true
 			Log("HOLD|no finish set fits")
+		ElseIf MAE_Text.CanWarp(sceneThread)  ; else tried again next time
+			finishPlayed = true
+			PlaySet(fin, "finish")
 		EndIf
 	EndIf
-	If climaxPending && now - climaxAt >= SATISFIED_CHECK_DELAY
+	; Every warp below checks CanWarp right before it: a climax or a stop can begin between the check above and here.
+	If climaxPending && now - climaxAt >= SATISFIED_CHECK_DELAY && MAE_Text.CanWarp(sceneThread)
 		climaxPending = false
 		; Only a woman partner's own satisfaction restarts a chain. A man's climax (a female player) is the end of
 		; the flow: no new chain, and after the finish set it holds there.
@@ -218,7 +237,7 @@ Event OnUpdate()
 			finishPlayed = false
 			PlaySet(PickNext(1), "new chain")
 		EndIf
-	ElseIf !finishPlayed && now - setStart >= setLength && chainSets < CHAIN_SETS
+	ElseIf !finishPlayed && now - setStart >= setLength && chainSets < CHAIN_SETS && MAE_Text.CanWarp(sceneThread)
 		int nextSet = PickNext(-1)
 		If nextSet >= 0
 			PlaySet(nextSet, "next")
@@ -227,7 +246,8 @@ Event OnUpdate()
 			Log("HOLD|no fitting set")
 		EndIf
 	EndIf
-	If stageIndex < setScenes.Length - 1 && now - stageAt >= stageSeconds && !OMetadata.IsTransition(OThread.GetScene(sceneThread))
+	If stageIndex < setScenes.Length - 1 && now - stageAt >= stageSeconds && !OMetadata.IsTransition(OThread.GetScene(sceneThread)) \
+			&& MAE_Text.CanWarp(sceneThread)
 		stageIndex += 1
 		stageAt = now
 		OThread.WarpTo(sceneThread, setScenes[stageIndex], false)
@@ -550,8 +570,13 @@ bool Function PlayPose(string asPose)
 		Log("REQUEST|" + asPose + "|none fits")
 		Return false
 	EndIf
+	If !MAE_Text.WaitForClimax(threadID) || threadID != sceneThread
+		Log("REQUEST|" + asPose + "|scene ended during a climax")
+		Return false
+	EndIf
 	playerControl = false
 	finishPlayed = false
+	climaxPending = false  ; the asked-for position wins over the new chain a recent climax would start
 	Log("REQUEST|" + asPose)
 	PlaySet(s, "request")
 	If MAE_FlowsEnabled.GetValueInt() != 1

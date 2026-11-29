@@ -12,6 +12,7 @@ every native it registers is declared, the fact texts hold no dates or feelings 
 usage: py -3 test/check_events.py
 """
 import glob
+from pathlib import Path
 import json
 import os
 import re
@@ -23,9 +24,9 @@ import checklib  # noqa: E402
 from checklib import check, warn  # noqa: E402
 CODING = os.path.dirname(ROOT)
 CPP_PATH = os.path.join(ROOT, 'plugin', 'src', 'Personal.cpp')
-CPP = open(CPP_PATH, encoding='utf-8').read()
+CPP = Path(CPP_PATH).read_text(encoding='utf-8')
 SCRIPTS = os.path.join(ROOT, 'Source', 'Scripts')
-PSC = {f: open(os.path.join(SCRIPTS, f), encoding='utf-8').read() for f in os.listdir(SCRIPTS) if f.endswith('.psc')}
+PSC = {f: Path(os.path.join(SCRIPTS, f)).read_text(encoding='utf-8') for f in os.listdir(SCRIPTS) if f.endswith('.psc')}
 FACTS = PSC['MLWW_Facts.psc']
 DATA = os.path.join(ROOT, 'SKSE', 'Plugins', 'StorageUtilData', 'MantellaLivingWorld')
 
@@ -163,7 +164,7 @@ def split_captures(caps):
 # Event fields, from CommonLibSSE-NG's headers: NiPointer keeps the reference alive, FormID / handle are looked up again.
 EVENT_FIELDS = {}
 for header in glob.glob(os.path.join(ROOT, 'plugin', 'lib', 'commonlibsse-ng', 'include', 'RE', '*', '*Event.h')):
-    for typ, field in re.findall(r'^\s+((?:RE::)?(?:NiPointer<\w+>|FormID|std::u?int\d+_t|ObjectRefHandle|ActorHandle|bool|float|BSFixedString))\s+(\w+);', open(header, encoding='utf-8', errors='ignore').read(), re.M):
+    for typ, field in re.findall(r'^\s+((?:RE::)?(?:NiPointer<\w+>|FormID|std::u?int\d+_t|ObjectRefHandle|ActorHandle|bool|float|BSFixedString))\s+(\w+);', Path(header).read_text(encoding='utf-8', errors='ignore'), re.M):
         EVENT_FIELDS.setdefault(field, set()).add(typ)
 SAFE_TYPE = re.compile(r'NiPointer|FormID|int\d+_t|Handle|bool|float|std::string|BSFixedString|time_point|uint32_t')
 RAW_REF = re.compile(r'\b(?:RE::)?(Actor|TESObjectREFR|PlayerCharacter|Character)\s*\*')
@@ -391,9 +392,9 @@ def caller_keys(func_name, idx, files, fname):
 
 world_uses = storage_uses(PSC, 'World')
 other = {}
-for path in glob.glob(os.path.join(CODING, 'Mantella-Living-World-*', 'Source', 'Scripts', '*.psc')):
-    if os.sep + 'Mantella-Living-World-World' + os.sep not in path:
-        other[os.path.basename(path)] = open(path, encoding='utf-8', errors='ignore').read()
+for path in glob.glob(os.path.join(CODING, '*', 'Source', 'Scripts', '*.psc')):
+    if os.sep + 'World' + os.sep not in path:
+        other[os.path.basename(path)] = Path(path).read_text(encoding='utf-8', errors='ignore')
 other_uses = [u for u in storage_uses(other, 'other') if u[4].startswith('MLWW_')]
 unresolved = sorted({f'{u[1]}:{u[5]} {u[4]}' for u in world_uses if u[4].startswith('?')})
 check('every StorageUtil key in World scripts resolves to a name', not unresolved, unresolved)
@@ -423,7 +424,7 @@ check(f'{len(other_uses)} uses of World keys in other modules match what World w
 
 # JsonUtil: the facts (World -> the Hub), world.json (World -> the Hub and Knowledge), quest_outcomes.json (the table
 # in this repo -> MLWW_State), knowledge_quests.json (Knowledge -> MLWW_State).
-hub_state = open(os.path.join(CODING, 'Mantella-Living-World-Hub', 'server', 'living_world', 'lw_state.py'), encoding='utf-8').read()
+hub_state = Path(os.path.join(CODING, 'Integration Hub', 'server', 'living_world', 'lw_state.py')).read_text(encoding='utf-8')
 check('the Hub reads every fact_ key as day|expires|priority|text',
       "startswith('fact_')" in hub_state and "split('|', 3)" in hub_state and 'len(parts) != 4' in hub_state)
 other_fact_writes = [f'{f}:{code.count(chr(10), 0, m.start()) + 1}' for f, text in PSC.items()
@@ -433,10 +434,10 @@ check('no World script writes a fact_ key except through MLWW_Facts.Put', not ot
 state = papyrus_code(PSC['MLWW_State.psc'])
 written = set(re.findall(r'JsonUtil\.Set(?:Raw)?Path\w*\(WORLD_FILE, "\.(\w+)"', state))
 readers = {}
-for path in [os.path.join(CODING, 'Mantella-Living-World-Hub', 'server', 'living_world', 'world_note.py'),
-             os.path.join(CODING, 'Mantella-Living-World-Hub', 'server', 'living_world', 'lw_state.py')] + \
-        glob.glob(os.path.join(CODING, 'Mantella-Living-World-Knowledge', 'server', '**', '*.py'), recursive=True):
-    text = open(path, encoding='utf-8').read()
+for path in [os.path.join(CODING, 'Integration Hub', 'server', 'living_world', 'world_note.py'),
+             os.path.join(CODING, 'Integration Hub', 'server', 'living_world', 'lw_state.py')] + \
+        glob.glob(os.path.join(CODING, 'Knowledge', 'server', '**', '*.py'), recursive=True):
+    text = Path(path).read_text(encoding='utf-8')
     for k in re.findall(r'\b(?:world|data)(?:\(\))?\.get\(["\'](\w+)', text):  # Knowledge's hookup names it data
         readers.setdefault(k, set()).add(os.path.relpath(path, CODING))
 unread = sorted(written - set(readers) - {'version', 'day', 'mq_stage', 'guilds', 'thane', 'war_side', 'hold'})  # hold: the Hub dropped its fallback to it (EXP-9)
@@ -444,7 +445,7 @@ check(f'world.json: {len(written)} keys written, each read by the Hub or Knowled
 for k in sorted(set(readers) - written):
     warn('world.json key read but never written by World', f'"{k}" read in {", ".join(sorted(readers[k]))}')
 
-rows = json.load(open(os.path.join(DATA, 'quest_outcomes.json'), encoding='utf-8'))['rows']
+rows = json.loads(Path(os.path.join(DATA, 'quest_outcomes.json')).read_text(encoding='utf-8'))['rows']
 present = set()
 
 
@@ -460,7 +461,7 @@ def walk(o, path):
 
 for r in rows:
     walk(r, '')
-top = set(json.load(open(os.path.join(DATA, 'quest_outcomes.json'), encoding='utf-8')))
+top = set(json.loads(Path(os.path.join(DATA, 'quest_outcomes.json')).read_text(encoding='utf-8')))
 read_paths = set()
 for m in re.finditer(r'JsonUtil\.(?:GetPath\w+|PathStringElements|PathCount|CanResolvePath)\(OUTCOMES,\s*([^)]*?)\)', state):
     expr = m.group(1)
@@ -479,9 +480,9 @@ missing = sorted(p for p in read_paths if p.startswith('.') and p not in present
 missing += sorted(f'.when{p} / .when.of[]{p}' for p in cond_paths if f'.when{p}' not in present and f'.when.of[]{p}' not in present)
 check(f'quest_outcomes.json ({len(rows)} rows) has every path MLWW_State reads', not missing, missing)
 
-kq = os.path.join(CODING, 'Mantella-Living-World-Knowledge', 'SKSE', 'Plugins', 'StorageUtilData', 'MantellaLivingWorld', 'knowledge_quests.json')
+kq = os.path.join(CODING, 'Knowledge', 'SKSE', 'Plugins', 'StorageUtilData', 'MantellaLivingWorld', 'knowledge_quests.json')
 if os.path.isfile(kq):
-    data = json.load(open(kq, encoding='utf-8'))
+    data = json.loads(Path(kq).read_text(encoding='utf-8'))
     ok = isinstance(data.get('stringList', {}).get('quests'), list)
     check('knowledge_quests.json holds the "quests" string list MLWW_State.ReadAllQuests reads', ok and 'JsonUtil.StringListToArray(QUESTS_WANTED, "quests")' in state)
 else:
@@ -521,7 +522,7 @@ check(f'the line array has room for every item ({slots})', slots >= line_fn.coun
 # Live test 8: battles.json recorded the player harming his own follower with drain and slow magic he never cast (an
 # aura, ability or enchantment he carries). The fight record keeps harmful magic only from a real cast: the active
 # effect's spell is no ability, constant effect, enchantment, disease or addiction, and came from a hand or the voice.
-BATTLE = open(os.path.join(ROOT, 'plugin', 'src', 'Battle.cpp'), encoding='utf-8').read()
+BATTLE = Path(os.path.join(ROOT, 'plugin', 'src', 'Battle.cpp')).read_text(encoding='utf-8')
 is_cast = re.search(r'bool IsCast\(const RE::ActiveEffect& a_active\).*?\n\t\t}\n', BATTLE, re.S)
 is_cast = is_cast.group(0) if is_cast else ''
 check('Battle: IsCast turns away abilities, enchantments, diseases, addictions, constant effects and instant casts',
@@ -581,7 +582,7 @@ for name, args, want in (("the player's Slow spell from his hand", ('spell', 'fi
 # counts an effect with no active effect left (an instant one, or one its conditions kept off) as a cast, so a perk or
 # passive on the player still got through. The player's harmful magic now needs a cast of a spell carrying that effect
 # (TESSpellCastEvent from the player) within a few seconds.
-PERSONAL = open(os.path.join(ROOT, 'plugin', 'src', 'Personal.cpp'), encoding='utf-8').read()
+PERSONAL = Path(os.path.join(ROOT, 'plugin', 'src', 'Personal.cpp')).read_text(encoding='utf-8')
 player_cast = re.search(r'bool PlayerCast\(.*?\n\t\t}\n', BATTLE, re.S)
 player_cast = player_cast.group(0) if player_cast else ''
 cast_fn = re.search(r'\tvoid Cast\(const RE::TESSpellCastEvent& a_event\).*?\n\t}\n', BATTLE, re.S)
@@ -710,7 +711,7 @@ check('Battle rule: no source and no swing (an aura with no spell named) is not 
 # Live session 12: menu dialogue spoken before Mantella's first talk of the session was lost (Mantella's own store); the
 # listener heard it. Each line an NPC speaks in the dialogue menu with the player is kept per NPC from game load, with the
 # topic the player chose, bounded, in menu_dialogue.json, which the Hub reads at a talk's first message.
-LISTENER = open(os.path.join(ROOT, 'plugin', 'src', 'Listener.cpp'), encoding='utf-8').read()
+LISTENER = Path(os.path.join(ROOT, 'plugin', 'src', 'Listener.cpp')).read_text(encoding='utf-8')
 handle = re.search(r'void HandleLine\(.*?\n\t\t}\n', LISTENER, re.S)
 handle = handle.group(0) if handle else ''
 keep = re.search(r'void KeepMenuLine\(.*?\n\t\t}\n', LISTENER, re.S)
@@ -732,16 +733,16 @@ check('Listener: nothing expires (kept until the Hub made a memory of it); bound
       and 'kMenuDays' not in LISTENER)
 check('Listener: each line keeps its plugin, place and game time (with the hour)',
       all(k in LISTENER for k in ('{ "plugin", l.plugin }', '{ "place", l.place }', '{ "day", l.day }', 'PlaceOf(a_actor)')))
-HUB_MENU = os.path.join(CODING, 'Mantella-Living-World-Hub', 'server', 'living_world', 'menu_dialogue.py')
+HUB_MENU = os.path.join(CODING, 'Integration Hub', 'server', 'living_world', 'menu_dialogue.py')
 check("Listener: the file it writes is the one the Hub reads",
       'StorageUtilData/MantellaLivingWorld/menu_dialogue.json' in LISTENER
-      and (not os.path.isfile(HUB_MENU) or "FILE = 'menu_dialogue.json'" in open(HUB_MENU, encoding='utf-8').read()))
+      and (not os.path.isfile(HUB_MENU) or "FILE = 'menu_dialogue.json'" in Path(HUB_MENU).read_text(encoding='utf-8')))
 check('Listener: the menu is read on the main thread (in the task), never in the sink',
       'KeepMenuLine' not in re.search(r'ProcessEvent\(const RE::TESTopicInfoEvent\*.*?\n\t\t\t}\n', LISTENER, re.S).group(0))
 
 # Pairs: only the player's spouse (game or M.A.R.A.S married), adopted children and the steward are the household that
 # "lives together as family"; Relationships' MRB_Close alone also covers the engaged, dating and lovers.
-PAIRS = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Pairs.psc'), encoding='utf-8').read()
+PAIRS = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Pairs.psc')).read_text(encoding='utf-8')
 house = re.search(r'(?m)^bool Function Household\(.*?^EndFunction', PAIRS, re.S)
 house = house.group(0) if house else ''
 check('Pairs: the household is the spouse, not anyone Relationships marks close',
@@ -751,7 +752,7 @@ check('Pairs: the household is the spouse, not anyone Relationships marks close'
 # Plugin files and tasks: a refused rename never falls back to a truncating direct write and never sleeps on the worker;
 # a wrong-typed field in battles.json or menu_dialogue.json never escapes a main-thread task; ended fights are not
 # rewritten at the main menu or during a loading screen, and the root player is never "someone".
-WRITER = open(os.path.join(ROOT, 'plugin', 'src', 'Writer.cpp'), encoding='utf-8').read()
+WRITER = Path(os.path.join(ROOT, 'plugin', 'src', 'Writer.cpp')).read_text(encoding='utf-8')
 write_text = re.search(r'void WriteText\(.*?\n\t\t}\n', WRITER, re.S)
 write_text = write_text.group(0) if write_text else ''
 check('Writer: a refused rename is retried later, never written in place', 'RetryRename(' in write_text
@@ -771,7 +772,7 @@ save_menu = save_menu.group(0) if save_menu else ''
 check('Listener: a captured line only marks the store dirty; one save runs later in a main-thread task',
       'g_menuDirty = true' in save_menu and 'Writer::RunLater(kMenuSaveDelay' in save_menu and 'AddTask(' in save_menu
       and 'menu = g_menu' not in save_menu, save_menu[:300])
-MAIN = open(os.path.join(ROOT, 'plugin', 'src', 'main.cpp'), encoding='utf-8').read()
+MAIN = Path(os.path.join(ROOT, 'plugin', 'src', 'main.cpp')).read_text(encoding='utf-8')
 check('Listener: pending menu lines are written on a game save and before a load',
       re.search(r'kSaveGame \|\| a_msg->type == SKSE::MessagingInterface::kPreLoadGame\) \{\s*MLWW::Listener::FlushMenu\(\)', MAIN) is not None
       and 'MLWW::Listener::GameLoaded(' in MAIN)
@@ -792,10 +793,10 @@ check('Battle: after a fight ends, the combat flag alone starts no new one (a bl
       '} else if (!g_waitNew || HostileCombatant()) {' in tick and begin is not None and 'g_waitNew = false' in begin.group(0))
 
 # Papyrus: a load never keeps a full-scan time from before it; the initiative scan does nothing with nobody to bring over.
-STATE = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_State.psc'), encoding='utf-8').read()
+STATE = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_State.psc')).read_text(encoding='utf-8')
 check('State: Register clears the full-scan due flag before the load scan is due',
       re.search(r'fullDue = false[^\n]*\n\s*DueFull\("load"', STATE) is not None)
-INITIATIVE = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Initiative.psc'), encoding='utf-8').read()
+INITIATIVE = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Initiative.psc')).read_text(encoding='utf-8')
 scan = re.search(r'(?m)^Actor Function Scan\(\).*?^EndFunction', INITIATIVE, re.S)
 scan = scan.group(0) if scan else ''
 check('Initiative: Scan returns before Calm() when nobody wants to tell anything',
@@ -811,7 +812,7 @@ check('Initiative: a reason whose quest stopped or moved on is forgotten before 
       and 0 <= scan.find('ElseIf Outdated(npc)') < scan.find('npc.Is3DLoaded()'), outdated[:300])
 
 # Personal: a hit in a bar brawl (DGIntimidateFaction) is no assault.
-PERSONAL_PSC = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Personal.psc'), encoding='utf-8').read()
+PERSONAL_PSC = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Personal.psc')).read_text(encoding='utf-8')
 struck = re.search(r'(?m)^Event OnStruck\(.*?^EndEvent', PERSONAL_PSC, re.S)
 struck = struck.group(0) if struck else ''
 check('Personal: a struck NPC in a brawl (DGIntimidateFaction) logs no assault',

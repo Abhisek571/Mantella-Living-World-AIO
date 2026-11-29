@@ -657,7 +657,7 @@ Function Switch(string asKind, string asWho)
 		NoSceneFor(partner, asKind, asWho)
 		Return
 	EndIf
-	If sceneID != current
+	If sceneID != current && MAE_Text.WaitForClimax(id)
 		OThread.WarpTo(id, sceneID, false)
 	EndIf
 	If !started || thread != id
@@ -680,8 +680,13 @@ Function StartTimer(float afSeconds)
 	RegisterForSingleUpdate(afSeconds)
 EndFunction
 
-; Stamps the end before the stop: anything that starts next waits the restart gap even before the end event comes.
+; Waits out a climax first (MAE_Text.ClimaxBusy). Stamps the end before the stop: anything that starts next waits the
+; restart gap even before the end event comes.
 Function StopThread(int aiThread)
+	MAE_Text.MarkStopAsked(aiThread)  ; before the wait: no flow warp may slip in while it waits
+	If !MAE_Text.WaitForClimax(aiThread)
+		Return
+	EndIf
 	StorageUtil.SetFloatValue(None, MAE_Text.KeySceneEnded(), Utility.GetCurrentRealTime())
 	OThread.Stop(aiThread)
 EndFunction
@@ -852,6 +857,7 @@ EndEvent
 Event OnThreadEnd(string asEventName, string asArg, float afThreadID, Form akSender)
 	float now = Utility.GetCurrentRealTime()
 	StorageUtil.SetFloatValue(None, MAE_Text.KeySceneEnded(), now)
+	MAE_Text.ClearStopAsked(afThreadID as int)  ; a new scene may get the same thread id
 	ClearScene(afThreadID as int)
 	If (afThreadID as int) != thread || (!starting && !started)
 		Return

@@ -19,7 +19,7 @@ TakeGift                    opens the game's gift menu so the player picks the g
 Who: followers, friends and lovers (the Hub's close or follower standing, a teammate, vanilla rank 1 or more) and an NPC
 under an absolute command (MLW_CommandUntil) give and take freely. A stranger trades gold for goods or services only:
 they pay gold or hand goods over only up to the value the player handed them in this talk (credit, cleared when a talk
-starts). The confirm boxes are the player's consent; an NPC flagged "Trades without asking" skips them (TradesFree).
+starts); goods go for half their barter price or more, as a merchant's agreed price. The confirm boxes are the player's consent; an NPC flagged "Trades without asking" skips them (TradesFree).
 They show only when gold or goods leave the player: Yes, Not now and, when the UIExtensions text box is there, Custom
 answer. A custom answer is what really moves and what the NPC is told: an amount of gold ("2000", "2,000", "2000 gold"),
 for an item another count of it or gold instead ("50 gold"), for a purchase the price paid (never under half the shop
@@ -269,8 +269,11 @@ string Function GiveItem(Actor akNpc, string asItem, int aiCount)
 	int value = MenuPrice(item) * count
 	If !Free(akNpc)
 		int credit = Credit(akNpc)
-		If value > credit
-			Return Fail(who + " will not give a stranger goods", StrangerPays(who, player, credit) + ", and " + Pieces(item, count) + " is worth " + value + " gold")
+		; a price the player paid through the game stands down to half the barter price, the floor OfferTrade holds a
+		; merchant's price to (live test 20: Hod sold Cooked Beef, worth 16, for the 10 gold the player paid; refused)
+		int least = Math.Ceiling(value * PRICE_MIN)
+		If least > credit
+			Return Fail(who + " will not give a stranger goods", StrangerPays(who, player, credit) + ", and " + Pieces(item, count) + " is worth " + value + " gold; " + who + " hands it over for " + least + " gold or more")
 		EndIf
 	EndIf
 	int had = PlayerRef.GetItemCount(item)

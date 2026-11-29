@@ -326,7 +326,9 @@ def marriage_text(messages, speakers) -> str:
     newest = next((m.get('content') for m in reversed(messages or []) if isinstance(m, dict) and m.get('role') == 'user'), '')
     if isinstance(newest, list):
         newest = ' '.join(p.get('text', '') for p in newest if isinstance(p, dict) and isinstance(p.get('text'), str))
-    if not isinstance(newest, str) or not MARRIAGE_WORDS.search(newest):
+    from . import memory
+    # the player's words only: Relationships' ties event ("Alvor's ties: ... wife Sigrid") is no talk of marrying
+    if not isinstance(newest, str) or not MARRIAGE_WORDS.search(memory.spoken_words(newest)):
         return ''
     notes = [s.get('marriage_note').strip() for s in speakers or []
              if isinstance(s.get('marriage_note'), str) and s.get('marriage_note').strip()]

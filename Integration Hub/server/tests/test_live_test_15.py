@@ -126,7 +126,7 @@ def part_late_scenes(tmp):
 
 # --- 2. the talk that starts by itself after a scene ---------------------------------------------------------------------
 def part_after_scene_talk():
-    psc = CODING / 'Mantella-Living-World-Relationships' / 'Source' / 'Scripts' / 'MRB_Ledger.psc'
+    psc = CODING / 'Relationships' / 'Source' / 'Scripts' / 'MRB_Ledger.psc'
     if not psc.is_file():
         return print('SKIP the Relationships repository is not next to this one')
     src = psc.read_text(encoding='utf-8')
@@ -224,7 +224,7 @@ def part_hood():
     text = npc_block.recognition_text([('Sigrid', '013483')], [{'name': 'Sigrid', 'ref_id': '013483'}], 'Brom',
                                       lambda n, r, s: False, {'hold': 'Whiterun'}, hidden=True)
     check("the Hub's own greeting line too", 'Sigrid does not recognise the hooded stranger' in text and 'Brom' not in text, text)
-    psc = CODING / 'Mantella-Living-World-World' / 'Source' / 'Scripts' / 'MLWW_Recognition.psc'
+    psc = CODING / 'World' / 'Source' / 'Scripts' / 'MLWW_Recognition.psc'
     if psc.is_file():
         src = psc.read_text(encoding='utf-8')
         check("World's verdict line (the source) no longer carries the name",

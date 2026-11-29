@@ -12,6 +12,7 @@
 usage: py -3 test/check_trade.py
 """
 import json
+from pathlib import Path
 import math
 import os
 import re
@@ -22,10 +23,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checklib  # noqa: E402
 from checklib import check  # noqa: E402
 CODING = os.path.dirname(ROOT)
-HUB = os.path.join(CODING, 'Mantella-Living-World-Hub')
-TRADE = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Trade.psc'), encoding='utf-8').read()
-UTIL = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Util.psc'), encoding='utf-8').read()
-CRIME = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Crime.psc'), encoding='utf-8').read()
+HUB = os.path.join(CODING, 'Integration Hub')
+TRADE = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Trade.psc')).read_text(encoding='utf-8')
+UTIL = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Util.psc')).read_text(encoding='utf-8')
+CRIME = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Crime.psc')).read_text(encoding='utf-8')
 ACTIONS = os.path.join(ROOT, 'SKSE', 'Plugins', 'MantellaSoftware', 'data', 'actions')
 STOCK = {'AbsolveCrime', 'AddToConversation', 'Attack', 'Barter', 'Brawl', 'CancelTravel', 'CastSpell', 'CheckDirections',
          'CollectIngredients', 'Emote', 'EndConversation', 'Flee', 'Follow', 'Inventory', 'LeadTo', 'Listen', 'Look', 'Loot',
@@ -61,7 +62,7 @@ def block(kind, name):
 # ---------------------------------------------------------------------------------------------------------------------
 trade_files = {}
 for f in sorted(os.listdir(ACTIONS)):
-    data = json.load(open(os.path.join(ACTIONS, f), encoding='utf-8'))
+    data = json.loads(Path(os.path.join(ACTIONS, f)).read_text(encoding='utf-8'))
     if data['identifier'] in props.values():
         trade_files[data['identifier']] = data
 check('one trade action file (Trade, the kind inside)', list(trade_files) == [props['ACTION_TRADE']], sorted(trade_files))
@@ -197,11 +198,11 @@ result = re.search(r'Function Result\(.*?EndFunction', UTIL, re.S).group(0)
 check('MLWW_Util.Result shows the HUD line and sends the event line', 'Hud(asHud)' in result and 'Send(asSource, asFact)' in result)
 hud = re.search(r'Function Hud\(.*?EndFunction', UTIL, re.S).group(0)
 check('World HUD lines obey the Hub switch MLW_ActionHud (0x80D), on when missing', '0x00080D' in hud and '!on || on.GetValueInt() != 0' in hud)
-notify = open(os.path.join(HUB, 'Source', 'Scripts', 'MLW_Notify.psc'), encoding='utf-8').read()
+notify = Path(os.path.join(HUB, 'Source', 'Scripts', 'MLW_Notify.psc')).read_text(encoding='utf-8')
 check('the Hub MLW_Notify reads the same switch', '0x00080D' in notify and '!on || on.GetValueInt() != 0' in notify)
 glob_yaml = os.path.join(HUB, 'esp', 'Globals', 'MLW_ActionHud - 00080D_Mantella Living World - Integration Hub.esp.yaml')
-check('the switch is a Hub global, on by default', os.path.isfile(glob_yaml) and 'Data: 1' in open(glob_yaml, encoding='utf-8').read())
-mcm = json.load(open(os.path.join(HUB, 'MCM', 'Config', 'Mantella Living World - Integration Hub', 'config.json'), encoding='utf-8'))
+check('the switch is a Hub global, on by default', os.path.isfile(glob_yaml) and 'Data: 1' in Path(glob_yaml).read_text(encoding='utf-8'))
+mcm = json.loads(Path(os.path.join(HUB, 'MCM', 'Config', 'Mantella Living World - Integration Hub', 'config.json')).read_text(encoding='utf-8'))
 toggles = [c for p in mcm['pages'] for c in p['content'] if c.get('valueOptions', {}).get('sourceForm', '').endswith('|80D')]
 check('the MCM has an "Action notifications" toggle for it', len(toggles) == 1 and toggles[0]['type'] == 'toggle', toggles)
 raw = [f for f, t in (('MLWW_Trade', code(TRADE)), ('MLWW_Crime', code(CRIME))) if 'Debug.Notification' in t]
@@ -327,7 +328,7 @@ check('Custom answer is shown only when the text box is there', 'bool withText =
       and re.search(r'If withText\s+pick = SkyMessage\.Show\([^\n]*CUSTOM_ANSWER\)\s+Else\s+pick = SkyMessage\.Show\(note \+ asQuestion, asYes, "Not now"\)', confirm) is not None)
 check('the text box is the UIExtensions one the Hub uses, checked by its plugin',
       'UIExtensions.esp' in block('Function', 'TextBox') and 'UIExtensions.OpenMenu("UITextEntryMenu")' in block('Function', 'TypedText')
-      and 'UIExtensions.OpenMenu("UITextEntryMenu")' in open(os.path.join(HUB, 'Source', 'Scripts', 'MLW_Command.psc'), encoding='utf-8').read())
+      and 'UIExtensions.OpenMenu("UITextEntryMenu")' in Path(os.path.join(HUB, 'Source', 'Scripts', 'MLW_Command.psc')).read_text(encoding='utf-8'))
 check('World has the UIExtensions compile stub', os.path.isfile(os.path.join(ROOT, 'build', 'stubs', 'UIExtensions.psc')))
 check('an answer not understood shows a note and the box again', 'note = "Not understood: "' in confirm and 'While true' in confirm)
 for fn, moved in (('AskGold', 'PayGold(akNpc, amount)'), ('AskItem', 'PlayerRef.RemoveItem(item, count, true, akNpc)'), ('OfferTrade', 'MoveGold(PlayerRef, till, price)')):
@@ -366,10 +367,10 @@ check('credit is cleared when a talk starts', 'StorageUtil.UnsetIntValue(Storage
 check("OfferTrade's own trade event is not told again as a barter menu", 'ownTrades += 1' in block('Function', 'OfferTrade') and 'ownTrades -= 1' in block('Event', 'OnBarterDone'))
 check('the carry keys World writes are the ones the Hub reads',
       all(f'"{k}"' in SRC for k in ('carry_gold', 'carry_items', 'merchant', 'stock'))
-      and all(f"'{k}'" in open(os.path.join(HUB, 'server', 'living_world', 'trade.py'), encoding='utf-8').read() for k in ('carry_gold', 'carry_items', 'merchant', 'stock')))
+      and all(f"'{k}'" in Path(os.path.join(HUB, 'server', 'living_world', 'trade.py')).read_text(encoding='utf-8') for k in ('carry_gold', 'carry_items', 'merchant', 'stock')))
 # live test 9: stock named only the dearest five wares and Lucan denied having the Oakflesh tome his chest held. Every
 # ware now goes into the "wares" list with its kind; the Hub names a few of each kind and counts the rest.
-hub_trade = open(os.path.join(HUB, 'server', 'living_world', 'trade.py'), encoding='utf-8').read()
+hub_trade = Path(os.path.join(HUB, 'server', 'living_world', 'trade.py')).read_text(encoding='utf-8')
 write_wares = block('Function', 'WriteWares')
 check('WriteCarry writes the wares list (cleared for a non-merchant)', 'WriteWares(path, chest)' in block('Function', 'WriteCarry')
       and 'JsonUtil.StringListClear(asPath, "wares")' in write_wares and write_wares.index('StringListClear') < write_wares.index('If !akChest'))
@@ -401,9 +402,9 @@ def port_complete(entries, max_scan=150):
 
 check('wares rule: 150 entries read whole, 151 not, an empty chest is complete',
       port_complete(list(range(150))) and not port_complete(list(range(151))) and port_complete([]))
-rules = open(os.path.join(ROOT, 'SKSE', 'Plugins', 'MantellaSoftware', 'data', 'prompt_rules', '20_world.txt'), encoding='utf-8').read()
+rules = Path(os.path.join(ROOT, 'SKSE', 'Plugins', 'MantellaSoftware', 'data', 'prompt_rules', '20_world.txt')).read_text(encoding='utf-8')
 check('the World rule no longer says gold moves only in the barter menu', 'trade actions' in rules and 'Nothing happened' in rules)
-records = open(os.path.join(ROOT, 'tools', 'make_records.py'), encoding='utf-8').read()
+records = Path(os.path.join(ROOT, 'tools', 'make_records.py')).read_text(encoding='utf-8')
 check('the trade quest is in the plugin', "'MLWW_Trade'" in records and os.path.isfile(os.path.join(ROOT, 'esp', 'Quests', 'MLWW_QuestTrade - 000808_Mantella Living World - World.esp.yaml')))
 
 
@@ -480,7 +481,8 @@ class Talk:
         return True
 
     def give_item(self, value):
-        if not self.free and value > self.credit:
+        # a price the player paid through the game stands down to half the barter price (OfferTrade's floor)
+        if not self.free and math.ceil(value * 0.5) > self.credit:
             return False
         self.credit = max(0, self.credit - value)
         return True
@@ -493,6 +495,19 @@ check('stranger: paid 50, hands over goods worth 40', s.ask_gold(50) and s.give_
 check('stranger: then 10 change at most', not s.give_gold(11) and s.give_gold(10) and s.credit == 0)
 check('stranger: declined box moves nothing', not s.ask_gold(30, yes=False) and s.credit == 0)
 f = Talk(free=True)
+h = Talk(free=False)
+# live test 20: Hod agreed 10 gold for Cooked Beef (barter price 16), the gold box took the 10, give_item was refused
+check('stranger: paid 10 through the game, goods worth 16 are handed over (half price or more)', h.ask_gold(10) and h.give_item(16) and h.credit == 0)
+h = Talk(free=False)
+check('stranger: paid 10, goods worth 21 still refused (under half price)', h.ask_gold(10) and not h.give_item(21) and h.credit == 10)
+check('stranger: nothing paid, cheap goods still refused', not Talk(free=False).give_item(2))
+give_item_src = block('Function', 'GiveItem')
+check('script: GiveItem holds a stranger to half the barter price, PRICE_MIN, as OfferTrade',
+      'int least = Math.Ceiling(value * PRICE_MIN)' in give_item_src and 'If least > credit' in give_item_src
+      and 'If value > credit' not in give_item_src)
+check('script: the refusal still names the worth (the Hub reads the goods from it) and the least price',
+      '" is worth " + value + " gold; " + who + " hands it over for " + least + " gold or more"' in give_item_src)
+check('script: the credit used is the full value (none left over to pay back)', 'UseCredit(akNpc, value)' in give_item_src)
 check('follower: gives freely, but only what they carry', f.give_gold(200) and not f.give_gold(400) and f.give_item(999))
 stranger_rule = block('Function', 'GiveGold') + block('Function', 'GiveItem')
 check('script: the stranger rule is in GiveGold and GiveItem', stranger_rule.count('If !Free(akNpc)') == 2 and stranger_rule.count('> credit') == 2)
@@ -515,7 +530,7 @@ check('script: AskItem credits the barter sell price, not the base value',
 check('script: GiveItem charges a stranger the barter menu price', 'int value = MenuPrice(item) * count' in block('Function', 'GiveItem'))
 mark = ask_item.find('"MLWW_TradeHanded"')
 check('script: AskItem marks the hand-over before it moves', 0 <= mark < ask_item.find('PlayerRef.RemoveItem(item, count, true, akNpc)'))
-personal = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Personal.psc'), encoding='utf-8').read()
+personal = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Personal.psc')).read_text(encoding='utf-8')
 on_gift = re.search(r'(?m)^Event OnGift\(.*?^EndEvent', personal, re.S)
 check('script: OnGift skips a Trade hand-over', on_gift is not None and on_gift.group(0).find('TradeHandOver(') >= 0
       and on_gift.group(0).find('TradeHandOver(') < on_gift.group(0).find('RecordGift('))

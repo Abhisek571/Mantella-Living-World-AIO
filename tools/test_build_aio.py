@@ -68,14 +68,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check('an older MCM file is stale', dict(B.stale_files('knowledge', staged, repo)).get('MCM/Config/Mod/config.json') == 'differs from the source')
     put(staged, 'MCM/Config/Mod/config.json', b'{"a": 1}')
 
-    mirror = os.path.join(tmp, 'mirror')
-    put(mirror, 'Source/Scripts/A.psc', b'Scriptname A\r\nint x\r\n')
-    put(mirror, 'Source/Scripts/Old.psc', b'x')
-    put(mirror, 'server/lw_knowledge/hookup.py', b'print(0)\n')
-    diff = dict(B.mirror_differences(mirror, repo))
-    check('an out-of-date mirror is reported (changed and removed files), CRLF is not',
-          diff == {'Source/Scripts/Old.psc': 'not in the module repository', 'server/lw_knowledge/hookup.py': 'differs'}, diff)
-
     dac_repo, dac_staged = os.path.join(tmp, 'dac'), os.path.join(tmp, 'dac_staged')
     put(dac_repo, 'Scripts/Source/MantellaConversation.psc', b'new')
     put(dac_repo, 'setup_backend.py', b'x')

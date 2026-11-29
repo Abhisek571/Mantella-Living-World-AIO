@@ -2,7 +2,13 @@
 
 Every change to Mantella Living World - OStim Expansion. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.2.3 (2026-11-29)
+
+### Fixed
+- Possible crash in OStim.dll during a climax: ending a scene, changing the act or position, and moving to the next stage of a flow now wait while OStim is in a climax (a climax scene, anyone at full excitement, or the 8 seconds after a climax), for at most 15 seconds. A flow also never changes the scene while that scene is being ended. The Hub's debug log notes each wait.
+- A position asked for right after the partner's climax is no longer replaced a moment later by a new set of the flow.
+
+## 1.2.2 (2026-11-24)
 
 ### Changed
 - Code cleanup of the flow generator and the offline test tools: long functions split into smaller steps, new tests. No change in game behaviour.

@@ -26,7 +26,7 @@ MARAS011 = {
 class CheckPapyrus(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = os.path.join(self.tmp.name, 'Mantella-Living-World-Relationships')
+        self.root = os.path.join(self.tmp.name, 'Relationships')
         for part in COPIED:
             shutil.copytree(os.path.join(REPO, part), os.path.join(self.root, part))
         self.mo2 = os.path.join(self.tmp.name, 'MO2')

@@ -11,3 +11,6 @@ AGENTS.md
 .claude/
 .codex/
 docs/superpowers/
+
+# local test kit: personal paths and recorded test audio, never published
+/TestKit/

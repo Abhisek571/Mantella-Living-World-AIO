@@ -571,7 +571,9 @@ def others_text(store, people, messages=None) -> str:
     if store is None:
         return ''
     here = [memory.file_name(n).lower() for n, _ in people or []]
-    recent = ' '.join(str(m.get('content') or '') for m in (messages or [])[-4:] if isinstance(m, dict) and isinstance(m.get('content'), str))
+    # what was said, not the event lines before the player's words: Mantella's nearby list names bystanders nobody spoke of
+    recent = ' '.join(memory.spoken_words(m['content']) if m.get('role') == 'user' else m['content']
+                      for m in (messages or [])[-4:] if isinstance(m, dict) and isinstance(m.get('content'), str))
     lines = []
     for name, _, note in _all_others(store):
         low = name.lower()

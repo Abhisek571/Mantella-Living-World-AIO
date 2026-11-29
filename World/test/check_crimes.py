@@ -9,6 +9,7 @@
 usage: py -3 test/check_crimes.py
 """
 import json
+from pathlib import Path
 import os
 import re
 import shutil
@@ -19,8 +20,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checklib  # noqa: E402
 from checklib import check  # noqa: E402
-HUB = os.path.join(os.path.dirname(ROOT), 'Mantella-Living-World-Hub', 'server')
-PERSONAL = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Personal.psc'), encoding='utf-8').read()
+HUB = os.path.join(os.path.dirname(ROOT), 'Integration Hub', 'server')
+PERSONAL = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Personal.psc')).read_text(encoding='utf-8')
 
 
 def func(name):
@@ -223,7 +224,7 @@ else:
 
 # Settle: the free paths (Thane/fame waiver, persuade) take stolen goods like a payment, so the player is asked first
 # when the action asks (abAsk); a bribe promises "You keep any stolen goods".
-CRIME = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Crime.psc'), encoding='utf-8').read()
+CRIME = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Crime.psc')).read_text(encoding='utf-8')
 m = re.search(r'(?m)^string Function Settle\(.*?^EndFunction', CRIME, re.S)
 settle = m.group(0) if m else ''
 takes = [i.start() for i in re.finditer(r'ClearTakingGoods\(crime', settle)]
@@ -240,8 +241,8 @@ try:
     subprocess.run([sys.executable, '-B', os.path.join(ROOT, 'tools', 'make_records.py')], cwd=gen, check=True, capture_output=True)
     actions = os.path.join('SKSE', 'Plugins', 'MantellaSoftware', 'data', 'actions')
     for fn in sorted(os.listdir(os.path.join(gen, actions))):
-        made = open(os.path.join(gen, actions, fn), encoding='utf-8').read()  # text mode reads either line end the same
-        shipped = open(os.path.join(ROOT, actions, fn), encoding='utf-8').read()  # text mode reads either line end the same
+        made = Path(os.path.join(gen, actions, fn)).read_text(encoding='utf-8')  # text mode reads either line end the same
+        shipped = Path(os.path.join(ROOT, actions, fn)).read_text(encoding='utf-8')  # text mode reads either line end the same
         check(f'make_records.py regenerates {fn} as shipped', made == shipped)
 finally:
     shutil.rmtree(gen, ignore_errors=True)

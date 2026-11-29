@@ -310,7 +310,7 @@ Function RequestScene(Actor[] akNpcs, bool abAfterAffection, bool abNamePeople =
 			Return
 		EndIf
 		If OThread.QuickStart(actors) < 0
-			Log("FAILED|QuickStart")
+			MAE_Text.LogStartFailure(actors, "ASK|", MAE_TestMode.GetValueInt() == 1)
 			Positions.AddMantellaEvent("The scene could not start, so " + Names(akNpcs) + " and the player carry on as they were.")
 			Return
 		EndIf
@@ -383,7 +383,9 @@ Function Skip(Actor[] akNpcs)
 	If here && here.GetName() != ""
 		line += " in " + here.GetName()
 	EndIf
-	Positions.AddMantellaEvent(line + ".")
+	; with a turn of its own, as a real scene's end line (MAE_Live.SendEndLine; live tests 18 and 19: it went out only
+	; with the player's next line); a mod event, so this request is not held while that turn waits
+	SendModEvent("MAE_SceneEndLine", line + ".")
 EndFunction
 
 ; What OSL Aroused does for an OStim climax.

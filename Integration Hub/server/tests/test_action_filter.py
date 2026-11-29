@@ -43,7 +43,7 @@ steward = dict(stranger, name='Proventus Avenicci', authority=1)
 check('authority gate: a steward (no guard) may settle a bounty, a stranger may not',
       action_filter.may_use(steward, 'authority') and not action_filter.may_use(stranger, 'authority')
       and action_filter.may_use(dict(guard, authority=1), 'authority') and not action_filter.may_use({'minor': 0}, 'authority'))
-_world = SERVER.parent.parent / 'Mantella-Living-World-World' / 'SKSE' / 'Plugins' / 'MantellaSoftware' / 'data' / 'actions'
+_world = SERVER.parent.parent / 'World' / 'SKSE' / 'Plugins' / 'MantellaSoftware' / 'data' / 'actions'
 if _world.is_dir():
     for _f in ('mantella_mlww_settle_crime.json', 'mantella_mlww_report_crime.json'):
         _gate = json.loads((_world / _f).read_text(encoding='utf-8')).get('lw_gate')
@@ -137,7 +137,7 @@ group = [dict(lover, scene=1), dict(lover, name='Aela', scene=0)]
 note = action_filter.speaker_note(action_filter.filter_actions(stools, group, SGATES), group, SGATES)
 check('scene gate: in a group only the one in the scene may use them', note == '(Only Ysolda may use: ChangePosition, RateFavoritePositions.)', note)
 # the real OStim Expansion action files (repository next to this one), when present: scene-only ones carry the gate
-OSTIM_ACTIONS = SERVER.resolve().parent.parent / 'Mantella-Living-World-OStim-Expansion' / 'SKSE' / 'Plugins' / 'MantellaSoftware' / 'data' / 'actions'
+OSTIM_ACTIONS = SERVER.resolve().parent.parent / 'OStim Expansion' / 'SKSE' / 'Plugins' / 'MantellaSoftware' / 'data' / 'actions'
 if OSTIM_ACTIONS.is_dir():
     real = action_filter.load_gates(str(OSTIM_ACTIONS))
     scene_only = sorted(n for n, g in real.items() if 'scene' in g.split('+'))

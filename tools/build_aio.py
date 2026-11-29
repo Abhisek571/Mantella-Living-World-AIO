@@ -3,8 +3,8 @@
 Takes the newest release archives that already exist (the Integration Hub's dist folder for the Living World modules,
 Direct AI Connect's release folder for the patched Mantella.exe), lays each one out as its own FOMOD option and packs
 one .7z into dist/. Nothing is rebuilt from source here: the AIO carries exactly the files of the separate releases.
-It stops when a release archive does not match its module's current source (--allow-stale packs it anyway), and warns
-when a source mirror folder in this repository is out of date.
+It stops when a release archive does not match its module's current source, the module's folder in this repository
+(--allow-stale packs it anyway).
 
 usage: py -3 tools/build_aio.py [--version 1.0.0] [--keep] [--allow-stale]
 """
@@ -12,9 +12,8 @@ import argparse, glob, json, os, re, shutil, subprocess, sys
 from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CODING = os.path.dirname(HERE)
-HUB_DIST = os.path.join(CODING, 'Mantella-Living-World-Hub', 'dist')
-DAC_RELEASE = os.path.join(CODING, 'Mantella-Direct-AI-Connect', 'release')
+HUB_DIST = os.path.join(HERE, 'Integration Hub', 'dist')
+DAC_RELEASE = os.path.join(HERE, 'Direct AI Connect', 'release')
 SEVEN_ZIP = r'C:\Program Files\7-Zip\7z.exe'
 STAGE = os.path.join(HERE, 'build', 'stage')
 OUT = os.path.join(HERE, 'dist')
@@ -63,16 +62,11 @@ def newest(folder, prefix, ext):
 
 
 # Every bundled module must match its current source. The release archive found is what ships: one older than the source
-# stops the build (--allow-stale builds anyway). The source mirror folders in this repository are what GitHub shows:
-# a difference is a loud warning, since nothing of them is packed.
-REPOS = {'hub': 'Mantella-Living-World-Hub', 'dac': 'Mantella-Direct-AI-Connect',
-         'relationships': 'Mantella-Living-World-Relationships', 'world': 'Mantella-Living-World-World',
-         'knowledge': 'Mantella-Living-World-Knowledge', 'survival': 'Mantella-Living-World-Survival',
-         'followers': 'Mantella-Living-World-Followers', 'missives': 'Mantella-Living-World-Missives',
-         'arousal': 'Mantella-Living-World-Arousal', 'ostim': 'Mantella-Living-World-OStim-Expansion'}
+# stops the build (--allow-stale builds anyway). Each module's source is its folder in this repository.
 MIRRORS = {'hub': 'Integration Hub', 'dac': 'Direct AI Connect', 'relationships': 'Relationships', 'world': 'World',
            'knowledge': 'Knowledge', 'survival': 'Survival', 'followers': 'Followers', 'missives': 'Missives',
            'arousal': 'Arousal', 'ostim': 'OStim Expansion'}
+REPOS = MIRRORS
 # Where the Hub's tools/build.py takes an archive file from: extensions/<name>/ <- server/<name>/, and an extension's
 # data folder (Knowledge: extensions/lw_knowledge/data/ <- data/)
 EXTENSION_DATA = {'lw_knowledge': 'data'}
@@ -153,18 +147,6 @@ def stale_files(key, staged, repo):
             wanted_type = folder in data or src.endswith(('.psc', '.py'))
             if wanted_type and src not in seen and os.path.basename(src) not in BUILD_IGNORED:
                 out.append((src, 'in the source, not in the archive'))
-    return out
-
-
-def mirror_differences(mirror, repo):
-    """Files of this repository's source mirror that differ from the module repository, or that it no longer has."""
-    out = []
-    for rel in _rel_files(mirror):
-        path = os.path.join(repo, rel)
-        if not os.path.isfile(path):
-            out.append((rel, 'not in the module repository'))
-        elif not _same(os.path.join(mirror, rel), path):
-            out.append((rel, 'differs'))
     return out
 
 
@@ -307,17 +289,11 @@ def main():
         archive = newest(DAC_RELEASE, prefix, 'zip') if key == 'dac' else newest(HUB_DIST, prefix, '7z')
         dest = os.path.join(STAGE, folder)
         unpack(archive, dest)
-        repo = os.path.join(CODING, REPOS[key])
-        rows = stale_files(key, dest, repo) if os.path.isdir(repo) else [(repo, 'module repository not found')]
+        repo = os.path.join(HERE, REPOS[key])
+        rows = stale_files(key, dest, repo) if os.path.isdir(repo) else [(repo, 'module folder not found')]
         if rows:
             stale.append(key)
-            report(f'STALE: {os.path.basename(archive)} does not match {REPOS[key]} ({len(rows)} files)', rows)
-        mirror = os.path.join(HERE, MIRRORS[key])
-        if os.path.isdir(mirror) and os.path.isdir(repo):
-            diff = mirror_differences(mirror, repo)
-            if diff:
-                report(f'WARNING: the source mirror {MIRRORS[key]}/ in this repository is out of date with {REPOS[key]} '
-                       f'({len(diff)} files; not packed, but GitHub shows it)', diff, limit=5)
+            report(f'STALE: {os.path.basename(archive)} does not match {REPOS[key]}/ ({len(rows)} files)', rows)
         if key == 'dac':
             stage_dac(dest)
         used.append((folder, os.path.basename(archive)))

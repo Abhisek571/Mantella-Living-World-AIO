@@ -15,6 +15,7 @@ no game needed.
 usage: py -3 test/check_scan.py
 """
 import heapq
+from pathlib import Path
 import os
 import re
 import sys
@@ -23,8 +24,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checklib  # noqa: E402
 from checklib import check  # noqa: E402
-PSC = open(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_State.psc'), encoding='utf-8').read()
-CPP = open(os.path.join(ROOT, 'plugin', 'src', 'Personal.cpp'), encoding='utf-8').read()
+PSC = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_State.psc')).read_text(encoding='utf-8')
+CPP = Path(os.path.join(ROOT, 'plugin', 'src', 'Personal.cpp')).read_text(encoding='utf-8')
 
 
 def code(text):
@@ -511,7 +512,7 @@ def scenario_pending():
 def scenario_not_ready():
     """A talk before this save's first scan: the getters never run the scan inside the caller (an NPC_Added handler waited
     the whole scan), and the hood and "since we last met" lines are skipped instead of built from zero values."""
-    src = lambda n: open(os.path.join(ROOT, 'Source', 'Scripts', n), encoding='utf-8').read()
+    src = lambda n: Path(os.path.join(ROOT, 'Source', 'Scripts', n)).read_text(encoding='utf-8')
     state = src('MLWW_State.psc')
     fresh = re.search(r'(?m)^Function EnsureFresh\(\).*?^EndFunction', state, re.S)
     check('EnsureFresh only asks for a scan (no forced Pump in the caller)', fresh is not None and 'Pump(' not in fresh.group(0)

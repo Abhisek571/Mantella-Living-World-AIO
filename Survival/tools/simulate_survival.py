@@ -31,7 +31,7 @@ import argparse, copy, itertools, json, os, random, re, struct, sys
 from dataclasses import dataclass, field
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HUB_SERVER = os.path.join(os.path.dirname(ROOT), 'Mantella-Living-World-Hub', 'server')
+HUB_SERVER = os.path.join(os.path.dirname(ROOT), 'Integration Hub', 'server')
 SETTINGS = json.load(open(os.path.join(ROOT, 'SKSE/Plugins/StorageUtilData/MantellaLivingWorld/survival_settings.json'), encoding='utf-8'))
 
 sys.path.insert(0, HUB_SERVER)
@@ -133,6 +133,8 @@ class Actor:
     los: bool = True
     asleep: bool = False
     detects: bool = True             # RequestDetectionLevel(player) > 0
+    bed_kind: int = 1                # KindOf(GetFurnitureReference(), GetCurrentLocation()) while in furniture
+    place: str = ''                  # GetCurrentLocation().GetName()
 
 
 @dataclass
@@ -666,6 +668,36 @@ class Sim:
             self.apply(r, self.W.start_kind, self.W.start_place, hours, now)
         self.W.sharers = None
 
+    def party_rest(self):  # MLWS_Beds.psc CheckPartyRest: every game hour, party members asleep on their own
+        now = self.now()
+        for r in self.party_near(100000.0):
+            self.note_rest(r, now)
+
+    def note_rest(self, ref, now):  # MLWS_Beds.psc NoteRest
+        self.return_from_away(ref, now)
+        a = self.actor(ref)
+        if not a.asleep:
+            self.sunset(ref, 'MLWS_AsleepFrom')
+            return
+        if not self.shas(ref, 'MLWS_AsleepFrom'):
+            self.sset(ref, 'MLWS_AsleepFrom', now - 1.0 / 24.0)
+        hours = f32((now - self.sget(ref, 'MLWS_AsleepFrom')) * 24.0)
+        self.W.sleep_truth[ref] = hours
+        self.apply(ref, a.bed_kind, a.place, hours, now)
+
+    def return_from_away(self, ref, now):  # MLWS_Beds.psc ReturnFromAway
+        known = self.shas(ref, 'MLWS_WithPartyAt')
+        last_with = self.sget(ref, 'MLWS_WithPartyAt', now)
+        self.sset(ref, 'MLWS_WithPartyAt', now)
+        if not known or now - last_with > 2.0:
+            self.sset(ref, 'MLWS_BackAt', now)
+
+    def days_awake(self, ref, now):  # MLWS_Beds.psc DaysAwake
+        since_bed = self.days_since(ref, 'MLWS_BedAt', now)
+        if not self.shas(ref, 'MLWS_BackAt'):
+            return since_bed
+        return min(since_bed, int(f32(now - self.sget(ref, 'MLWS_BackAt'))))
+
     def apply(self, ref, kind, place, hours, now):  # MLWS_Beds.psc:66-81
         whole = int(hours + 0.5) if 'B6' in self.fixed else int(hours)
         self.sset(ref, 'MLWS_BedKind', kind)
@@ -718,7 +750,7 @@ class Sim:
             self.set_now_fact(path, 'fact_surv_road', today, 2, f'{player} has gone {road} days without a real bed.')
         else:
             self.clear_fact(path, 'fact_surv_road')
-        awake = self.days_since(ref, 'MLWS_BedAt', now)
+        awake = self.days_awake(ref, now)
         most = setting_int('follower_hungry_max', 7)
         if awake >= 2:
             text = f'You have not slept in over {most} days.' if 'B5' in self.fixed and awake > most else f'You have not slept in {awake} days.'
@@ -1679,6 +1711,73 @@ def vampire_cases(rep):
             case(f'{key} counts only with {mod} loaded ({loaded})', s.is_close(0x100) is loaded)
 
 
+def rest_cases(rep):
+    """A party member's own sleep counts, not only a night shared with the player; days away from the party are no
+    days without sleep."""
+    def setup():
+        W = World('Inga', [])
+        W.time = 30.5
+        s = Sim(Launch(), W, {}, set(FIXED), rep)
+        lydia = Actor(0x100, 0x500, 'Lydia', teammate=True, follower_rank=0, rank=3, distance=3000.0)
+        W.actors[lydia.ref] = lydia
+        s.sset(0x100, 'MLWS_SeenAt', 1.0)  # with the party since day 1, never slept beside the player
+        return s, W, lydia
+
+    def rest(s):
+        s.write(0x100)
+        return s.file(s.npc_file(0x100))['string'].get('fact_surv_rest', '')
+
+    def case(name, ok, detail=''):
+        rep.count('single cases')
+        if not ok:
+            rep.fail('case: ' + name, detail)
+
+    # the bug as reported: a follower who sleeps on their own still "has not slept in over 7 days"
+    s, W, lydia = setup()
+    case('never seen asleep, never looked at: still the old count', 'not slept in over' in rest(s), rest(s))
+
+    # REST-1: seen asleep in a bed across several looks, then awake: the whole night counts, no complaint
+    s, W, lydia = setup()
+    lydia.asleep, lydia.bed_kind, lydia.place = True, 5, 'The Bannered Mare'
+    for _ in range(7):
+        s.party_rest()
+        W.time += 1.0 / 24.0
+    lydia.asleep = False
+    s.party_rest()
+    case('own sleep clears the complaint', rest(s) == '', rest(s))
+    case('own sleep recorded as an inn night', s.sget(0x100, 'MLWS_BedKind') == 5 and s.sget(0x100, 'MLWS_BedPlace') == 'The Bannered Mare')
+    case('own sleep hours: the looks plus the hour before the first', s.sget(0x100, 'MLWS_BedHours') == 7, s.sget(0x100, 'MLWS_BedHours'))
+    case('own bed counts as a real bed', s.sget(0x100, 'MLWS_RealBedAt', -1.0) > 0.0)
+    case('awake again: the asleep stamp is gone', not s.shas(0x100, 'MLWS_AsleepFrom'))
+
+    # REST-2: awake at every look: the first look restarts the clock (a save from before this check), later days count
+    s, W, lydia = setup()
+    s.party_rest()
+    case('first look: an old save starts fresh', rest(s) == '', rest(s))
+    for _ in range(3 * 24):
+        W.time += 1.0 / 24.0
+        s.party_rest()
+    case('awake for three days with the party: the complaint is back', rest(s).endswith('|You have not slept in 3 days.'), rest(s))
+
+    # REST-3: away from the party for weeks, then back: no "not slept in over 7 days"
+    s, W, lydia = setup()
+    s.party_rest()
+    lydia.distance = 200000.0  # left behind, not loaded
+    W.time += 20.0
+    s.party_rest()
+    lydia.distance = 300.0
+    s.party_rest()
+    case('back after 20 days away: no complaint', rest(s) == '', rest(s))
+    W.time += 2.2
+    case('two days later without sleep: the count starts at the return', rest(s).endswith('|You have not slept in 2 days.'), rest(s))
+
+    # REST-4: a summon or a non-party NPC is never looked at
+    s, W, lydia = setup()
+    lydia.commanded, lydia.asleep = True, True
+    s.party_rest()
+    case('a summon is not party: no own sleep stamped', not s.shas(0x100, 'MLWS_BedAt'))
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Worst-case tokens for one NPC
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1735,6 +1834,7 @@ def main():
         exhaustive_vampire(fixed, rep)
     if not args.before:
         vampire_cases(rep)
+        rest_cases(rep)
     for k in sorted(rep.counts):
         print(f'  {k}: {rep.counts[k]}')
     checks = ['cap', 'priority order', 'no foreign facts after a write', 'a fact both set and cleared',

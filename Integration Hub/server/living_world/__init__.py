@@ -65,6 +65,35 @@ def child_line(speakers: list[dict]) -> str:
             f"it: an adult turns it aside.)")
 
 
+def _survival_now_rows(npc: dict, today, installed) -> list[dict]:
+    """Survival's right-now facts in this NPC's file (priority 3, undated)."""
+    return [r for r in lw_state.game_facts(npc, today, installed, prefix='fact_surv_') if r['priority'] >= 3 and r['day'] < 0]
+
+
+def lasting_facts(npc: dict, today, installed) -> list[dict]:
+    """The NPC's facts for the memory block, made once per talk before Survival writes this talk's state: without
+    Survival's right-now facts, which would be the last talk's ("Player is freezing" hours after warming up);
+    now_facts_line sends those fresh with each reply."""
+    now = {r['text'] for r in _survival_now_rows(npc, today, installed)}
+    return [r for r in lw_state.game_facts(npc, today, installed) if r['text'] not in now]
+
+
+def _today_at_start(game_days) -> int | None:
+    """Today's game day (GameDaysPassed) for a talk's prompt: Mantella's time of this request (GameDaysPassed + 1) when
+    given, since the game's day file can still hold the last talk's day at a talk's first request (news._clock); the
+    file otherwise."""
+    try:
+        fresh = float(game_days)
+    except (TypeError, ValueError, OverflowError):
+        return lw_state.load_today()
+    return int(fresh) - memory.MANTELLA_DAY if fresh >= memory.MANTELLA_DAY else lw_state.load_today()
+
+
+def _has_reply(messages) -> bool:
+    """An NPC has answered in this talk: past the greeting, whose request goes out before the game writes the talk's facts."""
+    return any(isinstance(m, dict) and m.get('role') == 'assistant' for m in messages or [])
+
+
 def now_facts_line(speakers: list[dict], today, installed) -> str:
     """Survival's facts about right now (priority 3, undated: "Player is starving.", "You are badly wounded.") for every
     request, not only the prompt built at the talk's start: Survival writes them while the talk starts, after the prompt
@@ -72,7 +101,7 @@ def now_facts_line(speakers: list[dict], today, installed) -> str:
     lines = []
     for s in speakers or []:
         name = str(s.get('name') or '').strip()
-        rows = [r['text'] for r in lw_state.game_facts(s, today, installed, prefix='fact_surv_') if r['priority'] >= 3 and r['day'] < 0]
+        rows = [r['text'] for r in _survival_now_rows(s, today, installed)]
         if not name or not rows:
             continue
         said = ' '.join(re.sub(r'^You are\b', f'{name} is', re.sub(r'^You have\b', f'{name} has', r)) for r in rows)
@@ -165,6 +194,7 @@ def _action_speakers() -> list[dict]:
 def _known_for(player: str):
     """known_for(speaker) -> how long they have known the player, from their memories ('' when unknown)."""
     store, today = _last_store['store'], lw_state.load_today()
+    today = None if today is None else today + memory.MANTELLA_DAY  # dated like the memories
     people = _last_store['people']
 
     def known_for(speaker):
@@ -177,9 +207,10 @@ def _known_for(player: str):
         branch = timeline.current(store)
         usable = [e for e in memory._peek(store, speaker['name'], ref).get('recent', [])
                   if not e.get('hidden') and timeline.usable(branch, e)]
-        talks = memory._player_talks({'recent': usable})
-        days = [e.get('day') for e in usable
-                if not e.get('radiant') and not e.get('battle') and isinstance(e.get('day'), int) and e['day'] >= 0]
+        # the first day from the same talks that are counted: news, things told and hooded talks are no meeting
+        talked = [e for e in usable if memory.is_player_talk(e)]
+        talks = len(talked)
+        days = [e['day'] for e in talked if isinstance(e.get('day'), int) and e['day'] >= 0]
         return intimacy.known_text(talks, min(days) if days else None, today, player)
     return known_for
 
@@ -322,7 +353,7 @@ def _carry_text(messages) -> str:
 def trade_request_note(messages, carry: str) -> str:
     offered = _offered['names']
     action = 'not known' if offered is None else 'yes' if 'Trade' in offered else 'no'
-    talk = 'yes' if trade.wants_trade(trade.player_line(messages)) else 'no'
+    talk = 'yes' if trade.trade_turn(messages) else 'no'
     return (f"Living World: trade check for this request: trade talk {talk}, wares line "
             f"{'yes' if 'wares for sale' in carry else 'no'}, Trade action {action}")
 
@@ -330,6 +361,13 @@ def trade_request_note(messages, carry: str) -> str:
 def _logged_now_facts(line: str) -> str:
     if line and lw_state.debug_log():
         logging.getLogger('Mantella').info(f"Living World debug: right-now facts in this request: {line}")
+    return line
+
+
+def _logged_gate(line: str) -> str:
+    """The trade gate line, also logged when the Hub's debug log is on (live test 20: it could not be seen in the log)."""
+    if line and lw_state.debug_log():
+        logging.getLogger('Mantella').info(f"Living World debug: trade gate in this request: {line}")
     return line
 
 
@@ -346,7 +384,7 @@ def _extra_text(ctx):
         lambda: (lambda scene: f"(The scene now. {scene})" if scene else '')(layout.scene_text(system) if isinstance(system, str) else ''),
         lambda: child_line(lw_state.load_conversation()),
         lambda: _logged_now_facts(now_facts_line(lw_state.load_conversation(), lw_state.load_today(), _installed()))
-        if 'Survival' in _installed() else '',
+        if 'Survival' in _installed() and _has_reply(messages) else '',  # at the greeting they are the last talk's
         lambda: children_near_line(lw_state.load_children_near(), lw_state.load_conversation())
         if 'OStim Expansion' in _installed() else '',
         lambda: _speaker_note(ctx),
@@ -358,7 +396,7 @@ def _extra_text(ctx):
         lambda: battle.prompt_text(lw_state.load_conversation(), lw_state.load_battles(), lw_state.load_today(), _ref,
                                    knows=lambda s: _recognises_now(s.get('name'), memory_ui.mantella_ref(str(s.get('ref_id') or '')))) if 'World' in _installed() else '',
         lambda: _carry_text(messages),  # what they carry, on trade talk
-        lambda: trade.gate_text(_action_speakers(), messages, lw_state.load_player_name(), 'Survival' in _installed())
+        lambda: _logged_gate(trade.gate_text(_action_speakers(), messages, lw_state.load_player_name(), 'Survival' in _installed()))
         if 'World' in _installed() else '',  # who gives nothing for free, before they offer it
         lambda: bio_evolve.others_text(store, _last_store['people'], messages),  # how others see an NPC (a custom event)
         lambda: _strangeness(store),  # people who know an enchanted NPC well notice it
@@ -555,7 +593,9 @@ def _system_parts(parts, ctx):
     # groups: 9 to 11 s after the greeting) is still used, once
     store = _last_store['store']
     people = tuple(sorted(str(s.get('base_id') or s.get('name') or '') for s in speakers))
-    jobs = npc_block.frozen(store, ('jobs', people), lambda: lw_state.jobs_text(speakers, _installed()))
+    # keyed on the jobs too: Missives writes them when the NPC joins, after the talk's first request froze the old ones
+    posted = tuple(str(s.get('job') or '') for s in speakers)
+    jobs = npc_block.frozen(store, ('jobs', people, posted), lambda: lw_state.jobs_text(speakers, _installed()))
     if jobs:
         ordered['jobs'] = jobs
     if values['world_note']:
@@ -802,6 +842,7 @@ def _dialogue_events(events, ctx):
     events = silent_requests.take(events)  # a silent rating asked for is no scene event (silent_requests): a note instead
     events = npc_block.collapse_outfit_events(events)  # a follower's outfit swap: one line, not thirty
     events = menu_dialogue.drop_stale_scene_lines(events)  # a scene that has ended: its queued in-scene lines go
+    events = nearby.label_nearby_list(events)  # bystanders are background, never people the player brought up
     command.note_time(ctx.get('game_days'))  # the game clock, for absolute commands that last some hours
     timeline.note_time(ctx.get('game_days'))
     store = _store(ctx)
@@ -896,7 +937,7 @@ def _memory_text(text, ctx):
     _remember_battles(store, ctx.get('characters'), at_end=False)
     values = settings.load()
     speakers = lw_state.load_conversation()
-    today = lw_state.load_today()
+    today = _today_at_start(ctx.get('game_days'))
     # world news (news.py): once per talk, what has reached each NPC by now becomes a memory before they are shown
     with _logged("world news failed"):
         news.talk_start(store, ctx.get('characters') or [], today, {'speakers': speakers, 'game_days': ctx.get('game_days'),
@@ -910,7 +951,7 @@ def _memory_text(text, ctx):
     # Mantella numbers same-named NPCs ("Whiterun Guard 2"), so match on the reference first, the name second
     speaker = lambda c: by_ref.get(_ref(getattr(c, 'ref_id', None))) or by_name.get(c.name, {})
     installed = _installed()
-    facts_for = lambda c: lw_state.game_facts(speaker(c), today, installed)
+    facts_for = lambda c: lasting_facts(speaker(c), today, installed)
     debug = lw_state.debug_log()
     log_facts = (lambda c, text: logging.getLogger('Mantella').info(
         f"Living World debug: facts in {c.name}'s prompt: {text or '(none)'}")) if debug else None

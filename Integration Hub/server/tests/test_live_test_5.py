@@ -16,9 +16,9 @@ def check(name, cond, detail=''):
 
 
 def repo(name):
-    path = CODING / f'Mantella-Living-World-{name}'
+    path = CODING / name.replace('-', ' ')  # the module's folder in the All in One repository
     if not path.is_dir():
-        print(f'SKIP {name} is not checked out next to the Hub')
+        print(f'SKIP {name} is not next to the Hub')
         return None
     return path
 

@@ -46,7 +46,8 @@ ACTIONS = [
      'parameters': {'direction': {'type': 'string', 'enum': ['npc_gives', 'player_gives', 'player_eats'],
                                   'description': 'npc_gives: you hand the player food; player_gives: they hand you food; player_eats: the hungry player agreed to eat now.'}},
      'required': ['direction'],
-     'prompt': "If you hand the player food from your pack, or eat food the player gives you, begin your response with '{key}:'"},
+     # names only npc_gives: the legacy event (no arguments) always runs npc_gives (MLWS_Actions.OnShareLegacy)
+     'prompt': "If you hand the player food from your pack, begin your response with '{key}:'"},
     {'identifier': 'mantella_mlws_warm_you', 'name': 'WarmYou', 'gate': 'surv_warm=1',
      'description': 'Warm the cold player now with a fire spell you know.',
      'key': 'WarmYou',
