@@ -1,6 +1,6 @@
 # Mantella Living World - Missives
 
-Mantella NPCs who posted a job on a [Missives](https://www.nexusmods.com/skyrimspecialedition/mods/17576) board know about it. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub).
+Mantella NPCs who posted a job on a [Missives](https://www.nexusmods.com/skyrimspecialedition/mods/17576) board know about it. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO).
 
 | Feature | What it does |
 |---|---|
@@ -15,7 +15,7 @@ Mantella NPCs who posted a job on a [Missives](https://www.nexusmods.com/skyrims
 
 Without Missives the module does nothing. Old saves work: the module hooks Mantella's events again on every load. The poster only points you to the board; the NPC cannot hand out the job. Not tested with Land.esp, which overrides many of the Missives quests.
 
-Requires: [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub), [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14, Mantella - Direct AI Connect with the Living World patch (the Hub's extension host; without it the job text never reaches the NPC), [Missives](https://www.nexusmods.com/skyrimspecialedition/mods/17576), SKSE and PapyrusUtil.
+Requires: [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO), [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14, Mantella - Direct AI Connect with the Living World patch (the Hub's extension host; without it the job text never reaches the NPC), [Missives](https://www.nexusmods.com/skyrimspecialedition/mods/17576), SKSE and PapyrusUtil.
 Optional: MissivesExpansion (the expansion jobs), Mantella Living World - World (walk-up offers), Mantella Living World - Knowledge (mines).
 
 Build: the Hub's `tools/build.py --only missives`; `py -3 tools/make_records.py` writes the plugin as Spriggit YAML.

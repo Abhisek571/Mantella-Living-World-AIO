@@ -1,6 +1,6 @@
 # Mantella Living World - Followers
 
-Talk your followers into things through [Nether's Follower Framework](https://www.nexusmods.com/skyrimspecialedition/mods/55653). A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub).
+Talk your followers into things through [Nether's Follower Framework](https://www.nexusmods.com/skyrimspecialedition/mods/55653). A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO).
 
 Orders to named followers are one action, FollowerOrder, with the order inside; orders to the whole party are PartyOrder. Both need Advanced Actions on in Mantella.
 
@@ -23,7 +23,7 @@ Followers also notice clothes you gave them (handed to that NPC directly or in t
 
 All actions except JoinParty are only offered to members of your NFF party (JoinParty is offered to everyone except guards). Followers who travel with you under their own framework (Serana, Inigo and the like) are not offered these orders, which only move NFF's party. PartyOrder is refused unless an NFF party member gives it. FollowerOrder and PartyOrder both need Mantella's Advanced Actions on: without it no order can be given by keyword, and the NPC is told so. PartyOrder relax and loot act on the whole party; FollowerOrder acts on every NPC named in the talk ("everyone" means every party member in the talk). If a name matches nobody in the talk, no order is given and the NPCs are told; a short name ("Mjoll" for Mjoll the Lioness) works when it fits only one person. Every order goes through NFF, so NFF's own menu shows the same state. When a refusal happens, the NPC is told why. Join and leave refresh the NPC's file in the Hub while you talk.
 
-Requires: [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub) (and with it [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Anthropic-API), [powerofthree's Papyrus Extender](https://www.nexusmods.com/skyrimspecialedition/mods/22854), [PapyrusUtil](https://www.nexusmods.com/skyrimspecialedition/mods/13048) and SKSE), [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14, [Nether's Follower Framework](https://www.nexusmods.com/skyrimspecialedition/mods/55653). The plugin only has Skyrim as a master, so if the Hub or NFF is missing nothing warns you at load; the actions just do nothing.
+Requires: [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO) (and with it [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Living-World-AIO), [powerofthree's Papyrus Extender](https://www.nexusmods.com/skyrimspecialedition/mods/22854), [PapyrusUtil](https://www.nexusmods.com/skyrimspecialedition/mods/13048) and SKSE), [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14, [Nether's Follower Framework](https://www.nexusmods.com/skyrimspecialedition/mods/55653). The plugin only has Skyrim as a master, so if the Hub or NFF is missing nothing warns you at load; the actions just do nothing.
 
 In Mantella's action settings, turn off its own Follow, Unfollow, Wait and Loot, or they clash with these.
 

@@ -1,6 +1,6 @@
 # Mantella Living World - Arousal
 
-Tells Mantella how aroused NPCs are, so they act on it in their own way. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub).
+Tells Mantella how aroused NPCs are, so they act on it in their own way. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO).
 
 | Feature | What it does |
 |---|---|
@@ -12,7 +12,7 @@ Tells Mantella how aroused NPCs are, so they act on it in their own way. A modul
 | Actions | BecomeAroused (+10 arousal), CoolDown (-10 arousal), RateAppetite and AddClimaxes. CoolDown and RateAppetite are offered to NPCs close to you; BecomeAroused and AddClimaxes follow the Hub's Intimacy setting (NPC decides: every adult; Lovers only: a lover or an open group off duty; Always willing on the Hub's hotkey or NPCs page and an absolute command open them, Intimacy: never shuts them) while the Hub's "Offer only fitting actions" is on (the default); with it off, to everyone, though BecomeAroused and AddClimaxes still do nothing for anyone else |
 
 Requires:
-- [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub), with its setup run once (default temperament)
+- [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO), with its setup run once (default temperament)
 - [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14, with Advanced Actions turned on (Mantella's Actions settings) and an LLM that supports tool calling. Without it RateAppetite and AddClimaxes do not work, so nobody gets rated or satisfied
 - [OSL Aroused](https://www.nexusmods.com/skyrimspecialedition/mods/65454)
 - [powerofthree's Papyrus Extender](https://www.nexusmods.com/skyrimspecialedition/mods/22854)

@@ -1,6 +1,6 @@
 # Mantella Living World - Knowledge
 
-Each NPC knows what fits their life, and no more. An optional module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub).
+Each NPC knows what fits their life, and no more. An optional module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO).
 
 | Feature | What it does |
 |---|---|
@@ -53,7 +53,7 @@ Join conditions with `and`, `or`, `not` and brackets; `and` binds tighter than `
 Settings: the Hub's "Knowledge mode" is off, profiles only, or profiles and lore. The Hub's Status page warns when the lore database is missing.
 
 Requires:
-- [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub), [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14 and [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Anthropic-API).
+- [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO), [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14 and [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Living-World-AIO).
 - SKSE and PapyrusUtil (for the map markers). SKSE_HTTP comes with Mantella.
 - The plugin `Mantella Living World - Knowledge.esp` enabled.
 - Let the game start Mantella as usual through MO2. If you start Mantella.exe yourself, start it from MO2's executables list, or it cannot see the game's files.

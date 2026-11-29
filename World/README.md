@@ -1,6 +1,6 @@
 # Mantella Living World - World
 
-What's happening in Skyrim and what you've done, told to Mantella NPCs. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub).
+What's happening in Skyrim and what you've done, told to Mantella NPCs. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO).
 
 | Feature | What it does |
 |---|---|
@@ -22,7 +22,7 @@ Turn off Mantella's own AbsolveCrime action (off by default). Mantella's own Rep
 
 Requires:
 - Mantella Living World - Integration Hub
-- [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14 with [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Anthropic-API), which the Hub extension and guard-only actions need
+- [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14 with [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Living-World-AIO), which the Hub extension and guard-only actions need
 - Advanced Actions on in Mantella (Actions tab of its settings) for bribe, persuade and ReportWitnessedCrime
 - SKSE and [PapyrusUtil SE](https://www.nexusmods.com/skyrimspecialedition/mods/13048)
 - [powerofthree's Papyrus Extender](https://www.nexusmods.com/skyrimspecialedition/mods/22854)

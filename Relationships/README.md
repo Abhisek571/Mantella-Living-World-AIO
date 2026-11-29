@@ -1,6 +1,6 @@
 # Mantella Living World - Relationships
 
-Mantella NPCs who know where they stand with you. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub).
+Mantella NPCs who know where they stand with you. A module of [Mantella Living World - Integration Hub](https://github.com/Abhisek571/Mantella-Living-World-AIO).
 
 | Feature | What it does |
 |---|---|

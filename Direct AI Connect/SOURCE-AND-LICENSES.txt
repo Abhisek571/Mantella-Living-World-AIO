@@ -9,7 +9,7 @@ GNU AGPL version 3 or later. See LICENSE and Licenses/Mantella-Backend-AGPL-3.0.
 Original upstream terms and notices apply. frozen_patch.py and the Dual Input backend changes
 (src/dual_input.py, src/conversation/conversation.py, src/game_manager.py,
 src/http/communication_constants.py) come from Mantella Dual Input 1.1
-(https://github.com/Abhisek571/Mantella-Dual-Input), same author, same license.
+(https://github.com/Abhisek571/Mantella-Living-World-AIO), same author, same license.
 The game scripts in Scripts/ (MantellaConversation, MantellaRepository, MantellaMCM,
 MantellaMCM_GeneralSettings) are based on Mantella Dual Input 1.1, modified; they keep Mantella's
 MIT license. See Licenses/Mantella-Game-LICENSE.txt.

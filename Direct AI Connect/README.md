@@ -19,7 +19,7 @@ A patched Mantella.exe for [Mantella](https://www.nexusmods.com/skyrimspecialedi
 
 ## Install
 
-1. Download the ZIP from [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/196214) or the GitHub [Releases](https://github.com/Abhisek571/Mantella-Anthropic-API/releases/latest) page (the repo keeps its old name) and install it as a separate MO2 mod.
+1. Download the ZIP from [Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/196214) or the GitHub [Releases](https://github.com/Abhisek571/Mantella-Living-World-AIO) page and install it as a separate MO2 mod.
 2. Run **Setup Backend.cmd** in the mod folder. It needs **Python 3.11** from python.org once, with its Python launcher so `py -3.11` works (a uv-managed Python is not found). It builds a patched copy of Mantella 0.14's own Mantella.exe; it does not take the Dual Input exe. When Mantella Living World - OStim Expansion is installed, it then builds the OStim flows too.
 3. Place the mod below Mantella in MO2's left pane, so its Mantella.exe and its `Scripts` win, and enable it. Disable the separate Mantella Dual Input mod if you have it.
 4. Put your Anthropic API key in `ANTHROPIC_SECRET_KEY.txt` in the main Mantella mod folder. Under MO2 it must sit where Mantella.exe is shown, or in the working directory. A `secret_keys.json` there is read first.

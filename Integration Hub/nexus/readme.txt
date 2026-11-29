@@ -47,4 +47,4 @@ Credits
 
 License
 GNU Affero General Public License v3.0 (see LICENSE.txt). Script sources are included in Scripts\Source.
-Source code: https://github.com/Abhisek571/Mantella-Living-World-Hub
+Source code: https://github.com/Abhisek571/Mantella-Living-World-AIO

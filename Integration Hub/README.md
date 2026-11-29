@@ -4,15 +4,15 @@ The shared base of Mantella Living World: one MCM, one settings tab in Mantella'
 
 | Module | What it adds | Repository |
 |---|---|---|
-| Integration Hub | The base: this repository | [Mantella-Living-World-Hub](https://github.com/Abhisek571/Mantella-Living-World-Hub) |
-| Relationships | Marriage, family ties and shared history | [Mantella-Living-World-Relationships](https://github.com/Abhisek571/Mantella-Living-World-Relationships) |
-| Arousal | Arousal, appetite and temperament | [Mantella-Living-World-Arousal](https://github.com/Abhisek571/Mantella-Living-World-Arousal) |
-| OStim Expansion | OStim scenes run by conversation | [Mantella-Living-World-OStim-Expansion](https://github.com/Abhisek571/Mantella-Living-World-OStim-Expansion) |
-| Followers | Party orders through Nether's Follower Framework | [Mantella-Living-World-Followers](https://github.com/Abhisek571/Mantella-Living-World-Followers) |
-| World | Fame, bounty, war side, quest outcomes, banter | [Mantella-Living-World-World](https://github.com/Abhisek571/Mantella-Living-World-World) |
-| Knowledge | What each NPC plausibly knows | [Mantella-Living-World-Knowledge](https://github.com/Abhisek571/Mantella-Living-World-Knowledge) |
-| Missives | Job posters who know their own jobs | [Mantella-Living-World-Missives](https://github.com/Abhisek571/Mantella-Living-World-Missives) |
-| Mantella - Direct AI Connect | The patched Mantella.exe that the settings tab, memory and prompt rules run inside | [Mantella-Anthropic-API](https://github.com/Abhisek571/Mantella-Anthropic-API) |
+| Integration Hub | The base | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| Relationships | Marriage, family ties and shared history | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| Arousal | Arousal, appetite and temperament | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| OStim Expansion | OStim scenes run by conversation | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| Followers | Party orders through Nether's Follower Framework | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| World | Fame, bounty, war side, quest outcomes, banter | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| Knowledge | What each NPC plausibly knows | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| Missives | Job posters who know their own jobs | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
+| Mantella - Direct AI Connect | The patched Mantella.exe that the settings tab, memory and prompt rules run inside | [Mantella-Living-World-AIO](https://github.com/Abhisek571/Mantella-Living-World-AIO) |
 
 | Feature | What it does |
 |---|---|
@@ -34,7 +34,7 @@ The shared base of Mantella Living World: one MCM, one settings tab in Mantella'
 | Troubleshooting | MCM page that writes a report for bug reports, and an optional debug log |
 | Update check | Every 3 days by default (set the number of days, 0 = off), asks Nexus's public API whether an installed module has a newer version and marks it on the module map. Only the mods' Nexus IDs are sent, with no account or key. On by default only until Living World has been in use long enough to be sure it has no bugs left; after that it will be off by default |
 
-Requires: [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14, [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Anthropic-API), [powerofthree's Papyrus Extender](https://www.nexusmods.com/skyrimspecialedition/mods/22854), [PapyrusUtil](https://www.nexusmods.com/skyrimspecialedition/mods/13048), [Papyrus MessageBox - SKSE NG](https://www.nexusmods.com/skyrimspecialedition/mods/83578), [MCM Helper](https://www.nexusmods.com/skyrimspecialedition/mods/53000), [SkyUI](https://www.nexusmods.com/skyrimspecialedition/mods/12604), SKSE. The modules are optional; each needs only this hub. Mantella's Advanced Actions should be on.
+Requires: [Mantella](https://www.nexusmods.com/skyrimspecialedition/mods/98631) 0.14, [Mantella - Direct AI Connect](https://github.com/Abhisek571/Mantella-Living-World-AIO), [powerofthree's Papyrus Extender](https://www.nexusmods.com/skyrimspecialedition/mods/22854), [PapyrusUtil](https://www.nexusmods.com/skyrimspecialedition/mods/13048), [Papyrus MessageBox - SKSE NG](https://www.nexusmods.com/skyrimspecialedition/mods/83578), [MCM Helper](https://www.nexusmods.com/skyrimspecialedition/mods/53000), [SkyUI](https://www.nexusmods.com/skyrimspecialedition/mods/12604), SKSE. The modules are optional; each needs only this hub. Mantella's Advanced Actions should be on.
 
 Build: `py -3 tools/build.py` builds every module (`--only hub` for this one). Tests: `py -3.11 server/tests/test_<name>.py server`.
 
