@@ -2,6 +2,27 @@
 
 Every change to Mantella Living World - Relationships. The Nexus page lists only the main changes for each version.
 
+## Unreleased
+
+### New
+- New switch for the Integration Hub's Annoyances page (Grudges), in MantellaLivingWorld/relationships_settings.json: family_grief (0 = a relative's recent death or a hit on them is not brought up).
+- The note on screen when someone's regard for you changes now follows the Hub's Action notifications switch.
+- The talk after a scene now follows the Hub's Chattiness setting, so it no longer comes right on top of another talk.
+- Real standing: an NPC can raise their regard for you one step (acquaintance to friend, friend to confidant) when you have earned it, by deeds or by heartfelt words. It is the game's own relationship rank, so a new friend counts as close for the other modules' actions. At most one step a game day per NPC, only between rival and confidant (ally and lover are never touched), never for a child or an NPC with a M.A.R.A.S status. Lowering it is off by default (`set MRB_StandingDown to 1` in the console turns it on). Every change is written to standing_changes.txt in the Living World data folder, with the console line that undoes it. A short note on screen tells you when someone's regard for you changes.
+- New setting MRB_Losses, off by default: losing favour. While it is off, offences are not counted or told to the NPC, an angry end to a touch scene does not lower M.A.R.A.S affection, an ex is not told to resent how it ended, the partner left behind is not told, and a missed wedding reads as a plain called-off engagement. `set MRB_Losses to 1` in the console turns all of these on. Everything from earlier versions works as before.
+- NPCs know how many good deeds and offences they have seen from you since their regard last changed (from World's deeds, care and gifts).
+- How a M.A.R.A.S partner feels about the marriage, engagement or relationship, in four plain steps (cold, unsure, content, happy); an ex knows whether they still resent how it ended or have warmed to you again. Never the score itself.
+- M.A.R.A.S temperament (proud, humble, jealous, romantic, independent) and social standing, so a spouse talks the way M.A.R.A.S's own affection rules treat them.
+- With two or more spouses, each knows their place in the M.A.R.A.S order and which of your houses they live in and with whom. A promotion or demotion is known for 3 game days, with the day it happened.
+- A spouse knows how much household income they are holding for you, once 3 or more days have built up (at most 500 gold, as M.A.R.A.S pays).
+- Wedding and engagement anniversaries, on the day itself only. Nothing is said the day after.
+- While a wedding is arranged, your fiance knows where it is held (Destination Weddings places too). Miss the ceremony and they know you left them waiting at the altar, not that it was called off.
+- When an NPC becomes engaged to or marries you through M.A.R.A.S, the husband, wife or partner they left knows it, for 30 game days.
+- Parents, children and siblings hear when their relative becomes engaged to you, marries you, divorces you or has the engagement called off.
+- Hearthfire adoption: an adopted child knows who their parents are and where home is; the spouse living with them knows the children by name.
+- OStim Lovers: an NPC whose affair you started counts as your lover (close, and told so), with or without M.A.R.A.S.
+- Awwww - Interactive Touch: how a M.A.R.A.S partner felt at the end of a touch scene moves their affection a little (warm moods up, angry ones down), with the same hourly and daily limits and the floor at 25. With the Touch module installed this is left to it.
+
 ## 1.2.2 (2026-11-24)
 
 ### Changed

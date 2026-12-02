@@ -20,6 +20,8 @@ float Property RECENT_DAYS = 30.0 AutoReadOnly
 string Property TIES_FILE = "MantellaLivingWorld/ties.json" AutoReadOnly
 string Property PO3_PLUGIN = "powerofthree's Papyrus Extender" AutoReadOnly
 int Property MAX_TIES = 128 AutoReadOnly  ; per NPC in ties.json
+string Property DIR = "MantellaLivingWorld/npc/" AutoReadOnly
+string Property FACT_ADOPTED = "fact_maras_adopted" AutoReadOnly  ; fact_maras_ is this module's prefix in the Hub
 
 Event OnInit()
 	Register()
@@ -27,11 +29,20 @@ EndEvent
 
 Function Register()
 	RegisterForModEvent("MantellaConversation_NPC_Added", "OnNpcAdded")
+	RegisterForModEvent("maras_status_changed", "OnMarasStatusChanged")
+	registeredVersion = REGISTER_VERSION
 EndFunction
+
+; Raised when Register() gains an event: older saves register again at the next join.
+int Property REGISTER_VERSION = 2 AutoReadOnly
+int registeredVersion = 0
 
 Event OnNpcAdded(Form akActor)
 	If StorageUtil.GetIntValue(None, "MLW_TimingOn", 0) == 1  ; speed testing (off by default): one stage-time row
 		MiscUtil.WriteToFile("Data/SKSE/Plugins/StorageUtilData/MantellaLivingWorld/timing_game.csv", StorageUtil.GetIntValue(None, "MLW_TimingTalk", 0) + "," + Utility.GetCurrentRealTime() + ",MRB_Family,OnNpcAdded_start,\n", true, false)
+	EndIf
+	If registeredVersion != REGISTER_VERSION
+		Register()
 	EndIf
 	Actor npc = akActor as Actor
 	If !npc || npc == PlayerRef
@@ -42,6 +53,9 @@ Event OnNpcAdded(Form akActor)
 		SendTies(npc)
 	EndIf
 	WriteTies(npc, finder)  ; after the lines, so they are never held up
+	If PlayerInTalk()
+		WriteAdoptedFact(npc)
+	EndIf
 	If StorageUtil.GetIntValue(None, "MLW_TimingOn", 0) == 1  ; speed testing (off by default): one stage-time row
 		MiscUtil.WriteToFile("Data/SKSE/Plugins/StorageUtilData/MantellaLivingWorld/timing_game.csv", StorageUtil.GetIntValue(None, "MLW_TimingTalk", 0) + "," + Utility.GetCurrentRealTime() + ",MRB_Family,OnNpcAdded_end,\n", true, false)
 	EndIf
@@ -84,6 +98,10 @@ Function SendTies(Actor npc)
 	string struckKin = StorageUtil.GetStringValue(npc, "MRB_Struck")
 	StorageUtil.UnsetStringValue(npc, "MRB_Grieving")
 	StorageUtil.UnsetStringValue(npc, "MRB_Struck")
+	If !MRB_Text.FamilyGriefOn()  ; Integration Hub Annoyances, "Grudges" off
+		grieving = ""
+		struckKin = ""
+	EndIf
 	If grieving != ""
 		AddMantellaEvent(npc.GetDisplayName() + " is grieving: " + grieving + ".")
 	EndIf
@@ -419,4 +437,221 @@ int Function AddHousehold(string[] akKinds, string[] akBases, string[] akNames, 
 		i += 1
 	EndWhile
 	Return n
+EndFunction
+
+; ---- Adopted children (Hearthfire) ----
+
+; Hearthfire's adoption quest (BYOHRelationshipAdoption) holds the player's adopted children (Child1, Child2), the
+; spouse who lives with them (Spouse) and the house they live in (CurrentHomeHouse). An adopted child is told who
+; their parents are and where home is; that spouse is told their children by name. Written into the NPC's file as a
+; fact (it changes rarely, so it stays cached), saved only when it changed; "" removes it.
+Function WriteAdoptedFact(Actor akNpc)
+	If !akNpc.GetActorBase().IsUnique()
+		Return  ; a generic NPC shares the file with every actor of that base
+	EndIf
+	string path = DIR + MRB_Text.Id6(akNpc.GetActorBase().GetFormID()) + ".json"
+	string fact = AdoptedFact(akNpc)
+	If JsonUtil.GetStringValue(path, FACT_ADOPTED) == fact
+		Return
+	ElseIf fact == ""
+		JsonUtil.UnsetStringValue(path, FACT_ADOPTED)
+	Else
+		JsonUtil.SetStringValue(path, FACT_ADOPTED, fact)
+	EndIf
+	JsonUtil.Save(path)
+EndFunction
+
+string Function AdoptedFact(Actor akNpc)
+	Quest adoption = Game.GetFormFromFile(0x0042B4, "HearthFires.esm") as Quest  ; BYOHRelationshipAdoption
+	If !adoption || !adoption.IsRunning()
+		Return ""
+	EndIf
+	Actor first = AliasActor(adoption, "Child1")
+	Actor second = AliasActor(adoption, "Child2")
+	Actor spouse = AliasActor(adoption, "Spouse")
+	string home = ""
+	LocationAlias house = adoption.GetAliasByName("CurrentHomeHouse") as LocationAlias
+	If house && house.GetLocation()
+		home = house.GetLocation().GetName()
+	EndIf
+	string line = ""
+	If akNpc == first || akNpc == second
+		line = ChildLine(akNpc, spouse, home)
+	ElseIf akNpc == spouse
+		line = SpouseLine(akNpc, first, second, home)
+	EndIf
+	If line == ""
+		Return ""
+	EndIf
+	Return "-1|-1|2|" + line
+EndFunction
+
+; "Lucia was adopted by Hadvar and Ysolda, her parents; home is Breezehome."
+string Function ChildLine(Actor akChild, Actor akSpouse, string asHome)
+	string parents = PlayerRef.GetDisplayName()
+	If akSpouse && !akSpouse.IsDead()
+		parents += " and " + akSpouse.GetDisplayName()
+	EndIf
+	string line = akChild.GetDisplayName() + " was adopted by " + parents + ", who are their parents now"
+	If asHome != ""
+		line += "; home is " + asHome
+	EndIf
+	Return line + "."
+EndFunction
+
+; "Ysolda and the player have adopted Lucia and Sofie; they live at Breezehome." or "" with no living child.
+string Function SpouseLine(Actor akSpouse, Actor akFirst, Actor akSecond, string asHome)
+	string children = ""
+	If akFirst && !akFirst.IsDead()
+		children = akFirst.GetDisplayName()
+	EndIf
+	If akSecond && !akSecond.IsDead()
+		children = MRB_Text.ListAdd(children, akSecond.GetDisplayName(), children != "")
+	EndIf
+	If children == ""
+		Return ""
+	EndIf
+	string line = akSpouse.GetDisplayName() + " and the player have adopted " + children
+	If asHome != ""
+		line += "; the family lives at " + asHome
+	EndIf
+	Return line + "."
+EndFunction
+
+Actor Function AliasActor(Quest akQuest, string asName)
+	ReferenceAlias found = akQuest.GetAliasByName(asName) as ReferenceAlias
+	If found
+		Return found.GetActorReference()
+	EndIf
+	Return None
+EndFunction
+
+; ---- Family hears of a marriage (M.A.R.A.S) ----
+
+; When an NPC's M.A.R.A.S status with the player changes to engaged, married, divorced or jilted, their parents,
+; children and siblings get one fact in their own file (fact_maras_kin_<that NPC's base id>), replaced on the next
+; change, so a mother knows her daughter married the player. From powerofthree's Papyrus Extender (base records:
+; relatives need not be loaded), else Relations Finder (loaded relatives).
+Event OnMarasStatusChanged(string asEventName, string asStatus, float afStatusEnum, Form akNpc)
+	Actor npc = akNpc as Actor
+	string news = KinNews(asStatus)
+	If !npc || npc == PlayerRef || news == "" || asStatus != MARAS.GetNpcStatusName(npc)
+		Return  ; also a tie between two other NPCs (2.x), not the status with the player
+	EndIf
+	ActorBase base = npc.GetActorBase()
+	int today = Utility.GetCurrentGameTime() as int
+	string factKey = "fact_maras_kin_" + MRB_Text.Id6(base.GetFormID())
+	ActorBase[] kin = new ActorBase[12]
+	string[] kinds = new string[12]
+	int n = KinOf(npc, kin, kinds)
+	int i = 0
+	While i < n
+		If kin[i] && kin[i].IsUnique() && kin[i] != PlayerRef.GetActorBase()
+			string path = DIR + MRB_Text.Id6(kin[i].GetFormID()) + ".json"
+			JsonUtil.SetStringValue(path, factKey, today + "|-1|2|" + npc.GetDisplayName() + ", their " + KinWord(kinds[i], base) + ", " + news + " the player")
+			JsonUtil.Save(path)
+		EndIf
+		i += 1
+	EndWhile
+EndEvent
+
+; The words for each status change, "" for a change their family is not told of.
+string Function KinNews(string asStatus)
+	string[] statuses = new string[4]
+	string[] words = new string[4]
+	statuses[0] = "engaged"
+	words[0] = "became engaged to"
+	statuses[1] = "married"
+	words[1] = "married"
+	statuses[2] = "divorced"
+	words[2] = "divorced"
+	statuses[3] = "jilted"
+	words[3] = "had the engagement called off with"
+	int i = statuses.Find(asStatus)
+	If i < 0
+		Return ""
+	EndIf
+	Return words[i]
+EndFunction
+
+; Fills akKin with the NPC's parents, children and siblings and akKinds with what the NPC is to each ("child" for
+; their parent, "parent" for their child, "sibling", or "" when po3 cannot tell parent from child). Returns the count.
+int Function KinOf(Actor akNpc, ActorBase[] akKin, string[] akKinds)
+	int n = 0
+	ActorBase base = akNpc.GetActorBase()
+	If SKSE.GetPluginVersion(PO3_PLUGIN) >= 0
+		ActorBase[] family = PO3_SKSEFunctions.GetRelationships(base, Association(0x0142C6))  ; ParentChild, either way
+		int i = 0
+		While family && i < family.Length && n < akKin.Length
+			akKin[n] = family[i]
+			akKinds[n] = Inverse(ParentOrChild(base, family[i], None, None))
+			n += 1
+			i += 1
+		EndWhile
+		ActorBase[] siblings = PO3_SKSEFunctions.GetRelationships(base, Association(0x0142C5))
+		i = 0
+		While siblings && i < siblings.Length && n < akKin.Length
+			akKin[n] = siblings[i]
+			akKinds[n] = "sibling"
+			n += 1
+			i += 1
+		EndWhile
+		Return n
+	ElseIf SKSE.GetPluginVersion("RelationsFinder") < 0
+		Return 0
+	EndIf
+	n = AddKin(akKin, akKinds, n, TTRF_RelationsFinder.GetNpcRelationships(akNpc, "ParentChild", "primary"), "child")
+	n = AddKin(akKin, akKinds, n, TTRF_RelationsFinder.GetNpcRelationships(akNpc, "ParentChild", "secondary"), "parent")
+	Return AddKin(akKin, akKinds, n, TTRF_RelationsFinder.GetNpcRelationships(akNpc, "Siblings"), "sibling")
+EndFunction
+
+int Function AddKin(ActorBase[] akKin, string[] akKinds, int aiCount, Actor[] akActors, string asKind)
+	int n = aiCount
+	int i = 0
+	While akActors && i < akActors.Length && n < akKin.Length
+		If akActors[i]
+			akKin[n] = akActors[i].GetActorBase()
+			akKinds[n] = asKind
+			n += 1
+		EndIf
+		i += 1
+	EndWhile
+	Return n
+EndFunction
+
+; What the NPC is to a relative who is their parent ("child") or child ("parent").
+string Function Inverse(string asKind)
+	If asKind == "parent"
+		Return "child"
+	ElseIf asKind == "child"
+		Return "parent"
+	EndIf
+	Return ""
+EndFunction
+
+; "daughter", "son", "mother", "father", "sister", "brother", or "relative", from the NPC's sex.
+string Function KinWord(string asKind, ActorBase akBase)
+	int sex = akBase.GetSex()
+	If sex != 0 && sex != 1
+		Return "relative"
+	EndIf
+	string[] kinds = new string[3]
+	string[] male = new string[3]
+	string[] female = new string[3]
+	kinds[0] = "child"
+	male[0] = "son"
+	female[0] = "daughter"
+	kinds[1] = "parent"
+	male[1] = "father"
+	female[1] = "mother"
+	kinds[2] = "sibling"
+	male[2] = "brother"
+	female[2] = "sister"
+	int i = kinds.Find(asKind)
+	If i < 0
+		Return "relative"
+	ElseIf sex == 0
+		Return male[i]
+	EndIf
+	Return female[i]
 EndFunction

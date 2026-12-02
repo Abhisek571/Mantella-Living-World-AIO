@@ -1,0 +1,19 @@
+{
+    "identifier": "mantella_relationships_lower_standing",
+    "name": "LowerStanding",
+    "description": "Your regard for the player truly falls one step (confidant to friend, friend to acquaintance, acquaintance to rival) because of a real wrong they did you; never for teasing or one quarrel. Never name this action.",
+    "note": "Needs Mantella Living World - Relationships and Mantella's Advanced Actions, and is only offered with MRB_StandingDown set to 1 (off by default). Moves the game's relationship rank one step down, at most once a game day per NPC, never below rival (-1); never for a child or an NPC with a M.A.R.A.S status. Every change is written to standing_changes.txt with the console line that undoes it.",
+    "key": "LowerStanding",
+    "enabled": true,
+    "lw_gate": "mrb_standing_down=1",
+    "prompt": "When something the player did has truly lowered your opinion of them, begin your response with '{key}:'",
+    "allowed_games": [
+        "skyrim"
+    ],
+    "requires_response": false,
+    "is-interrupting": false,
+    "allow_repeat": false,
+    "one-on-one": true,
+    "multi-npc": true,
+    "radiant": false
+}
