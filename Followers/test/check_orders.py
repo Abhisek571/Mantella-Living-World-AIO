@@ -109,7 +109,7 @@ check('no action file left for them', not any(f'mantella_mlw_{o}.json' in files 
 
 # Live test 5: style_melee and distance_near gave no event line, so neither the NPC nor the player knew they applied.
 # Every order function tells its result (an event line, and a HUD line where something changed) and every refusal.
-ORDER_FUNCS = ['Order', 'PartyOrder', 'Join', 'Behave', 'AttackFound', 'FollowDistance', 'CombatStyle', 'Role', 'Sit', 'Torch',
+ORDER_FUNCS = ['Order', 'OrderGiven', 'PartyOrder', 'Join', 'Behave', 'AttackFound', 'FollowDistance', 'CombatStyle', 'Role', 'Sit', 'Torch',
                'Relax', 'Loot', 'Gather']
 for fn in ORDER_FUNCS:
     code = function(fn)
@@ -127,7 +127,7 @@ for fn in ORDER_FUNCS:
 # each order kind of FollowerOrder and PartyOrder reaches a function that tells its result on success
 SUCCESS = {'ORDER_WAIT': 'waits here until asked to follow', 'ORDER_FOLLOW': 'follows the player.', 'ORDER_LEAVE': "has left the player's party",
            'ORDER_BEHIND': 'stays right behind the player'}
-order_code = function('Order')
+order_code = function('OrderGiven')  # Order stamps the facts around it; OrderGiven carries each order out
 for code_name, text in SUCCESS.items():
     check(f'{code_name}: told back', text in branch(order_code, f'aiOrder == {code_name}') or text in order_code, code_name)
 for fn, text in (('FollowDistance', '" now follows the player at " + asDistance + " distance."'), ('CombatStyle', '" now fights in " + asStyle + " style."'),
