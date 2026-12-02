@@ -1,0 +1,1 @@
+Numbered dialogue lines are the game's own lines an NPC could say to {player_name} right now. Follow one only when the talk truly comes to it, in your own words; UseDialogueLine with its number makes the game carry it out. Never claim a line's effect (an item handed over, a job taken or finished) without using it, and never use a line that is not in your list.

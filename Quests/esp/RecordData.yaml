@@ -1,0 +1,10 @@
+ModKey: Mantella Living World - Quests.esp
+GameRelease: SkyrimSE
+ModHeader:
+  Flags:
+  - Small
+  Author: itsPigeon2000
+  Description: Mantella Living World - Quests. Mantella NPCs can say the game's own dialogue lines, so talking moves quests on.
+  MasterReferences:
+  - Master: Skyrim.esm
+    FileSize: 0
