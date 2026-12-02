@@ -18,10 +18,11 @@ Every Mantella Living World mod in one download: the Integration Hub, Mantella -
 | Survival | Hunger, cold, rest, food, beds, wounds and vampirism noticed by NPCs | Address Library for SKSE Plugins; Survival Mode for hunger, Survival Mode Improved for cold and tiredness |
 | Followers | Party orders by talking | Nether's Follower Framework |
 | Missives | Job posters who know their own jobs | Missives |
+| Touch | NPCs know when you pat, poke, kiss or hug them, and answer it | Awwww - Interactive Touch or I'm Glad You're Here |
 | Arousal (adult) | Arousal, appetite and temperament | OSL Aroused, powerofthree's Papyrus Extender |
 | OStim Expansion (adult) | OStim scenes and affection (dances, kisses, hugs) run by conversation | OStim Standalone and an animation pack, OSL Aroused, Actions For Mantella - Expanded Sex Actions |
 
-The installer recommends Followers, Missives, Arousal and OStim Expansion only when their required mod is active in your load order.
+The installer recommends Followers, Missives, Touch, Arousal and OStim Expansion only when their required mod is active in your load order.
 
 ## Requirements
 

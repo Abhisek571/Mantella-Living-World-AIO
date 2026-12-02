@@ -37,6 +37,8 @@ MODULES = [
      'Party orders by talking. Needs Nether\'s Follower Framework.', 'nwsFollowerFramework.esp'),
     ('missives', '15 Missives', 'Mantella Living World - Missives', 'Missives',
      'Job posters who know their own jobs. Needs Missives.', 'Missives.esp'),
+    ('touch', '18 Touch', 'Mantella Living World - Touch', 'Touch',
+     'NPCs know when you pat, poke, kiss or hug them, and answer it. Needs Awwww - Interactive Touch or I\'m Glad You\'re Here.', 'Awww.esp'),
     ('arousal', '16 Arousal', 'Mantella Living World - Arousal', 'Arousal (adult)',
      'Arousal, appetite and temperament from OSL Aroused. Needs OSL Aroused and powerofthree\'s Papyrus Extender.', 'OSLAroused.esp'),
     ('ostim', '17 OStim Expansion', 'Mantella Living World - OStim Expansion', 'OStim Expansion (adult)',
@@ -64,7 +66,7 @@ def newest(folder, prefix, ext):
 # Every bundled module must match its current source. The release archive found is what ships: one older than the source
 # stops the build (--allow-stale builds anyway). Each module's source is its folder in this repository.
 MIRRORS = {'hub': 'Integration Hub', 'dac': 'Direct AI Connect', 'relationships': 'Relationships', 'world': 'World',
-           'knowledge': 'Knowledge', 'survival': 'Survival', 'followers': 'Followers', 'missives': 'Missives',
+           'knowledge': 'Knowledge', 'survival': 'Survival', 'followers': 'Followers', 'missives': 'Missives', 'touch': 'Touch',
            'arousal': 'Arousal', 'ostim': 'OStim Expansion'}
 REPOS = MIRRORS
 # Where the Hub's tools/build.py takes an archive file from: extensions/<name>/ <- server/<name>/, and an extension's
