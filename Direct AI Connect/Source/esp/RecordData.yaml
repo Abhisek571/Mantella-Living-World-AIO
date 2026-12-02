@@ -1,0 +1,14 @@
+ModKey: Mantella - Direct AI Connect.esp
+GameRelease: SkyrimSE
+ModHeader:
+  Flags:
+  - Small
+  Stats:
+    Version: 1.7
+  Author: itsPigeon2000
+  Description: Mantella - Direct AI Connect. Mantella voices that are equally clear in both ears.
+  MasterReferences:
+  - Master: Skyrim.esm
+    FileSize: 0
+  - Master: Mantella.esp
+    FileSize: 0

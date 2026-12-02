@@ -2,28 +2,33 @@
   "bases": {
     "b103fb5cbdfd9b3cb7bb1c157ad67bca1a1d8fcd554e76f2bd0ca5947d0757b1": {
       "name": "Mantella 0.14",
-      "patched_sha256": "19f8c543953ba26e090d39313a5e0bd0b99aa3b64f2e535c32a6233d804621a1"
+      "patched_sha256": "3eac1e5b2d2c599ce1ea45b9225e9075ae2ddbd45c56fd73c5107cf4525b2c50"
     }
   },
   "modules": {
-    "src.utils": "109f6684a4e4293fccf8bc15844aaaf8e6021411d02fbdfcbb4327a08e38a46e",
-    "src.llm.client_base": "6cb504518de9a47d86d13d39eb91aa1538c24f4e542ccaaa5d8720356753fda8",
-    "src.config.definitions.llm_definitions": "11d34ff14c606650b20ae9d5cb509735a1a7441b224314a84ece850730131d8b",
-    "src.config.mantella_config_value_definitions_new": "5ff4b2311660e58372e7314d4dc33eb8994f4570a9fa987fe63e31cc0d674cce",
-    "src.config.definitions.vision_definitions": "b06b8d46d3ae19a7ec9d10963f758e2ec96ee6d7b911b8050e98f03b68866c12",
-    "src.config.definitions.action_definitions": "3086433ee80edc14a4f806f21f0ea5b72428d02cc38b0a52ef3c7967b5f44aa3",
-    "src.http.routes.mantella_route": "be662180857719ae63e3a6c0a93e3f5f3530bb14dc458cffc9cf004dd58e24b5",
+    "src.utils": "b09ff6410f4712ffab27a61cac27d22b7c53a32802cf56c0dcf332cbfcb44778",
+    "src.llm.client_base": "2903a49c4c978a818d430dff1909fb8d63f6db439cfdec00ad074412eac8da40",
+    "src.config.definitions.llm_definitions": "f451479298771a60691dc49d887d94e9b57bcf4c3b8fbeed16d80df2b975f4f8",
+    "src.config.mantella_config_value_definitions_new": "0faf0f726cbd6e8e7f790270cd8ddf4cc1b61006ea11ebaea1c16e0c38781fc4",
+    "src.config.definitions.vision_definitions": "022602c39591d22aba256fd2f363d5bffbe836a349b3caacbf7b0b216eae964a",
+    "src.config.definitions.action_definitions": "4f1dd6b39941fc59cab2a645ea608331a4b414677b477433da0cefdee11eb17e",
+    "src.http.routes.mantella_route": "2209bc81892b63f25b4f11b9ace1ee7d306b2120ff0f0b998e535601268a4aaa",
     "src.remember.summaries": "a3700b8c6b9ddb3d989d95da81be056f8baceab5201ed6edab44bde6f0849005",
     "src.ui.start_ui": "3c018a25d8a4b656535fb869a84685c7f4d3ad0e5c55024e93e03b87b837c199",
     "src.tts.xtts": "67cbc3e08638199d9548632ccb6a8c69fabcbf8610905cf7f94b52ee49e33e45",
-    "src.config.definitions.tts_definitions": "49a0f1602fee7596568af696e7330694cf0e1b8b3b54c378188f5e9de9c02544",
-    "src.conversation.conversation": "035b0474c875f69791ed0bc6de283dbc8fd7869d6572c6734db5a1d9492d5d23",
-    "src.game_manager": "271c87fa41386de02fe86b23b5287657bf90351526c6823f9a541d77263a8f45",
-    "src.http.communication_constants": "885b58b4836b4c24ae709cf3da44de247ccefa1006aa6f319d9497d371416d13",
-    "src.llm.anthropic_native": "75d62f6297aa55ab1fb1c8b44cae35747ed3f4eaa5069854203503fc1509fe40",
-    "src.llm.reliability": "e7807858709263d503e451e200ad21d365e3a7669692ed7be8346e96fe53e15e",
-    "src.extensions": "cc7e433856d4149149cbce72dccf221ee876f2f0a3d15de3b6146fa55b4ac8a9",
-    "src.dual_input": "9bafc1b0490b4a29f1779976c4a50e43e70b44ac1c4d6fb7436501a381b3ad76"
+    "src.config.definitions.tts_definitions": "39bce23a37168b49952b751ff6c79751311fb07bb4698f4c4863041ed337b9f5",
+    "src.image.image_manager": "f3859386de92cd1950a7dda2f25884795b90fd9e34f834de092ab301a8a29259",
+    "src.conversation.conversation": "56ed7ac7d8021fde06e2687f02288a6c64f1b7c36f445de0ff70e08655a57296",
+    "src.game_manager": "3178089bd1ca76f1d28b7d3052c15f525590d43ce2b2771a57d941f2dc909f93",
+    "src.http.communication_constants": "e13174b368d43fe56e01e79407118f144edfa92e61fa6d1459255e0a123e38f9",
+    "src.actions.function_manager": "bdabbda749d4db0a5eda3e62fa8ad27c80612ee84ecbbd94ea1580817c57230a",
+    "src.llm.anthropic_native": "e9cfa5ec1f7b3a3ff2acb3e4ef7f6a522fb8b7bb605e10747910ac39cbd63a55",
+    "src.llm.reliability": "d34161f4160828537da8d6183d25602ce1f3991926ae5ba18528a30df4fa91c0",
+    "src.extensions": "d7212712012368566cea762a15ef4a55012766d1c6263a27da978570a5b580fa",
+    "src.dual_input": "64a993fac8e79ce70ec63f45e3266663f7c292c945159e9fed5dfc5fa58676d2",
+    "src.conversation.earshot": "8d2a9e29d7879a265c64c4021dd938eb4b9a157aaa87345608d80d8cc912b7ab",
+    "src.conversation.annoyances": "c2c329b36d6a944e36d634bbc3ec2172b3c0b9a4db24c3c8efa076abc41b6e76",
+    "src.clear_voices": "4d20e81d1c9d09d13306472bf7c32923af5201e59f89916080f12eea5909edb3"
   },
-  "vendor": "909622b8e8fd7011242bd73f0732b4be87d640e42eabbe66bb10356bee99a245"
+  "vendor": "f4fae14057d9e94397d19a857e1bfc8b5236ef8a929d65c7bfd34af57c6f2b0e"
 }

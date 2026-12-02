@@ -19,7 +19,8 @@ def load(rel: str, names: set[str], extra: dict) -> dict:
     """Runs only the named top-level functions and assignments of a module."""
     tree = ast.parse((BACKEND / rel).read_text(encoding='utf-8'))
     keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in names)
-            or (isinstance(n, ast.Assign) and any(getattr(t, 'id', None) in names for t in n.targets))]
+            or (isinstance(n, ast.Assign) and any(getattr(t, 'id', None) in names for t in n.targets))
+            or (isinstance(n, ast.AnnAssign) and getattr(n.target, 'id', None) in names)]
     space = dict(extra)
     exec(compile(ast.Module(body=keep, type_ignores=[]), rel, 'exec'), space)
     return space
@@ -154,8 +155,11 @@ check('departures pass departed to the save', 'departed=departed_npcs is not Non
 
 # B01: with Mantella's "Conversation summaries" off, the summarize extensions still run (an extension's own memory and
 # its per-talk resets live there); only the stock summary is skipped
+saved_logs = NS(save_conversation_log=lambda *a: None, game_path='')
+store = load('src/conversation/conversation.py', {'store_talk'}, {'conversation_log': saved_logs})['store_talk']
 Saver = load_methods('src/conversation/conversation.py', 'Conversation', {'__save_conversation'},
-                     {'logger': log, 'conversation_log': NS(save_conversation_log=lambda *a: None), 'radiant': type('radiant', (), {}), 'Character': object})
+                     {'logger': log, 'conversation_log': saved_logs, 'radiant': type('radiant', (), {}), 'Character': object,
+                      'store_talk': store, 'remove_journal': lambda folder: None})
 saves = []
 class Rememberer:
     def save_conversation_state(self, *args, **kw): saves.append((args, kw))
@@ -235,6 +239,49 @@ settings = {'extra_body': {'max_tokens': 100}}
 check('group talk: a limit in extra_body is raised there, and the settings themselves are left as they were',
       group(dict(settings)) == {'extra_body': {'max_tokens': 250}} and settings == {'extra_body': {'max_tokens': 100}})
 check('group talk: a whole-number float limit counts', group({'max_tokens': 500.0}) == {'max_tokens': 500} and cb['token_limit']({'max_tokens': 500.0}) == 500)
+
+# Player2 goes through the local Player2 App: the port it writes to %APPDATA%\game.player2.client\api.port, else 4315
+p2 = load('src/utils.py', {'PLAYER2_DEFAULT_PORT', 'player2_port_file', 'player2_port', 'player2_endpoint', 'is_player2_endpoint',
+                           'resolve_service_endpoint', '_KNOWN_SERVICES', '_PLAYER2_NAMES', 'ANTHROPIC_ENDPOINT', 'ANTHROPIC_NATIVE_ENDPOINT'},
+          {'os': os, 'Path': Path})
+saved_appdata = os.environ.get('APPDATA')
+with tempfile.TemporaryDirectory() as appdata:
+    os.environ['APPDATA'] = appdata
+    resolve = p2['resolve_service_endpoint']
+    check('player2: app not running -> default port 4315', p2['player2_port']() is None and resolve('Player2') == 'http://127.0.0.1:4315/v1')
+    port_file = Path(appdata) / 'game.player2.client' / 'api.port'
+    port_file.parent.mkdir()
+    port_file.write_text('4321\n', encoding='utf-8')
+    check('player2: port read from api.port', resolve('Player2') == 'http://127.0.0.1:4321/v1' and resolve(' Player 2 ') == resolve('PLAYER2') == 'http://127.0.0.1:4321/v1')
+    check('player2: the old web API address now means the local app too',
+          resolve('https://api.player2.game/v1') == resolve('https://api.player2.game/v1/') == 'http://127.0.0.1:4321/v1')
+    check('player2: recognised by is_player2_endpoint', p2['is_player2_endpoint']('http://127.0.0.1:4321/v1')
+          and not p2['is_player2_endpoint']('http://127.0.0.1:5001/v1') and not p2['is_player2_endpoint']('https://openrouter.ai/api/v1'))
+    for junk in ('', 'abc', '0', '70000', '-5'):
+        port_file.write_text(junk, encoding='utf-8')
+        check(f'player2: bad api.port {junk!r} -> 4315', resolve('Player2') == 'http://127.0.0.1:4315/v1')
+    check('other services unchanged', resolve('OpenRouter') == 'https://openrouter.ai/api/v1' and resolve('koboldcpp') == 'http://127.0.0.1:5001/v1'
+          and resolve('http://my.server/v1') == 'http://my.server/v1')
+if saved_appdata is None:
+    os.environ.pop('APPDATA', None)
+else:
+    os.environ['APPDATA'] = saved_appdata
+
+# Player2 refuses (422) a message with null or missing content: the assistant turn that only called an action
+p2m = load('src/llm/client_base.py', {'player2_messages'}, {})['player2_messages']
+call = {'id': 'call_1', 'type': 'function', 'function': {'name': 'Follow', 'arguments': '{}'}}
+history = [{'role': 'system', 'content': 'You are Lydia.'},
+           {'role': 'user', 'content': [{'type': 'text', 'text': 'Follow me.'}]},
+           {'role': 'assistant', 'content': None, 'tool_calls': [call]},
+           {'role': 'assistant', 'tool_calls': [call]},
+           {'role': 'tool', 'tool_call_id': 'call_1', 'content': 'done'},
+           {'role': 'assistant', 'content': 'As you wish.'}]
+fixed = p2m(history)
+check('player2: null content becomes empty text, tool calls kept', fixed[2] == {'role': 'assistant', 'content': '', 'tool_calls': [call]}, fixed[2])
+check('player2: missing content becomes empty text', fixed[3] == {'role': 'assistant', 'content': '', 'tool_calls': [call]}, fixed[3])
+check('player2: other messages passed on unchanged', [fixed[i] is history[i] for i in (0, 1, 4, 5)] == [True] * 4)
+check('player2: the history itself is not changed', history[2]['content'] is None and 'content' not in history[3])
+check('player2: empty history', p2m([]) == [])
 
 print('RESULT:' + ('ALL PASS' if not FAILS else f'{len(FAILS)} FAILED: {FAILS}'))
 sys.exit(1 if FAILS else 0)

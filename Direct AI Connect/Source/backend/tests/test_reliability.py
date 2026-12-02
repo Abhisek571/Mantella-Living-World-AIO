@@ -23,7 +23,8 @@ def check(name, cond, detail=''):
 
 # ---------- stubs ----------
 OPENROUTER, NATIVE, OFFICIAL, LOCAL = 'https://openrouter.ai/api/v1', 'https://api.anthropic.com', 'https://api.anthropic.com/v1', 'http://127.0.0.1:5001/v1'
-SERVICES = {'openrouter': OPENROUTER, 'anthropic(native,cached)': NATIVE, 'anthropic': OFFICIAL, 'koboldcpp': LOCAL, 'openai': 'https://api.openai.com/v1'}
+PLAYER2 = 'http://127.0.0.1:4315/v1'
+SERVICES = {'openrouter': OPENROUTER, 'anthropic(native,cached)': NATIVE, 'anthropic': OFFICIAL, 'koboldcpp': LOCAL, 'openai': 'https://api.openai.com/v1', 'player2': PLAYER2}
 sounds = []
 utils = types.ModuleType('src.utils')
 utils.get_logger = lambda: log
@@ -32,7 +33,12 @@ utils.play_error_sound = lambda: sounds.append(1)
 utils.resolve_service_endpoint = lambda value: SERVICES.get(value.strip().lower().replace(' ', ''), value)
 utils.is_local_url = lambda url: url.startswith('http://127.')
 utils.is_anthropic_endpoint = lambda url: url in (OFFICIAL, NATIVE)
-utils.ANTHROPIC_NATIVE_ENDPOINT, utils.ANTHROPIC_ENDPOINT, utils.PLAYER2_ENDPOINT = NATIVE, OFFICIAL, 'https://api.player2.game/v1'
+utils.ANTHROPIC_NATIVE_ENDPOINT, utils.ANTHROPIC_ENDPOINT = NATIVE, OFFICIAL
+utils.is_player2_endpoint = lambda url: url == PLAYER2
+utils.PLAYER2_GAME_KEY = 'test-game-key'
+player2_running = [True]
+utils.player2_port = lambda: 4315 if player2_running[0] else None
+utils.player2_port_file = lambda: Path('fake-appdata') / 'game.player2.client' / 'api.port'
 utils.get_model_token_limits = lambda: {}
 utils.resolve_path = lambda: str(BACKEND / 'no' / 'such' / 'folder')
 
@@ -613,6 +619,59 @@ check('native one-shot: retries bounded, then None', one_shot(overloaded, overlo
 check('native one-shot: bad request not retried', one_shot(err(400, body={'type': 'error', 'error': {'type': 'invalid_request_error'}}), 'Never.') is None and SyncNative.calls == 1 and naps == [])
 check('native one-shot: plain answer sent once', one_shot('Summary.') == 'Summary.' and SyncNative.calls == 1 and naps == [])
 cb.time.sleep = real_sleep
+
+# ---------- Player2: the local Player2 App, no key, plain errors ----------
+key_lookups = []
+ClientBase._get_api_key = staticmethod(lambda service, show_error=True: key_lookups.append(service))
+records.clear()
+p2 = client('Player2', 'default', params={'max_tokens': 300, 'temperature': 0.8, 'extra_body': {'provider': {'order': ['x']}}})
+check('player2: talks to the local Player2 App', p2._base_url == PLAYER2 and p2.is_local and p2._is_player2)
+check('player2: no key file read', key_lookups == [] and p2.api_key == 'abc123', key_lookups)
+check('player2: game key header sent', p2._header.get('player2-game-key') == 'test-game-key', p2._header)
+check('player2: keeps temperature, drops the OpenRouter provider block', p2._request_params == {'max_tokens': 300, 'temperature': 0.8}, p2._request_params)
+check('player2: app running, no warning', not logged('does not seem to be running'))
+player2_running[0] = False; records.clear()
+client('Player2', 'default')
+check('player2: app not running is logged', logged('does not seem to be running') and logged('api.port'))
+player2_running[0] = True
+other = client('OpenRouter')
+check('other services: no Player2 header', 'player2-game-key' not in other._header and not other._is_player2)
+ClientBase._get_api_key = staticmethod(lambda service, show_error=True: keys.get(ClientBase._get_endpoint(service)))
+
+for status, words in ((401, 'not logged in to the Player2 App'), (402, 'out of joules'), (429, 'too many requests')):
+    check(f'player2 problem: {status}', words in (cb.player2_problem(err(status)) or ''), cb.player2_problem(err(status)))
+check('player2 problem: app not reachable', 'could not reach the Player2 App' in (cb.player2_problem(APIConnectionError('refused')) or ''))
+check('player2 problem: other errors say nothing extra', cb.player2_problem(err(500)) is None and cb.player2_problem(ValueError('x')) is None)
+
+SCRIPT.plan('default', err(401))
+items = run(p2)
+check('player2 streaming 401: plain message, no reply', items == [] and logged('Player2: you are not logged in to the Player2 App') and sounds, records[-3:])
+
+class SyncPlayer2:
+    answer = None
+    def __init__(self): self.chat = NS(completions=NS(create=self.create))
+    def create(self, **request):
+        if isinstance(SyncPlayer2.answer, Exception):
+            raise SyncPlayer2.answer
+        return SyncPlayer2.answer
+    def close(self): pass
+p2.generate_sync_client = lambda: SyncPlayer2()
+for answer, words in ((err(401), 'not logged in'), (APIConnectionError('refused'), 'could not reach')):
+    SyncPlayer2.answer = answer; records.clear()
+    try:
+        p2.request_call(Thread())
+        raised = None
+    except RuntimeError as e:
+        raised = str(e)
+    check(f'player2 one-shot {type(answer).__name__}: readable error for the menu', raised and raised.startswith('Player2: ') and words in raised, raised)
+SyncPlayer2.answer = err(500)
+try:
+    p2.request_call(Thread()); passed_through = False
+except Error as e:
+    passed_through = e.status_code == 500
+check('player2 one-shot: other errors unchanged', passed_through)
+SyncPlayer2.answer = NS(choices=[NS(message=NS(content='Hail.'))])
+check('player2 one-shot: answer returned', p2.request_call(Thread()) == 'Hail.')
 
 # ---------- server_actions: a helper model call inside the hook never freezes or delays the server ----------
 import threading as _threading

@@ -365,7 +365,32 @@ def get_openai_model_list():
 ANTHROPIC_ENDPOINT = 'https://api.anthropic.com/v1'
 # Native Messages API (Anthropic SDK), which supports prompt caching; the OpenAI-compatible endpoint above does not
 ANTHROPIC_NATIVE_ENDPOINT = 'https://api.anthropic.com'
-PLAYER2_ENDPOINT = 'https://api.player2.game/v1'
+# Player2 runs through the Player2 App on this PC: no key, the app's own login pays (the web API only takes a
+# short-lived login token, so a pasted key always gave 401). The app writes its port to api.port when it starts.
+PLAYER2_DEFAULT_PORT = 4315
+PLAYER2_GAME_KEY = 'mantella-direct-ai-connect'  # sent as the player2-game-key header
+
+
+def player2_port_file() -> Path:
+    return Path(os.environ.get('APPDATA', '')) / 'game.player2.client' / 'api.port'
+
+
+def player2_port() -> int | None:
+    """The port the running Player2 App wrote to api.port, or None when the file is missing or unreadable."""
+    try:
+        port = int(player2_port_file().read_text(encoding='utf-8').strip())
+    except (OSError, ValueError):
+        return None
+    return port if 0 < port < 65536 else None
+
+
+def player2_endpoint() -> str:
+    # 127.0.0.1, not localhost: Player2's docs say localhost fails on some PCs (IPv6)
+    return f'http://127.0.0.1:{player2_port() or PLAYER2_DEFAULT_PORT}/v1'
+
+
+def is_player2_endpoint(url: str) -> bool:
+    return url == player2_endpoint()
 
 
 def is_anthropic_endpoint(url: str) -> bool:
@@ -388,9 +413,6 @@ _KNOWN_SERVICES: dict[str, str] = {
     'anthropic-native': ANTHROPIC_NATIVE_ENDPOINT,
     'https://api.anthropic.com/': ANTHROPIC_NATIVE_ENDPOINT,
 
-    'player2': PLAYER2_ENDPOINT,
-    'https://api.player2.game/v1/': PLAYER2_ENDPOINT,
-
     'kobold': 'http://127.0.0.1:5001/v1',
     'koboldcpp': 'http://127.0.0.1:5001/v1',
 
@@ -407,7 +429,13 @@ def resolve_service_endpoint(value: str) -> str:
     Returns the normalized input as-is if not a known service (assumed to be a direct URL).
     """
     normalized = value.strip().lower().replace(' ', '')
+    if normalized in _PLAYER2_NAMES:
+        return player2_endpoint()  # read each time: the app may pick another port when 4315 is taken
     return _KNOWN_SERVICES.get(normalized, normalized)
+
+
+# 'Player2' is what the settings save; the web API address was this mod's old (always 401) Player2 endpoint
+_PLAYER2_NAMES = frozenset({'player2', 'https://api.player2.game/v1', 'https://api.player2.game/v1/'})
 
 
 def is_local_url(url: str) -> bool:

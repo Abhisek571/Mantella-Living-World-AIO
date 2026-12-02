@@ -19,7 +19,7 @@ def check(name, cond, detail=''):
 
 
 def real_flowgen():
-    for candidate in (ROOT.parent / 'Mantella-Living-World-OStim-Expansion/tools/flowgen.py',  # separate repos
+    for candidate in (ROOT.parent / 'OStim Expansion/tools/flowgen.py',  # separate repos
                       ROOT.parent / 'OStim Expansion/tools/flowgen.py'):                        # All in One repo
         if candidate.is_file():
             return candidate

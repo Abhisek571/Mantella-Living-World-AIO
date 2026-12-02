@@ -1,0 +1,18 @@
+FormKey: 000804:Mantella - Direct AI Connect.esp
+Flags: {}
+Topic: 000803:Mantella - Direct AI Connect.esp
+PreviousDialog: Null
+FavorLevel: None
+Responses:
+- EmotionValue: 50
+  ResponseNumber: 1
+  Unknown2: 0x000000
+  Flags:
+  - UseEmotionAnimation
+  Unknown3: 0x000000
+  Text:
+    TargetLanguage: English
+    Value: '...'
+  ScriptNotes: ''
+  Edits: ''
+AudioOutputOverride: 000800:Mantella - Direct AI Connect.esp

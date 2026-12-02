@@ -1,6 +1,7 @@
 # Modified for Mantella Dual Input v1.1 on 2026-10-12.
 # Source baseline: Mantella v0.14 (c5449f3c8b081c722212c496c298c16277394ae1).
 # Distributed under AGPL-3.0-or-later; see SOURCE-AND-LICENSES.txt.
+from threading import Thread
 from typing import Any, Hashable
 import regex
 from src.config.definitions.llm_definitions import NarrationHandlingEnum
@@ -14,7 +15,7 @@ from src.remember.summaries import Summaries
 from src.config.config_loader import ConfigLoader
 from src.llm.llm_client import LLMClient
 from src.llm.summary_client import SummaryLLMClient
-from src.conversation.conversation import Conversation
+from src.conversation.conversation import Conversation, take_unfinished_talk, save_recovered_talks
 from src.conversation.context import Context
 from src.character_manager import Character
 import src.utils as utils
@@ -24,8 +25,15 @@ from src.dual_input import DualInputConfigProxy, LazyTranscriber
 from src.actions.function_manager import FunctionManager
 from src.random_llm_selector import RandomLLMSelector, LLMSelection
 from src.llm.client_base import ClientBase
+from src.conversation.annoyances import setting_on
+from src import clear_voices
 
 logger = utils.get_logger()
+
+# start reply: whether the group start key also brings the player's followers in earshot into the talk
+# (the "Group Talks: Followers Join" setting or its annoyances.json override; the game reads it, missing = yes)
+GROUP_FOLLOWERS_SETTING = 'group_followers'
+KEY_GROUP_FOLLOWERS = 'lw_group_followers'
 
 
 class CharacterDoesNotExist(Exception):
@@ -57,6 +65,8 @@ class GameStateManager:
         self.__should_reload: bool = False
         self.__chat_manager.clear_per_character_client_cache()
         self.__random_selector = RandomLLMSelector()
+        self.__recovery_checked: bool = False  # a talk left by a crash is looked for at the first talk start
+        self.__pending_recovery: list[dict] = []  # those talks, saved once the new talk's first reply is over
 
 
     @utils.time_it
@@ -74,6 +84,8 @@ class GameStateManager:
                     self._stop_dual_input_session()
         elif self.__dual_input:
             self._stop_dual_input_session()
+        self.__start_pending_recovery()  # the talk before this one ended without its first reply finishing
+        self.__recover_unfinished_talk()
 
         self.__dual_input = incoming_dual_input
         if self.__dual_input:
@@ -106,7 +118,35 @@ class GameStateManager:
         return {
             comm_consts.KEY_REPLYTYPE: comm_consts.KEY_REPLYTTYPE_STARTCONVERSATIONCOMPLETED,
             comm_consts.KEY_STARTCONVERSATION_USENARRATOR: self.__conv_has_narrator,
-            comm_consts.KEY_DUALINPUT: self.__dual_input}  # the game keeps Dual Input only if this exe confirms it
+            comm_consts.KEY_DUALINPUT: self.__dual_input,  # the game keeps Dual Input only if this exe confirms it
+            KEY_GROUP_FOLLOWERS: setting_on(self.__config, GROUP_FOLLOWERS_SETTING)}
+
+
+    def __recover_unfinished_talk(self) -> None:
+        """Once per launch, at the first talk start: takes the talks the last game left unsaved (the server closed with
+        them). They are saved later (__start_pending_recovery), never alongside the new talk's first request."""
+        if self.__recovery_checked:
+            return
+        self.__recovery_checked = True
+        try:
+            self.__pending_recovery = take_unfinished_talk(self.__game.conversation_folder_path)
+        except Exception as e:  # the talk starts whatever happens to the files
+            logger.warning(f"Could not read the talk left from the last game ({type(e).__name__}: {e}); it is not saved this time")
+            self.__pending_recovery = []
+        if self.__pending_recovery:
+            logger.log(23, "A talk was cut off when the game last closed; it is saved once this talk's first reply is over")
+
+
+    def __start_pending_recovery(self) -> None:
+        """Saves the taken talks through the normal save path in the background, once: called when the new talk's first
+        NPC reply has finished or the talk has ended, whichever comes first."""
+        talks = self.__pending_recovery
+        if not talks:
+            return
+        self.__pending_recovery = []
+        logger.log(23, 'Saving the talk that was cut off when the game last closed...')
+        Thread(target=save_recovered_talks, args=(talks, self.__rememberer, self.__config, self.__game.conversation_folder_path),
+               daemon=True, name='talk recovery').start()
 
 
     def _build_random_conversation_client(self) -> ClientBase | None:
@@ -174,7 +214,9 @@ class GameStateManager:
                 if sentence_to_play and len(sentence_to_play.actions) > 0:
                     requires_response = FunctionManager.any_action_requires_response(sentence_to_play.actions)
                     
-                    logger.log(23, f"Sending action-only response with {len(sentence_to_play.actions)} action(s), requires_response={requires_response}")
+                    speakers = [a.get('speaker') for a in sentence_to_play.actions if isinstance(a, dict) and a.get('speaker')]
+                    speaker_text = f", speaker(s)={', '.join(speakers)}" if speakers else ''
+                    logger.log(23, f"Sending action-only response with {len(sentence_to_play.actions)} action(s), requires_response={requires_response}{speaker_text}")
                     return {
                         comm_consts.KEY_REPLYTYPE: comm_consts.KEY_REPLYTYPE_NPCACTION,
                         comm_consts.KEY_REPLYTYPE_NPCACTION: {
@@ -188,11 +230,14 @@ class GameStateManager:
             else:
                 reply: dict[str, Any] = {comm_consts.KEY_REPLYTYPE: replyType}
                 break
+        if self.__talk.first_reply_finished:
+            self.__start_pending_recovery()  # the new talk's first NPC reply is over
 
         if sentence_to_play:
             if not sentence_to_play.error_message:
                 self.__game.prepare_sentence_for_game(sentence_to_play, self.__talk.context, self.__config, topicInfoID, self.__first_line)            
-                reply[comm_consts.KEY_REPLYTYPE_NPCTALK] = self.sentence_to_json(sentence_to_play, topicInfoID)
+                reply_topic = clear_voices.after_stock_write(input_json, self.__config, sentence_to_play, topicInfoID)
+                reply[comm_consts.KEY_REPLYTYPE_NPCTALK] = self.sentence_to_json(sentence_to_play, reply_topic)
                 self.__first_line = False
 
                 if {'identifier': comm_consts.ACTION_RELOADCONVERSATION} in sentence_to_play.actions:
@@ -200,6 +245,7 @@ class GameStateManager:
                     self.__should_reload = True
             else:
                 self.__talk.end()
+                self.__start_pending_recovery()
                 return self.error_message(sentence_to_play.error_message)        
         return reply
 
@@ -253,8 +299,9 @@ class GameStateManager:
         if player_spoken_sentence:
             topicInfoID: int = int(input_json.get(comm_consts.KEY_CONTINUECONVERSATION_TOPICINFOFILE,1))
             self.__game.prepare_sentence_for_game(player_spoken_sentence, self.__talk.context, self.__config, topicInfoID, self.__first_line)
+            reply_topic = clear_voices.after_stock_write(input_json, self.__config, player_spoken_sentence, topicInfoID)
             self.__first_line = False
-            return {comm_consts.KEY_REPLYTYPE: comm_consts.KEY_REPLYTYPE_NPCTALK, comm_consts.KEY_REPLYTYPE_NPCTALK: self.sentence_to_json(player_spoken_sentence, topicInfoID)}
+            return {comm_consts.KEY_REPLYTYPE: comm_consts.KEY_REPLYTYPE_NPCTALK, comm_consts.KEY_REPLYTYPE_NPCTALK: self.sentence_to_json(player_spoken_sentence, reply_topic)}
         else:
             return {comm_consts.KEY_REPLYTYPE: comm_consts.KEY_REPLYTYPE_NPCTALK}
 
@@ -268,6 +315,7 @@ class GameStateManager:
                 self.__talk.end(end_timestamp)
         finally:
             self.__talk = None
+            self.__start_pending_recovery()
             try:
                 if was_dual_input:
                     self._stop_dual_input_session()

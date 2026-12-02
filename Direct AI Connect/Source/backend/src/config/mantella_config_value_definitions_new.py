@@ -145,6 +145,9 @@ class MantellaConfigValueDefinitionsNew:
         actions_category.add_config_value(ActionDefinitions.get_function_llm_model_config_value())
         actions_category.add_config_value(ActionDefinitions.get_function_llm_custom_token_count_config_value())
         actions_category.add_config_value(ActionDefinitions.get_function_llm_params_config_value())
+        actions_category.add_config_value(ActionDefinitions.get_group_earshot_config_value())
+        actions_category.add_config_value(ActionDefinitions.get_group_followers_config_value())
+        actions_category.add_config_value(ActionDefinitions.get_combat_short_replies_config_value())
         result.add_base_group(actions_category)
 
         language_category = ConfigValueGroup("Language", "Language", "Change the language used by Mantella as well as keywords.", on_value_change_callback)

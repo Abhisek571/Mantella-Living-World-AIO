@@ -31,6 +31,9 @@ INSTALL WITH MO2
 4. Wait for "backend ready". In MO2's left pane, place this mod BELOW Mantella so it has
    higher priority and its Mantella.exe and its Scripts folder win. Enable it. Disable the separate
    Mantella Dual Input mod if you have it (this patch includes it).
+   Enable the plugin Mantella - Direct AI Connect.esp (light, ESL flagged) in the right pane and
+   keep it after Mantella.esp. It makes Mantella's voices equally clear in both ears; without
+   it Mantella's voices play as before.
    With Mantella Living World - OStim Expansion installed, setup then builds the OStim flows
    too. If that part fails, the backend is still ready: run Build Flows.cmd from OStim
    Expansion's tools folder later.
@@ -50,7 +53,8 @@ INSTALL WITH VORTEX
    staging folder; the game only gets it after Deploy.
 4. If Vortex reports a file conflict with Mantella, set the rule "Mantella - Direct AI Connect
    loads after Mantella" and Deploy again, so this mod's Mantella.exe and Scripts win.
-5. Then follow steps 5 and 6 of the MO2 section (API key file, LLM Service).
+5. Enable the plugin Mantella - Direct AI Connect.esp (light), loaded after Mantella.esp.
+6. Then follow steps 5 and 6 of the MO2 section (API key file, LLM Service).
 
 If setup says "unsupported", STOP. Do not edit the hash check or overwrite the original.
 If Python is missing or older than 3.11.9, install Python 3.11.9 and rerun Setup Backend.cmd.
@@ -62,10 +66,11 @@ ANTHROPIC_SECRET_KEY.txt is only used for Anthropic. Other services keep using
 GPT_SECRET_KEY.txt, so you can mix them, for example Claude for conversations and
 OpenRouter for summaries. The summary, vision and tool-calling LLMs can use
 "Anthropic (Official)" too.
-Player2: set the LLM Service to "Player2" and paste your Player2 API key in PLAYER2_SECRET_KEY.txt,
-in the same folder as GPT_SECRET_KEY.txt. It is only used for Player2. Player2 picks the model itself
-and each request uses your Player2 joules. Not tested: Player2 support was made only from the API
-documentation on Player2's official website and has never been run against their service.
+Player2: install the free Player2 App (https://player2.game), keep it open and logged in, and set
+the LLM Service to "Player2". No key or key file is needed: requests go through the app, which
+uses your Player2 account. Player2 picks the model itself and each request uses your Player2
+joules. Not tested: Player2 support was made only from the API documentation on Player2's
+official website and has never been run against the real Player2 App.
 Player2 does not say which AI model it runs, so nobody here knows whether it is strong enough for
 Mantella's instructions, Advanced Actions and tool calling.
 temperature, top_p, top_k and the OpenRouter "provider" block are removed from the LLM
@@ -113,10 +118,19 @@ Dual Input is part of this patch. It is off by default: in Mantella's MCM (Gener
 enable it and set the Type Reply and Speak Reply keys (Speak Reply is V by default). Speak Reply
 needs Mantella's speech-to-text to work (model downloaded, microphone allowed); the speech model
 loads on the first Speak Reply, and with no microphone the turn counts as no speech. Its game scripts (MantellaConversation,
-MantellaRepository, MantellaMCM, MantellaMCM_GeneralSettings) ship in Scripts\ and must win over Mantella's, so keep this mod
+MantellaRepository, MantellaMCM, MantellaMCM_GeneralSettings, MantellaListenerScript) ship in Scripts\ and must win over Mantella's, so keep this mod
 below Mantella.
 "Goodbye, <name>" in a one-on-one conversation ends it; in Mantella 0.14 it removed the only
 NPC and the conversation never ended.
+
+CLEAR VOICES
+With Mantella - Direct AI Connect.esp enabled, Mantella's voices play equally in both ears and
+only get quieter with distance (full volume up to about 1.4 m, silent from about 43 m), instead of
+Skyrim's headphone direction model that drops a speaker beside or behind you to almost one ear.
+Only Mantella's lines change; vanilla dialogue and narrator lines are untouched. On by default.
+Mantella Living World's Settings page can turn it off; without Mantella Living World it stays on.
+Each voice line is then saved twice: Mantella's own files and a copy in
+Sound\Voice\Mantella - Direct AI Connect.esp in this mod.
 
 OTHER BEHAVIOUR
 A streamed reply with no text and no action is retried up to 2 times, on every LLM service.

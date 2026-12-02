@@ -46,7 +46,8 @@ utils.resolve_service_endpoint = resolve
 from urllib.parse import urlparse
 utils.is_local_url = lambda url: urlparse(url).netloc.startswith(('10.', '127.', '192.168', '172.'))
 utils.is_anthropic_endpoint = lambda url: url in (OFFICIAL, NATIVE)
-utils.ANTHROPIC_NATIVE_ENDPOINT, utils.ANTHROPIC_ENDPOINT, utils.PLAYER2_ENDPOINT = NATIVE, OFFICIAL, 'https://api.player2.game/v1'
+utils.ANTHROPIC_NATIVE_ENDPOINT, utils.ANTHROPIC_ENDPOINT = NATIVE, OFFICIAL
+utils.is_player2_endpoint = lambda url: url == 'http://127.0.0.1:4315/v1'
 utils.get_model_token_limits = lambda: {}
 utils.resolve_path = lambda: str(BACKEND / 'no' / 'such' / 'folder')
 

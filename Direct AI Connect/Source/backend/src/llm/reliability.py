@@ -294,7 +294,9 @@ PLANNING = re.compile(
     r"|\bpoints?\s+(?:to|toward|towards)\s+(?:accepting|declining|agreeing|refusing|a yes|a no)\b"
     r"|\b(?:her|his|their)\s+own\s+choice\s+to\s+(?:accept|decline|agree|refuse)\b"
     r"|\bso\s+(?:she|he|they)(?:'s|'re|\s+is|\s+are)\s+(?:willing|unwilling|agreeable)\b"
-    r"|\b(?:the|an|this)\s+(?:tool|function)\s+call\b|\b(?:call|use)\s+the\s+[A-Z]\w+\s+(?:action|tool)\b",
+    r"|\b(?:the|an|this)\s+(?:tool|function)\s+call\b|\b(?:call|use)\s+the\s+[A-Z]\w+\s+(?:action|tool)\b"
+    # "The player is offering to repay.", "... the Trade action with ask_gold." ("the player of that lute" is speech)
+    r"|\bthe\s+player\b(?!\s+(?:of|on|at|in|with|who|by)\b)|\b[a-z]+_[a-z]+\b",
     re.I)
 SELF_VERBS = (r"(?:is|isn't|has|hasn't|was|wasn't|seems|would|will|won't|does|doesn't|did|didn't|can't|cannot|knows|"
               r"wants|feels|likes|decides|accepts|declines|agrees|refuses|sees|thinks)")

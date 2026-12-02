@@ -38,7 +38,28 @@ class ActionDefinitions:
                         If disabled, only basic actions can be triggered by the LLM using an '[action_name]: [NPC response]' format (eg 'Follow: Lead the way').
                         Actions without a 'prompt' field defined in the action's JSON file (see data/actions/) can only be triggered when this setting is enabled."""
         return ConfigValueBool("advanced_actions_enabled", "Advanced Actions", description, False)
-    
+
+    @staticmethod
+    def get_group_earshot_config_value() -> ConfigValue:
+        description = """Group talks: only the NPCs who can hear you react to your line. An NPC in another room or cell, asleep, more than 12 metres away, or out of sight and more than 3 metres away does not hear it.
+                        Start a line with "I whisper to <name>," to whisper: only that NPC (within 2 metres) hears the words, the others only see you whisper.
+                        The NPC you name answers first and does the actions. Needs the MantellaConversation script of Mantella - Direct AI Connect."""
+        return ConfigValueBool("group_earshot", "Group Talks: Earshot and Whispers", description, True)
+
+    @staticmethod
+    def get_group_followers_config_value() -> ConfigValue:
+        description = """Group talks started with the start key (nobody under the crosshair): up to 3 of your followers who are awake, in your cell and within the radiant distance join the talk, also when they are sneaking, talking or in a scene.
+                        Turn off to start group talks with only the NPCs Mantella picks. Needs the scripts of Mantella - Direct AI Connect.
+                        Mantella Living World's MCM can override this setting in game."""
+        return ConfigValueBool("group_followers", "Group Talks: Followers Join", description, True)
+
+    @staticmethod
+    def get_combat_short_replies_config_value() -> ConfigValue:
+        description = """In a fight each NPC says at most 2 sentences per reply; the rest of the reply is left out (a line that does an action is always kept).
+                        Turn off for full-length replies in combat.
+                        Mantella Living World's MCM can override this setting in game."""
+        return ConfigValueBool("combat_short_replies", "Fights: Short Replies", description, True)
+
     @staticmethod
     def get_disabled_actions_config_value() -> ConfigValue:
         action_names = _scan_action_names()
