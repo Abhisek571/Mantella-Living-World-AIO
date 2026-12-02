@@ -2,6 +2,18 @@
 
 Every change to Mantella Living World - Missives. The Nexus page lists only the main changes for each version.
 
+## Unreleased
+
+### New
+- A job giver names the pay (a courier job pays on pickup and again on delivery) and how long the notice has been up.
+- Once you took a job, the giver sees how many of the wanted goods you carry (for example 3 of the 5 iron ore), or that you have the item they want back. Can be turned off (carry_count in missives_settings.json).
+- The addressee of a courier job expects the package and notices when you carry it.
+- A unique NPC with a hold bounty on them knows it, and knows when you took the notice.
+- The giver's household (same home, friends or closer) knows the giver's jobs.
+- Your followers know the jobs you took and have not finished, up to 3. Can be turned off (follower_jobs in missives_settings.json).
+- For a week after a job you took ends, the giver knows how it ended: done, never delivered, or given up. The Steward and Jarl know how many jobs you did for their hold. Only jobs the module saw you take count.
+- A giver whose posted job names a dungeon or den can mark it on your map when you ask (MarkJobPlace action, once per job, no fast travel). Not offered once the job is taken, because Missives marks it then.
+
 ## 1.1.2 (2026-11-24)
 
 ### Changed
