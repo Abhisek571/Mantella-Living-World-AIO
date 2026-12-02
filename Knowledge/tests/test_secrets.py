@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import unittest
@@ -75,6 +76,19 @@ class Secrets(unittest.TestCase):
         ids = K.known_secrets("Karliah", {})
         self.assertIn("mercer_betrayal", ids)
         self.assertNotIn("alduin_raises_dragons", ids)
+
+    def test_every_named_knower_has_a_profile(self):
+        # knows_secret matches whole names, so a knower must be named as Mantella names them ("Lord Harkon")
+        with open(os.path.join(ROOT, "data", "profiles.json"), encoding="utf-8") as f:
+            names = {p["name"].lower() for p in json.load(f)["profiles"].values()}
+        for s in K.secrets().values():
+            knowers = list(s["in_on_it"])
+            for u in s["unlock"]:
+                if isinstance(u.get("who"), list):
+                    knowers += u["who"]
+            for who in knowers:
+                self.assertIn(who.lower(), names, f"{s['id']}: {who}")
+        self.assertTrue(K.knows_secret("Lord Harkon", "tyranny_of_the_sun", {}))
 
 
 if __name__ == "__main__":

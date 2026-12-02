@@ -32,6 +32,16 @@ class DataFiles(unittest.TestCase):
         for states in (None, {"CWFinale": 2, "war_side": "Legion"}, {"CWFinale": 2, "war_side": "Stormcloaks"}):
             self.assertLessEqual(B.tokens(H.common_knowledge(states)), 350, states)
 
+    def test_mentions_file_matches_the_knowledge_lines(self):
+        # the game side's dead check list must be rebuilt (tools/build_mentions.py) when lines or profiles change
+        db = os.path.join(ROOT, "data", "lore.sqlite")
+        if not os.path.exists(db):
+            self.skipTest("data/lore.sqlite not built")
+        import json
+        import build_mentions as M
+        with open(M.OUT, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["stringList"], M.build(db))
+
     def test_common_knowledge_has_no_secrets(self):
         text = read("common_knowledge.txt")
         for sid, rx in B.SECRET_RE.items():

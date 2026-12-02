@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "server"))
 
-from lw_knowledge.knowledge import HOLDS, norm_hold  # noqa: E402
+from lw_knowledge.knowledge import EDUCATION, HOLDS, RACE_ORIGIN, SKILLED_TRAVEL, norm_hold  # noqa: E402
 
 # Mantella's character list inside your Mod Organizer 2 instance (set MLW_MO2 to its folder).
 DEFAULT_CSV = os.path.join(os.environ.get("MLW_MO2", "<Mod Organizer 2 folder>"), "mods",
@@ -36,12 +36,6 @@ DEFAULT_CSV = os.path.join(os.environ.get("MLW_MO2", "<Mod Organizer 2 folder>")
 
 PROVINCES = ("Skyrim", "Cyrodiil", "High Rock", "Hammerfell", "Morrowind", "Summerset Isles",
              "Valenwood", "Elsweyr", "Black Marsh", "Orsinium")
-RACE_ORIGIN = {
-    "nord": "Skyrim", "imperial": "Cyrodiil", "breton": "High Rock", "redguard": "Hammerfell",
-    "dunmer": "Morrowind", "dark elf": "Morrowind", "altmer": "Summerset Isles",
-    "high elf": "Summerset Isles", "bosmer": "Valenwood", "wood elf": "Valenwood",
-    "khajiit": "Elsweyr", "argonian": "Black Marsh", "orsimer": "Skyrim", "orc": "Skyrim",
-}
 ORIGIN_RE = re.compile(
     r"\b(?:born (?:and raised )?in|hails? from|grew up in|originally from|immigrants? from|"
     r"came (?:to Skyrim )?from|native of|emigrated from|refugees? from|fled)\s+(?:the )?"
@@ -137,19 +131,9 @@ CLASS_RULES = [
     ("thalmor", "soldier"),
     ("guard", "guard"), ("prisoner", "commoner"),
 ]
-SKILLED_TRAVEL = {"courier": "province", "caravan": "province", "soldier": "regional",
-                  "mercenary": "regional", "hunter": "regional", "bard": "regional",
-                  "adventurer": "regional", "bandit": "regional", "merchant": "home",
-                  "sailor": "province", "thief": "home", "carriage_driver": "province"}
 # Factions that only say who someone is friendly with ("BanditFriendFaction": bandits leave carriage drivers alone),
 # never what they are.
 FRIENDLY_FACTION = re.compile(r"friend")
-EDUCATION = {"court_wizard": 5, "scholar": 5, "mage": 4, "priest": 4, "monk": 4, "court": 4,
-             "noble": 4, "necromancer": 4, "alchemist": 3, "merchant": 3, "innkeeper": 3,
-             "bard": 3, "vampire": 3, "courier": 3, "blacksmith": 2, "soldier": 2, "guard": 2,
-             "farmer": 2, "miner": 1, "laborer": 1, "beggar": 1, "child": 1, "bandit": 1,
-             "commoner": 2, "servant": 2, "hunter": 2, "sailor": 2, "thief": 2,
-             "mercenary": 2, "creature": 2, "cultist": 2, "caravan": 2, "adventurer": 2}
 OBSERVATION = {"guard": 3, "hunter": 3, "thief": 3, "court_wizard": 3, "mage": 3, "soldier": 3,
                "vampire": 3, "monk": 3, "bandit": 2, "child": 2, "beggar": 2, "courier": 2,
                "adventurer": 3, "scholar": 3}
@@ -275,6 +259,30 @@ def settlement_of(name):
     return SETTLEMENTS.get((name or "").lower())
 
 
+# Childhood comes from the game record, never from bio words ("on the cusp of adulthood ... girl" is no child): a child
+# race (NordRaceChild) or a child voice type (MaleChild, FemaleChild, cyrmalechild).
+CHILD_RACE = re.compile(r"child$", re.I)
+CHILD_VOICE = re.compile(r"(male|female)child$", re.I)
+# Stock adult voice types (MaleNord, FemaleYoungEager, DLC1MaleVampire); a unique or custom voice says nothing.
+ADULT_VOICE = re.compile(r"^(dlc\d)?(male|female)(?!.*unique)", re.I)
+
+
+def child_status(row):
+    """True for a child race or voice, False for a stock adult voice, None when the record does not say (custom voices
+    of added NPCs), where the bio words still decide."""
+    race = (row.get("race") or "").strip()
+    voice = (row.get("skyrim_voice_folder") or "").strip()
+    if CHILD_RACE.search(race) or CHILD_VOICE.search(voice):
+        return True
+    if ADULT_VOICE.search(voice):
+        return False
+    return None
+
+
+def without_child(rules):
+    return [(pat, prof) for pat, prof in rules if prof != "child"]
+
+
 def rule_profile(row, uesp_rec, places, rating=None):
     name = row["name"].strip()
     lname = name.lower()
@@ -318,16 +326,22 @@ def rule_profile(row, uesp_rec, places, rating=None):
     factions = " ".join(f for f in uesp_rec["factions"] if not FRIENDLY_FACTION.search(f)) if uesp_rec else ""
     place_tags = [t for t in tags if not re.search(r"_(quest|status|updates|rank|chosen|left)$", t)]
     species = (row.get("species") or "").lower()
-    prof = (first_rule(NAME_RULES, lname)
+    is_child = child_status(row)
+    name_rules = without_child(NAME_RULES) if is_child is False else NAME_RULES
+    class_rules = [(re.escape(a), b) for a, b in CLASS_RULES]
+    if is_child is False:
+        class_rules = without_child(class_rules)
+    prof = (first_rule(name_rules, lname)
             or first_rule([(re.escape(a), b) for a, b in FACTION_RULES], factions)
-            or first_rule(NAME_RULES, role_text(bio).lower())
-            or first_rule([(re.escape(a), b) for a, b in CLASS_RULES],
-                          uesp_rec["class"] if uesp_rec else "")
-            or first_rule(NAME_RULES, " ".join(place_tags).replace("_", " "))
+            or first_rule(name_rules, role_text(bio).lower())
+            or first_rule(class_rules, uesp_rec["class"] if uesp_rec else "")
+            or first_rule(name_rules, " ".join(place_tags).replace("_", " "))
             or ("creature" if species in ("daedric", "daedra", "dragon", "undead", "beast")
                 else "commoner"))
     if species in ("daedric", "daedra", "dragon"):
         prof = "creature"
+    if is_child:
+        prof = "child"
     if prof == "court" and re.search(r"court wizard|court mage", role_text(bio), re.I):
         prof = "court_wizard"
     if rating and rating.get("profession"):
