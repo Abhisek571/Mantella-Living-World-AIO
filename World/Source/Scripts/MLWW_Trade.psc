@@ -3,7 +3,7 @@ Scriptname MLWW_Trade extends MLWW_Job
 moves, and every result goes back into the talk as an event line (and to the HUD, see MLWW_Util.Result) so the NPC
 knows whether it worked.
 
-One Mantella action, Trade(kind, amount, item, count, price), carries every kind (Trade below dispatches on kind):
+One Mantella action, Trade(kind, amount, item, count, price, loan_days), carries every kind (Trade below dispatches on kind):
 give_gold, ask_gold, give_item, ask_item, offer_trade, take_gift. The six separate actions of 1.x (GiveGold and the
 rest) stay registered for one version, so a talk running across the update still works.
 
@@ -15,6 +15,9 @@ AskItem(item, count)        the player hands over an item they carry, never a qu
 OfferTrade(item, count, price)  a merchant sells from their vendor chest (or what they carry) for a price held to half
                             to one and a half times the barter menu's price; a confirm box first
 TakeGift                    opens the game's gift menu so the player picks the gift; the speaker is told what it was
+loan_days with give_gold or ask_gold: the gold is a loan, to be repaid within that many days (MLWW_Loans keeps it);
+                            borrowing asks the player Yes/No first and is not held to the stranger rule. Any later
+                            gold the other way pays the loan off first.
 
 Who: followers, friends and lovers (the Hub's close or follower standing, a teammate, vanilla rank 1 or more) and an NPC
 under an absolute command (MLW_CommandUntil) give and take freely. A stranger trades gold for goods or services only:
@@ -50,14 +53,16 @@ float Property PRICE_MAX = 1.5 AutoReadOnly
 int Property MAX_CARRY = 4 AutoReadOnly   ; items named in carry_items
 int Property MAX_STOCK = 5 AutoReadOnly   ; items named in stock
 int Property MAX_SCAN = 150 AutoReadOnly  ; inventory entries looked at, at most
-int Property AMOUNT_MAX = 100000 AutoReadOnly  ; largest gold amount or price an action can name
+int Property AMOUNT_MAX = 250000 AutoReadOnly  ; largest gold amount or price an action can name
 int Property COUNT_MAX = 1000 AutoReadOnly  ; largest count an action can name (the action file's maximum)
+int Property LOAN_DAYS_MAX = 90 AutoReadOnly  ; longest loan an action can name (the action file's maximum)
 
 bool giftOpen = false
 Actor giftNpc = None
 string giftItems = ""
 int giftGold = 0
 int giftCount = 0
+bool giftSuits = false  ; something given in the open gift menu suits the NPC's trade
 int ownTrades = 0  ; MLWW_Trade events OfferTrade sent itself, not a barter menu
 
 Function Register()
@@ -90,7 +95,7 @@ EndFunction
 ; ---------------------------------------------------------------------------
 
 Event OnTrade(Form akSpeaker, Form akConversation, int aiArguments)
-	Trade(akSpeaker as Actor, SKSE_HTTP.getString(aiArguments, "kind", ""), SKSE_HTTP.getString(aiArguments, "item", ""), Amount(aiArguments, "amount"), Amount(aiArguments, "count", COUNT_MAX), Amount(aiArguments, "price"))
+	Trade(akSpeaker as Actor, SKSE_HTTP.getString(aiArguments, "kind", ""), SKSE_HTTP.getString(aiArguments, "item", ""), Amount(aiArguments, "amount"), Amount(aiArguments, "count", COUNT_MAX), Amount(aiArguments, "price"), Amount(aiArguments, "loan_days", LOAN_DAYS_MAX), Amount(aiArguments, "interest"))
 	MLWW_Util.ActionDone(ACTION_TRADE)
 EndEvent
 
@@ -101,18 +106,21 @@ Event OnTradeLegacy(Form akSpeaker)
 EndEvent
 
 ; The kind of trade -> the function that does it, with the asking box on. Returns the event line, for tests.
-string Function Trade(Actor akNpc, string asKind, string asItem, int aiAmount, int aiCount, int aiPrice)
-	If (aiAmount < 0 && (asKind == "give_gold" || asKind == "ask_gold")) \
+string Function Trade(Actor akNpc, string asKind, string asItem, int aiAmount, int aiCount, int aiPrice, int aiLoanDays = 0, int aiInterest = 0)
+	If (aiLoanDays < 0 && (asKind == "give_gold" || asKind == "ask_gold")) \
+		|| (aiAmount < 0 && (asKind == "give_gold" || asKind == "ask_gold")) \
 		|| (aiCount < 0 && (asKind == "give_item" || asKind == "ask_item" || asKind == "offer_trade")) \
 		|| (aiPrice < 0 && asKind == "offer_trade")
 		Return Fail("Nothing traded: the number named was not a sensible amount", "the amount, count or price named was below one or over what can be traded at once")
 	EndIf
 	If asKind == "give_gold"
-		Return GiveGold(akNpc, aiAmount)
+		Return GiveGold(akNpc, aiAmount, aiLoanDays, true, aiInterest)
 	ElseIf asKind == "ask_gold"
-		Return AskGold(akNpc, aiAmount, true)
+		Return AskGold(akNpc, aiAmount, true, aiLoanDays)
 	ElseIf asKind == "take_gift"
 		Return TakeGift(akNpc)
+	ElseIf asKind == "more_time"
+		Return MoreTime(akNpc, aiLoanDays, aiInterest, aiAmount)
 	ElseIf asKind != "give_item" && asKind != "ask_item" && asKind != "offer_trade"
 		Return Fail("Nothing traded: no kind of trade was named", "the game was not told which kind of trade (" + Named(asKind) + ")")
 	ElseIf asItem == ""
@@ -129,7 +137,7 @@ EndFunction
 ; shop price, a gold amount is refused), -1 when negative or over aiMax (AMOUNT_MAX, COUNT_MAX for a count): Trade
 ; refuses it, never quietly turned into one item or into all they carry. Read with getInt only: SKSE_HTTP does no type
 ; check, and getString on a number crashes the game. The Hub turns a number sent as text into a number before it reaches the game.
-int Function Amount(int aiArguments, string asKey, int aiMax = 100000)
+int Function Amount(int aiArguments, string asKey, int aiMax = 250000)
 	int n = SKSE_HTTP.getInt(aiArguments, asKey, 0)
 	If n < 0 || n > aiMax
 		Return -1
@@ -146,8 +154,11 @@ EndFunction
 ; Gold
 ; ---------------------------------------------------------------------------
 
-; NPC -> player. Returns the event line, for tests.
-string Function GiveGold(Actor akNpc, int aiAmount)
+; NPC -> player. Returns the event line, for tests. aiLoanDays above 0: a loan to the player, asked Yes/No first
+; (abAsk; tests call it without) and not held to the stranger rule. A stranger who owes the player may pay that back.
+; aiInterest: percent agreed for the loan (the loan mod's, MLWW_LoanMod); none named, a lender's asked rate. A lender
+; has the gold for it at hand, anyone else lends what they carry.
+string Function GiveGold(Actor akNpc, int aiAmount, int aiLoanDays = 0, bool abAsk = false, int aiInterest = 0)
 	string why = Unusable(akNpc)
 	If why != ""
 		Return Fail("Nothing given: " + why, why)
@@ -158,27 +169,88 @@ string Function GiveGold(Actor akNpc, int aiAmount)
 		Return Fail("Nothing given: no amount was named", "no amount of gold was named")
 	EndIf
 	int purse = akNpc.GetItemCount(Gold())
-	If purse < aiAmount
-		Return Fail(who + " has only " + purse + " gold", who + " carries only " + purse + " gold, not " + aiAmount)
-	EndIf
-	If !Free(akNpc)
-		int credit = Credit(akNpc)
-		If aiAmount > credit
-			Return Fail(who + " will not give a stranger gold", StrangerPays(who, player, credit) + ", so " + who + " pays at most " + credit + " gold")
+	bool loanMod = aiLoanDays > 0 && MLWW_LoanMod.On()
+	int fetched = 0  ; what a lender takes from their strongbox for the loan
+	If loanMod && MLWW_Loans.Owed(akNpc) > 0
+		Return Fail("No new loan: you still owe " + who, player + " still owes " + who + " " + MLWW_Loans.Owed(akNpc) + " gold, so there is no new loan before that is repaid")
+	ElseIf loanMod && MLWW_LoanMod.IsLender(akNpc)
+		int most = MLWW_LoanMod.MaxLoan(akNpc)
+		If aiAmount > most && aiAmount > purse
+			Return Fail(who + " lends you at most " + most + " gold", who + " lends " + player + " at most " + most + " gold now")
+		ElseIf aiAmount > purse
+			fetched = aiAmount - purse
 		EndIf
 	EndIf
+	int rate = 0
+	string cost = "to be repaid within " + aiLoanDays + " days"
+	string atRate = ""
+	If loanMod
+		rate = MLWW_LoanMod.Rate(akNpc, aiInterest)
+		If rate > 0
+			atRate = " at " + rate + "% interest"
+			cost = MLWW_LoanMod.ToRepay(aiAmount, rate) + " gold " + cost
+		EndIf
+	EndIf
+	If purse + fetched < aiAmount
+		Return Fail(who + " has only " + purse + " gold", who + " carries only " + purse + " gold, not " + aiAmount)
+	EndIf
+	int theyOwe = 0
+	If MLWW_Loans.Owed(akNpc) < 0
+		theyOwe = -MLWW_Loans.Owed(akNpc)
+	EndIf
+	If aiLoanDays <= 0 && !Free(akNpc)
+		int credit = Credit(akNpc)
+		If aiAmount > credit + theyOwe
+			Return Fail(who + " will not give a stranger gold", StrangerPays(who, player, credit) + ", so " + who + " pays at most " + (credit + theyOwe) + " gold")
+		EndIf
+	EndIf
+	If aiLoanDays > 0 && abAsk && SkyMessage.Show("Loan from " + who + ": borrow " + aiAmount + " gold" + atRate + ", " + cost + "?", "Borrow " + aiAmount + " gold", "Not now") != "Borrow " + aiAmount + " gold"
+		Return Fail("You did not take the loan", player + " chose not to borrow " + aiAmount + " gold from " + who)
+	EndIf
 	int had = PlayerRef.GetItemCount(Gold())
+	If fetched > 0
+		akNpc.AddItem(Gold(), fetched, true)
+	EndIf
 	akNpc.RemoveItem(Gold(), aiAmount, true, PlayerRef)
 	If PlayerRef.GetItemCount(Gold()) - had < aiAmount
 		Return Fail("Nothing given: the gold did not arrive", "the " + aiAmount + " gold did not reach " + player)
 	EndIf
-	UseCredit(akNpc, aiAmount)
 	WriteCarry(akNpc)
-	Return Done(who + " gave you " + aiAmount + " gold", who + " handed " + player + " " + aiAmount + " gold; it was handed over")
+	If aiLoanDays > 0
+		MLWW_Loans.Lend(akNpc, aiAmount, aiLoanDays, rate)
+		MLWW_Facts.Sync(akNpc)
+		Return Done(who + " lent you " + aiAmount + " gold", who + " lent " + player + " " + aiAmount + " gold" + atRate + ", " + cost + "; it was handed over")
+	EndIf
+	string repaid = MLWW_Loans.Repay(akNpc, -aiAmount)
+	If repaid != ""
+		MLWW_Facts.Sync(akNpc)
+	Else
+		UseCredit(akNpc, aiAmount)
+	EndIf
+	Return Done(who + " gave you " + aiAmount + " gold", who + " handed " + player + " " + aiAmount + " gold; it was handed over" + repaid)
 EndFunction
 
-; Player -> NPC, after a Yes/No (abAsk; tests call it without).
-string Function AskGold(Actor akNpc, int aiAmount, bool abAsk = false)
+; The speaker gives the player longer to repay (3 days when none are named).
+string Function MoreTime(Actor akNpc, int aiDays, int aiInterest = 0, int aiTotal = 0)
+	string why = Unusable(akNpc)
+	If why != ""
+		Return Fail("No more time given: " + why, why)
+	EndIf
+	If aiDays <= 0
+		aiDays = 3
+	EndIf
+	string who = akNpc.GetDisplayName()
+	string player = MLWW_Util.PlayerName()
+	If !MLWW_Loans.MoreTime(akNpc, aiDays, aiInterest, aiTotal)
+		Return Fail("No more time given: you owe " + who + " nothing", player + " owes " + who + " no borrowed gold")
+	EndIf
+	MLWW_Facts.Sync(akNpc)
+	int owed = MLWW_Loans.Owed(akNpc)
+	Return Done(who + " gives you " + aiDays + " more days: you owe " + owed + " gold", who + " gave " + player + " " + aiDays + " more days to repay the loan; " + owed + " gold is owed now")
+EndFunction
+
+; Player -> NPC, after a Yes/No (abAsk; tests call it without). aiLoanDays above 0: the player lends it.
+string Function AskGold(Actor akNpc, int aiAmount, bool abAsk = false, int aiLoanDays = 0)
 	string why = Unusable(akNpc)
 	If why != ""
 		Return Fail("Nothing paid: " + why, why)
@@ -214,7 +286,20 @@ string Function AskGold(Actor akNpc, int aiAmount, bool abAsk = false)
 		Return Fail("Not paid: the gold could not be handed over", "the gold could not be handed over to " + who + "; " + player + " kept it")
 	EndIf
 	WriteCarry(akNpc)
-	Return Done("You gave " + who + " " + amount + " gold", player + " handed " + who + " " + amount + " gold" + all + Instead(chose, amount, aiAmount, aiAmount + " gold") + "; it was handed over")
+	string loan = ""
+	If aiLoanDays > 0
+		MLWW_Loans.Lend(akNpc, -amount, aiLoanDays)
+		UseCredit(akNpc, amount)  ; a loan is no payment for goods
+		loan = " as a loan, to be repaid within " + aiLoanDays + " days"
+		MLWW_Facts.Sync(akNpc)
+	Else
+		loan = MLWW_Loans.Repay(akNpc, amount)
+		If loan != ""
+			UseCredit(akNpc, amount)  ; paying a debt back buys nothing
+			MLWW_Facts.Sync(akNpc)
+		EndIf
+	EndIf
+	Return Done("You gave " + who + " " + amount + " gold", player + " handed " + who + " " + amount + " gold" + all + Instead(chose, amount, aiAmount, aiAmount + " gold") + "; it was handed over" + loan)
 EndFunction
 
 ; The player's gold to the NPC (MoveGold: added to them first, then taken from the player without a destination, as
@@ -282,6 +367,7 @@ string Function GiveItem(Actor akNpc, string asItem, int aiCount)
 		Return Fail("Nothing given: the " + item.GetName() + " did not arrive", Pieces(item, count) + " did not reach " + player)
 	EndIf
 	UseCredit(akNpc, value)
+	MLWW_Util.KeepItem(akNpc, "MLWW_GotForms", item)  ; MLWW_Personal tells when the player wears it
 	WriteCarry(akNpc)
 	Return Done(who + " gave you " + Pieces(item, count), who + " handed " + player + " " + Pieces(item, count) + Short(count, aiCount, have) + "; it was handed over")
 EndFunction
@@ -465,18 +551,10 @@ EndFunction
 ; GetVendorFaction only answers while he is in his vendor location, so it is the last fallback. A merchant away from his
 ; shop still sells from his merchant chest by talk (the barter menu keeps the game's own place and hours).
 ObjectReference Function Chest(Actor akNpc)
-	Faction[] factions = akNpc.GetFactions(0, 127)
-	int i = 0
-	While factions && i < factions.Length
-		Faction f = factions[i]
-		If f
-			ObjectReference box = f.GetMerchantContainer()
-			If box
-				Return box
-			EndIf
-		EndIf
-		i += 1
-	EndWhile
+	ObjectReference box = MLWW_Native.MerchantChest(akNpc)  ; never Actor.GetFactions: it can crash the game
+	If box
+		Return box
+	EndIf
 	Faction vendor = PO3_SKSEFunctions.GetVendorFaction(akNpc)
 	If !vendor
 		Return None
@@ -500,6 +578,7 @@ string Function TakeGift(Actor akNpc)
 	giftItems = ""
 	giftGold = 0
 	giftCount = 0
+	giftSuits = false
 	giftOpen = true
 	akNpc.ShowGiftMenu(true, None, false, false)
 	Utility.Wait(0.5)  ; the plugin's gift events come just after the menu closes
@@ -514,9 +593,13 @@ string Function TakeGift(Actor akNpc)
 		MLWW_Facts.Score(akNpc, "gifts", PapyrusUtil.ClampFloat(giftGold / 100.0, 0.5, 5.0))
 	EndIf
 	If giftCount > 0
-		MLWW_Facts.Score(akNpc, "gifts", PapyrusUtil.ClampFloat(giftCount as float, 1.0, 3.0))
+		MLWW_Facts.Score(akNpc, "gifts", PapyrusUtil.ClampFloat(giftCount as float, 1.0, 3.0) + (giftSuits as float))
 	EndIf
-	Return Done("You gave " + who + ": " + giftItems, player + " gave " + who + " " + giftItems + " as a gift")
+	string suits = ""
+	If giftSuits
+		suits = ", a gift that suits " + who + "'s trade"
+	EndIf
+	Return Done("You gave " + who + ": " + giftItems, player + " gave " + who + " " + giftItems + " as a gift" + suits)
 EndFunction
 
 Event OnGiftItem(string asEvent, string asItem, float afCount, Form akSender)
@@ -528,6 +611,7 @@ Event OnGiftItem(string asEvent, string asItem, float afCount, Form akSender)
 		giftGold += count
 	Else
 		giftCount += 1
+		giftSuits = giftSuits || MLWW_Util.SuitsTrade(giftNpc, MLWW_Util.FindNamed(giftNpc, asItem))
 	EndIf
 	string piece = asItem
 	If count > 1

@@ -3,7 +3,7 @@ Scriptname MLWW_Initiative extends MLWW_Job
 
 A reason is set with WantToTell(npc, why) by any module (a promise, a job, news for their hold). Every 30 seconds the
 nearest NPC within 10 m that has a reason may come over, if: initiative is on, the player is calm (not sneaking, fighting, in a menu or a Mantella talk), the NPC is calm, and
-the hub's pacing allows it (MLW_Pace.TryClaim "initiative", 10 minutes). A reason is used once. No reason, nobody
+the hub's pacing allows it (MLW_Pace.TrySpeak "initiative", priority 2, 10 minutes; given back when no talk starts). A reason is used once. No reason, nobody
 comes. Why they came reaches Mantella through MantellaLivingWorld/banter.json (seed), read by the Hub's extension for
 the first reply.}
 
@@ -109,6 +109,7 @@ EndEvent
 
 ; Picks the nearest NPC with a reason and brings them over. Returns the NPC, or None (testing calls this directly).
 Actor Function Scan()
+	MLWW_Loans.CheckDebts(self)  ; overdue lenders get a reason, once a game day
 	int i = StorageUtil.FormListCount(None, KEY_WANTS)
 	If i == 0 || !MLWW_InitiativeOn || MLWW_InitiativeOn.GetValueInt() != 1 || !Calm(PlayerRef)
 		Return None
@@ -130,7 +131,7 @@ Actor Function Scan()
 			EndIf
 		EndIf
 	EndWhile
-	If !best || !MLW_Pace.TryClaim("initiative", COOLDOWN)
+	If !best || !MLW_Pace.TrySpeak("initiative", 2, best, COOLDOWN)
 		Return None
 	EndIf
 	string why = StorageUtil.GetStringValue(best, KEY_WHY)
@@ -162,6 +163,7 @@ Function Approach(Actor akNpc, string asWhy)
 		MLWW_Util.Log("initiative: " + line)
 		Remember(line)
 	Else
+		MLW_Pace.Release("initiative")  ; no talk started: the claim goes back
 		MLWW_Util.Log("initiative dropped: " + akNpc.GetDisplayName())
 	EndIf
 	busy = false
@@ -180,8 +182,7 @@ bool Function Calm(Actor akActor)
 EndFunction
 
 bool Function BeastForm()
-	Race r = PlayerRef.GetRace()
-	Return r && (r == Game.GetFormFromFile(0x0CDD84, "Skyrim.esm") as Race || r == Game.GetFormFromFile(0x00283A, "Dawnguard.esm") as Race)
+	Return MLWW_Util.InBeastForm(PlayerRef)
 EndFunction
 
 Function Remember(string asLine)

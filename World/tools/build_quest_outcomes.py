@@ -55,6 +55,19 @@ QUESTS = {
     'DA08': 0x04A37B,
 }
 PLUGIN = 'Skyrim.esm'
+# Dark Brotherhood Reformation's alternate endings: the target spared instead of killed (the Sanctuary is told the
+# contract was done, so these never reach the Brotherhood). Form ids and completion stages read from DBReformation.esp.
+DBR = 'DBReformation.esp'
+DBR_QUESTS = {
+    'RDBAltDB03': 0x1772F4, 'RDBAltDB08': 0x3FA43D,
+    'RDBAltSideContract01': 0x05697C, 'RDBAltSideContract02': 0x0D01AF, 'RDBAltSideContract03': 0x1262CD,
+    'RDBAltSideContract04': 0x162EF3, 'RDBAltSideContract05': 0x2E8D17, 'RDBAltSideContract06': 0x302232,
+    'RDBAltSideContract07': 0x32595E, 'RDBAltSideContract08': 0x34E1C4, 'RDBAltSideContract09': 0x3625E1,
+    'RDBAltSideContract10': 0x3769FF, 'RDBAltSideContract11': 0x37BB0F, 'RDBAltSideContract12': 0x39502E,
+}
+QUESTS.update(DBR_QUESTS)
+# Quest editor id -> its plugin, for quests outside Skyrim.esm.
+QUEST_PLUGIN = {q: DBR for q in DBR_QUESTS}
 THANE = {'Favor250': 'Reach', 'Favor252': 'Haafingar', 'Favor253': 'Whiterun', 'Favor254': 'Eastmarch',
          'Favor255': 'Hjaalmarch', 'Favor256': 'Pale', 'Favor257': 'Winterhold', 'Favor258': 'Falkreath',
          'FreeformRiftenThane': 'Rift'}
@@ -134,6 +147,35 @@ OUTCOMES = [
     ('ms09_missing_in_action', 'MS09', done, '{player} found out what happened to Thorald Gray-Mane.', {'named': ['Fralia Gray-Mane', 'Avulstein Gray-Mane', 'Olfina Gray-Mane'], 'holds': ['Whiterun']}, 1, {}),
     ('t03_blessings', 'T03', done, '{player} helped Danica Pure-Spring revive the Gildergreen.', holds('Whiterun'), 1, {}),
     ('da08_whispering_door', 'DA08', done, '{player} opened the Whispering Door in Dragonsreach.', {'named': ['Balgruuf the Greater', 'Farengar Secret-Fire', 'Nelkir']}, 0, {'hold': 'Whiterun'}),
+    # Dark Brotherhood Reformation: the target spared (completion of the alternate quest). Only those involved know.
+    ('dbr_spared_nilsine', 'RDBAltDB03', done, '{player} was sent to kill Nilsine Shatter-Shield, spared her instead and helped settle her quarrel with Muiri.',
+     {'named': ['Nilsine Shatter-Shield', 'Muiri', 'Torbjorn Shatter-Shield']}, 0, {'hold': 'Eastmarch'}),
+    ('dbr_spared_gourmet', 'RDBAltDB08', done, '{player} spared Anton Virane and the Gourmet instead of killing them, freeing them after the Emperor\'s poisoning; the Gourmet took Gianna as apprentice.',
+     {'named': ['Anton Virane', 'Balagog gro-Nolob', 'Gianna']}, 0, {}),
+    ('dbr_spared_narfi', 'RDBAltSideContract01', done, '{player} spared Narfi from a Dark Brotherhood contract, killed Selirio who had placed it, and found Narfi a caretaker.',
+     {'named': ['Narfi', 'Hertsi']}, 0, {'hold': 'Rift'}),
+    ('dbr_spared_ennodius', 'RDBAltSideContract02', done, '{player} spared Ennodius Papius from a Dark Brotherhood contract, made Kodrir drop it and got Ennodius out of the Pale.',
+     {'named': ['Ennodius Papius', 'Kodrir']}, 0, {'hold': 'Pale'}),
+    ('dbr_spared_beitild', 'RDBAltSideContract03', done, '{player} spared Beitild from the Dark Brotherhood contract Leigelf placed, killed Ciel who set them against each other, and talked Leigelf out of it.',
+     {'named': ['Beitild', 'Leigelf']}, 0, {'hold': 'Pale'}),
+    ('dbr_spared_hern', 'RDBAltSideContract04', done, '{player} spared the vampires Hern and Hert, killed the master vampire threatening them, and made them agree to prey only on bandits.',
+     {'named': ['Hern', 'Hert']}, 0, {'hold': 'Falkreath'}),
+    ('dbr_spared_lurbuk', 'RDBAltSideContract05', done, '{player} spared Lurbuk from a Dark Brotherhood contract and convinced him to go back to the Bards College.',
+     {'named': ['Lurbuk']}, 0, {'hold': 'Hjaalmarch'}),
+    ('dbr_spared_deekus', 'RDBAltSideContract06', done, '{player} spared Deekus at Hela\'s Folly from a Dark Brotherhood contract and killed Akisha, who worked with slavers.',
+     {'named': ['Deekus']}, 0, {}),
+    ('dbr_spared_marandrujo', 'RDBAltSideContract07', done, '{player} spared Ma\'randru-jo of the Khajiit caravans from a Dark Brotherhood contract and killed the rival smugglers behind it.',
+     {'named': ["Ma'randru-jo", 'Neveira']}, 0, {}),
+    ('dbr_spared_anoriath', 'RDBAltSideContract08', done, '{player} spared Anoriath from a Dark Brotherhood contract and killed Roggorgh, who wanted Fort Valtheim for smuggling.',
+     {'named': ['Anoriath', 'Elrindir']}, 0, {'hold': 'Whiterun'}),
+    ('dbr_spared_agnis', 'RDBAltSideContract09', done, '{player} spared Agnis from a Dark Brotherhood contract, killed Siben who had placed it, and convinced her to leave Fort Greymoor.',
+     {'named': ['Agnis']}, 0, {'hold': 'Whiterun'}),
+    ('dbr_spared_maluril', 'RDBAltSideContract10', done, '{player} spared Maluril from a Dark Brotherhood contract and sent him to work at the College of Winterhold.',
+     {'named': ['Maluril']}, 0, {}),
+    ('dbr_spared_helvard', 'RDBAltSideContract11', done, '{player} spared Helvard, housecarl of Falkreath, from a Dark Brotherhood contract and killed Kraler, who had placed it.',
+     {'named': ['Helvard', 'Ongakr']}, 0, {'hold': 'Falkreath'}),
+    ('dbr_spared_safia', 'RDBAltSideContract12', done, '{player} spared Safia from a Dark Brotherhood contract and recruited her to work for them.',
+     {'named': ['Safia']}, 0, {}),
 ]
 
 PREFIX_CATEGORY = [('MQ', 'main'), ('CW', 'civil_war'), ('Favor', 'thane'), ('DA', 'daedric'),
@@ -200,10 +242,11 @@ def build(qjo):
     mapping = qjo.get('_mapping', {})
     rows = []
     for rid, quest, when, text, audience, fame, extra in OUTCOMES:
-        info = qjo.get((PLUGIN.lower(), quest.lower()), {})
+        plugin = QUEST_PLUGIN.get(quest, PLUGIN)
+        info = qjo.get((plugin.lower(), quest.lower()), {})
         hold = extra.get('hold', info.get('hold'))
         aud = {k: list(v) for k, v in audience.items()}  # the QJO hold never widens the hand-written audience
-        row = {'id': rid, 'quest': quest, 'plugin': PLUGIN, 'form': QUESTS[quest], 'form_hex': '0x%06X' % QUESTS[quest],
+        row = {'id': rid, 'quest': quest, 'plugin': plugin, 'form': QUESTS[quest], 'form_hex': '0x%06X' % QUESTS[quest],
                'when': when(quest), 'text': text, 'audience': aud, 'fame': fame, 'hold': hold,
                'category': extra.get('category') or category(quest, info.get('type'), mapping)}
         # supersedes: MLWW_State tells only the newer row as an event

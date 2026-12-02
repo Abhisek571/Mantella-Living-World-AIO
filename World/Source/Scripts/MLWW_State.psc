@@ -152,6 +152,10 @@ Function CheckDungeons(Location akLeft, float afWait = 5.0)
 		MLWW_Facts.Sync(party[i])
 		i += 1
 	EndWhile
+	MLWW_Personal personal = Game.GetFormFromFile(0x000807, "Mantella Living World - World.esp") as MLWW_Personal
+	If personal && akLeft
+		personal.LogCleared(akLeft, Fame(HoldOfLocation(akLeft)) >= 3)
+	EndIf
 	dungeonBusy = false
 EndFunction
 

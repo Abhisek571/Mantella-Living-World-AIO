@@ -2,6 +2,35 @@
 
 Every change to Mantella Living World - World. The Nexus page lists only the main changes for each version.
 
+## Unreleased
+
+### Fixed
+- A crash at the start of a talk or a trade: the script function that looked for a merchant's chest could crash the game. The plugin looks it up now. Update the DLL and the scripts together.
+- Party banter on walking into a city or an inn never happened: the trigger ran while the loading screen was still up and was always dropped. It now waits for the new place to show, then speaks after the quiet that follows a loading screen.
+
+### New
+- With the mod Septims on Credit installed, you can borrow from merchants, dodgy lenders and stewards by talking: haggle over the interest, ask for more time and pay back, all in the talk. The courier collects.
+- An NPC you owe can give you more time to repay when you ask for it.
+- New switches for the Integration Hub's Annoyances page, in world_settings.json (1 = on, 0 = off; a missing key is on): crime_report (off: a guard adds no bounty on a witness's word), personal_lines (off: NPCs no longer bring up catching you stealing, you wearing something stolen from them, you waking them or striking them; gifts and trade are still remembered) and meeting_changes (off: no "since we last met" news and no local-face line).
+- A fight that only you and your party fought stays with those who were in it, also with "Include bystanders" off (its default): each fight's record now says whether onlookers were recorded, so the Integration Hub knows nobody else was listed. Needs this version's MLWW_Listener.dll.
+- Banter and NPCs who come over to talk follow the Hub's new Chattiness setting, and a walk-up or banter that could not start no longer uses up its turn.
+- Who travels with you: an NPC you meet again on a later day hears who was at your side last time and is not now (or has died since), and who is new. Party members are not told this about their own party.
+- Local face: townsfolk in their own town hear once whether you are a new face there, have been around on a few days, are a familiar face of some weeks, or own a house there (the five city houses). Days are counted from this version on, so someone who met you before is never told you are new.
+- What the NPC is doing: at the start of a talk the NPC is told what an onlooker sees: asleep, or the chair, forge or other furniture they were using, and whether they are at home, in their own shop or in their own inn. Inside their home between 10 at night and 6 in the morning they are also told you are there at that hour; never in an inn or shop, and never for your household, party, a lover or a close friend. Not in party banter.
+- Bribes and reports remembered: a guard who took your bribe, or whom you talked into letting a bounty go, remembers it for 30 days, and a witness remembers reporting you. A repeat bribe costs the same as the first.
+- Gifts in use: an NPC you gave a weapon, armour or jewellery to is told once when they wear it and once when they no longer have it, and when you wear something you got from them by talk.
+- A gift that suits their trade (ingots or weapons to a smith, ingredients or potions to an apothecary, food to an innkeeper, soul gems, tomes, staves or scrolls to a court wizard or spell merchant, gems or jewellery to a jeweller, clothes or hides to a tailor) counts double, and the gift menu result says so.
+- Loans: the Trade action takes loan_days with give_gold or ask_gold. Borrowing asks you Yes/No first and works with strangers too; lending to an NPC works the same way round. The debt is kept as an exact fact, later gold the other way pays it off first, and a lender whose repayment day has passed walks up to ask for it (once a game day, at most three times; the usual wait between approaches applies).
+- Powers seen in town: shouting, raising the dead or turning into a werewolf or vampire lord inside a city, town or settlement is seen by the people close by (not your party), and they remember it for a day and a half.
+- How undressed you are: an NPC who sees you is told once per change whether you walk around in your smallclothes, topless, naked below the waist or naked (exact with Advanced Nudity Detection; without it only "no body clothing"), and when you are dressed again. Not while you sneak unseen. Switch: undress_line in MantellaLivingWorld/world_settings.json (a Hub MCM switch is planned).
+- Party banter: party members speak when you arrive in one of the big cities (once per city a week) and when one of them comes back to their own town (once per member a week), at most twice a game day. Needs two party members, as all banter does.
+- Dark Brotherhood Reformation: sparing a target in its alternate contracts (Nilsine, the Gourmet and Anton, Narfi, Ennodius, Beitild, Hern and Hert, Lurbuk, Deekus, Ma'randru-jo, Anoriath, Agnis, Maluril, Helvard, Safia) is told to the people involved. The Brotherhood is never told.
+- Cleared dungeons are written for the Hub's world news (the place, its hold, and your name only where you are famous). Needs an Integration Hub update to show up in the news.
+- New switches in MantellaLivingWorld/world_settings.json (1 = on, 0 = off; a missing key is on), ready for the Hub's MCM: loan_collect (off: an overdue lender no longer walks up to ask for the gold; the debt is still known) and onlooker_remarks (off: no "you are in my home at this hour" line and no "saw you shout in town" line).
+
+### Changed
+- The "you are inside my home at this hour" line is told once a night per NPC, not at every talk that night.
+
 ## 1.2.2 (2026-11-24)
 
 ### Changed

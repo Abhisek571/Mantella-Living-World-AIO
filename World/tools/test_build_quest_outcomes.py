@@ -210,6 +210,18 @@ def test_optional_keys_only_when_given():
     assert keys[-2:] == ['requires', 'supersedes']  # written after the fixed keys, in a stable order
 
 
+def test_dbr_spared_rows():
+    rows = [r for r in built()['rows'] if r['id'].startswith('dbr_')]
+    assert len(rows) == 14, len(rows)
+    for r in rows:
+        assert r['plugin'] == 'DBReformation.esp' and r['quest'].startswith('RDBAlt'), r['id']
+        assert r['when'] == {'type': 'completed'}, r['id']  # the alternate quest completes only when the target lives
+        assert r['audience'].get('named') and not r['audience'].get('factions') and not r['audience'].get('holds'), r['id']
+        assert r['fame'] == 0, r['id']  # a secret from the Brotherhood: no fame anywhere
+    skyrim = [r for r in built()['rows'] if not r['id'].startswith('dbr_')]
+    assert all(r['plugin'] == 'Skyrim.esm' for r in skyrim)
+
+
 def test_real_qjo_if_installed():
     roots = [r for r in B.DEFAULT_QJO if os.path.isdir(r)]
     if not roots:

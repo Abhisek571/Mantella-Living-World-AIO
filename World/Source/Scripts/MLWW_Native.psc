@@ -10,6 +10,9 @@ Actor[] Function Party() global native
 ; Gold in the merchant's vendor chest now; -1 when they have no vendor chest.
 int Function ChestGold(Actor akMerchant) global native
 
+; The container of a vendor faction the NPC is a member of, also away from their shop; None when they have none.
+ObjectReference Function MerchantChest(Actor akMerchant) global native
+
 ; Reads the stage and state of every quest named (editor ids; unknown ones are left out) in one call and keeps them for
 ; QuestStagesJson / QuestStatesJson. Returns how many were found.
 int Function ReadQuests(string[] akIds) global native

@@ -6,7 +6,10 @@ Thane's hold, and anyone who has seen the player's face in a talk before. Outsid
 in Knowledge's observation.json, else the NPC's file npc/<baseid>.json, default 2) see through it, and Mantella is told that instead.
 Whether a hood or helmet covers the player's face is also kept in MantellaLivingWorld/recognition.json (int face_hidden),
 written whenever the player's gear changes and on each game load, so Mantella's side knows it before a talk starts and
-can tell the NPC in the greeting itself (the event below only reaches the talk after the greeting).}
+can tell the NPC in the greeting itself (the event below only reaches the talk after the greeting).
+How undressed the player is (smallclothes, topless, naked below the waist, naked) is told to each NPC who sees it once per
+change, read from Advanced Nudity Detection when it is loaded, else only "no body clothing" (smallclothes). Not while
+the player sneaks unseen. Switch: int undress_line in MantellaLivingWorld/world_settings.json (missing = on).}
 
 MLWW_State Property World Auto
 
@@ -20,6 +23,9 @@ int Property SLOT_HEAD = 0x00000001 AutoReadOnly
 int Property SLOT_HAIR = 0x00000002 AutoReadOnly
 string Property KEY_MET = "MLWW_RecogMet" AutoReadOnly
 string Property FACE_FILE = "MantellaLivingWorld/recognition.json" AutoReadOnly
+string Property SETTINGS_FILE = "MantellaLivingWorld/world_settings.json" AutoReadOnly
+string Property KEY_UNDRESS_TOLD = "MLWW_UndressTold" AutoReadOnly  ; on the NPC: undress level last told, plus one
+int Property SLOT_BODY = 0x00000004 AutoReadOnly
 
 Function Register()
 	RegisterForModEvent("MantellaConversation_NPC_Added", "OnNpcAdded")
@@ -61,10 +67,59 @@ Event OnNpcAdded(Form akActor)
 	If !Unrecognised(line)
 		StorageUtil.SetIntValue(npc, KEY_MET, 1)  ; they have seen the player as they are now
 	EndIf
+	If !(PlayerRef.IsSneaking() && Unrecognised(line))  ; unseen in the shadows: nothing of the player is seen
+		MLWW_Util.Send("recognition", UndressLine(npc))
+	EndIf
 	If StorageUtil.GetIntValue(None, "MLW_TimingOn", 0) == 1  ; speed testing (off by default): one stage-time row
 		MiscUtil.WriteToFile("Data/SKSE/Plugins/StorageUtilData/MantellaLivingWorld/timing_game.csv", StorageUtil.GetIntValue(None, "MLW_TimingTalk", 0) + "," + Utility.GetCurrentRealTime() + ",MLWW_Recognition,OnNpcAdded_end,\n", true, false)
 	EndIf
 EndEvent
+
+; ---------------------------------------------------------------------------
+; How undressed the player is
+; ---------------------------------------------------------------------------
+
+; 0 dressed, 1 smallclothes, 2 topless, 3 naked below the waist, 4 naked.
+int Function UndressLevel(Actor akActor)
+	string plugin = "Advanced Nudity Detection.esp"
+	If Game.GetModByName(plugin) == 255 && Game.GetLightModByName(plugin) == 65535
+		Return (!akActor.GetWornForm(SLOT_BODY)) as int  ; no body clothing: the body's own smallclothes show
+	EndIf
+	bool topless = AND_ModEventListener.GetTopless(akActor)
+	bool bottomless = AND_ModEventListener.GetBottomless(akActor)
+	If AND_ModEventListener.GetNude(akActor) || (topless && bottomless)
+		Return 4
+	ElseIf bottomless
+		Return 3
+	ElseIf topless
+		Return 2
+	ElseIf AND_ModEventListener.GetShowingUnderwear(akActor) || AND_ModEventListener.GetShowingBra(akActor)
+		Return 1
+	EndIf
+	Return 0
+EndFunction
+
+; Once per change for each NPC: how undressed the player is, or that they are dressed again. A first meeting with the
+; player dressed says nothing. "" when switched off or nothing changed.
+string Function UndressLine(Actor akNpc)
+	If JsonUtil.GetIntValue(SETTINGS_FILE, "undress_line", 1) == 0
+		Return ""
+	EndIf
+	int level = UndressLevel(PlayerRef)
+	int told = StorageUtil.GetIntValue(akNpc, KEY_UNDRESS_TOLD)
+	If told == level + 1 || (told == 0 && level == 0)
+		StorageUtil.SetIntValue(akNpc, KEY_UNDRESS_TOLD, level + 1)
+		Return ""
+	EndIf
+	StorageUtil.SetIntValue(akNpc, KEY_UNDRESS_TOLD, level + 1)
+	string[] texts = new string[5]
+	texts[0] = " is dressed again"
+	texts[1] = " is walking around in their smallclothes"
+	texts[2] = " is topless"
+	texts[3] = " is naked below the waist"
+	texts[4] = " is naked"
+	Return MLWW_Util.PlayerName() + texts[level] + "."
+EndFunction
 
 ; True for a verdict line that says the NPC does not know who the player is (MLWW_Meetings asks too).
 bool Function Unrecognised(string asVerdict)

@@ -27,6 +27,20 @@ Function GearChanged(Form akBaseObject)
 	EndIf
 EndFunction
 
+Event OnSpellCast(Form akSpell)
+	MLWW_Job job = GetOwningQuest() as MLWW_Job
+	If job && akSpell as Spell
+		job.PlayerCast(akSpell)
+	EndIf
+EndEvent
+
+Event OnRaceSwitchComplete()
+	MLWW_Job job = GetOwningQuest() as MLWW_Job
+	If job
+		job.PlayerRaceChanged()
+	EndIf
+EndEvent
+
 Event OnLocationChange(Location akOldLoc, Location akNewLoc)
 	MLWW_Job job = GetOwningQuest() as MLWW_Job
 	If job

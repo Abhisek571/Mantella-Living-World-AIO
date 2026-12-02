@@ -4,11 +4,15 @@ hits, waking someone up, gifts, trade and being caught stealing; this keeps them
 the NPC joins a conversation, sends one line with what still matters, at most four things:
   caught stealing or pickpocketing from them (30 days), wearing something stolen from them (now), woken up just
   now, struck by the player (30 days), gifts (30 days, the last three), trade today, and a merchant short of coin
-  after the player sold to them (2 days, the time vanilla takes to restock).
+  after the player sold to them (2 days, the time vanilla takes to restock); a guard who took a bribe from the player
+  or was talked into letting a bounty go, and a witness who reported the player (30 days, kept by MLWW_Crime).
 Deaths are only recorded here (the day); Relationships uses them for grief. A murder (a person who was no enemy, killed by
 the player) is stamped with its day and hold for MLWW_Crime's murder report.
 A murder of, or an attack on, a Thalmor: the people close by (not the party) saw it, and for 3 days their line says so,
 with MLWW_Util.ThalmorClause (folk outside the big walled cities do not much care). Only words: no bounty changes.
+Powers seen in town: the player shouting, raising the dead or turning into a werewolf or vampire lord inside a city, town
+or settlement is seen by the people close by (not the party), and for POWER_DAYS their line says so (switch: int
+onlooker_remarks in MantellaLivingWorld/world_settings.json, missing = on).
 What lasts (lifetime trade, heals, rescues, kills, fights, friendly fire) is kept by MLWW_Facts and written to the NPC's
 file as facts: when they join a conversation and otherwise at most once per FACT_DELAY.
 Murders and attacks by the player, and deaths of named people the player did not kill, are also added to
@@ -19,6 +23,8 @@ string Property KEY_STRUCK = "MLWW_StruckDay" AutoReadOnly
 string Property KEY_WOKEN = "MLWW_WokenAt" AutoReadOnly
 string Property KEY_WOKEN_HOUR = "MLWW_WokenHour" AutoReadOnly
 string Property KEY_GIFTS = "MLWW_Gifts" AutoReadOnly          ; "day|count|name", newest last
+string Property KEY_GIFT_FORMS = "MLWW_GiftForms" AutoReadOnly  ; wearable gifts from the player, told state in ...Use
+string Property KEY_GOT_FORMS = "MLWW_GotForms" AutoReadOnly    ; wearables the player got from this NPC (MLWW_Trade)
 string Property KEY_TRADE_DAY = "MLWW_TradeDay" AutoReadOnly
 string Property KEY_BOUGHT = "MLWW_TradeBought" AutoReadOnly    ; gold the player paid them today
 string Property KEY_SOLD = "MLWW_TradeSold" AutoReadOnly        ; gold they paid the player today
@@ -29,6 +35,10 @@ string Property KEY_THALMOR = "MLWW_SawThalmorAt" AutoReadOnly         ; on a wi
 string Property KEY_THALMOR_KILLED = "MLWW_SawThalmorKilled" AutoReadOnly  ; 1 killed, 0 attacked
 string Property KEY_THALMOR_NAME = "MLWW_SawThalmorName" AutoReadOnly
 float Property THALMOR_DAYS = 3.0 AutoReadOnly
+string Property KEY_POWER = "MLWW_SawPowerAt" AutoReadOnly      ; on a witness: when they saw the player use a power
+string Property KEY_POWER_WHAT = "MLWW_SawPowerWhat" AutoReadOnly  ; "use the Thu'um (Unrelenting Force)"
+float Property POWER_DAYS = 1.5 AutoReadOnly
+int Property ACTION_VOICE_FIRE = 4 AutoReadOnly
 float Property WITNESS_RANGE = 3072.0 AutoReadOnly  ; as the battle record's bystanders
 int Property MAX_WITNESSES = 40 AutoReadOnly
 string Property CRIMES_FILE = "MantellaLivingWorld/crimes.json" AutoReadOnly
@@ -71,6 +81,72 @@ Function Register()
 	RegisterForModEvent("MLWW_Trade", "OnTrade")
 	RegisterForModEvent("MLWW_Caught", "OnCaught")
 	RegisterForModEvent("MantellaConversation_NPC_Added", "OnNpcAdded")
+	RegisterForActorAction(ACTION_VOICE_FIRE)
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Powers seen in town
+; ---------------------------------------------------------------------------
+
+; A shout (SKSE actor action Voice Fire; every actor's shouts arrive here, only the player's count).
+Event OnActorAction(int aiActionType, Actor akActor, Form akSource, int aiSlot)
+	If akActor != PlayerRef || aiActionType != ACTION_VOICE_FIRE
+		Return
+	EndIf
+	string what = "use the Thu'um"
+	If akSource && akSource.GetName() != ""
+		what += " (" + akSource.GetName() + ")"
+	EndIf
+	SawPower(what)
+EndEvent
+
+Function PlayerCast(Form akSpell)
+	If RaisesDead(akSpell as Spell)
+		SawPower("raise the dead")
+	EndIf
+EndFunction
+
+Function PlayerRaceChanged()
+	If MLWW_Util.InBeastForm(PlayerRef)
+		SawPower("turn into a " + PlayerRef.GetRace().GetName())
+	EndIf
+EndFunction
+
+; A spell with a Reanimate effect (vanilla raise and reanimate spells, Dead Thrall).
+bool Function RaisesDead(Spell akSpell)
+	If !akSpell
+		Return false
+	EndIf
+	int i = akSpell.GetNumEffects()
+	While i > 0
+		i -= 1
+		MagicEffect effect = akSpell.GetNthEffectMagicEffect(i)
+		If effect && PO3_SKSEFunctions.GetEffectArchetypeAsString(effect) == "Reanimate"
+			Return true
+		EndIf
+	EndWhile
+	Return false
+EndFunction
+
+; The people close by (as SawThalmor: not the player's party) saw the player asWhat, when the player is in a town.
+Function SawPower(string asWhat)
+	If !MLWW_Util.TownOf(PlayerRef.GetCurrentLocation())
+		Return
+	EndIf
+	float now = Utility.GetCurrentGameTime()
+	ObjectReference[] near = PO3_SKSEFunctions.FindAllReferencesOfFormType(PlayerRef, 62, WITNESS_RANGE)
+	Keyword npc = Keyword.GetKeyword("ActorTypeNPC")
+	int i = 0
+	int seen = 0
+	While near && i < near.Length && seen < MAX_WITNESSES
+		Actor a = near[i] as Actor
+		If a && a != PlayerRef && !a.IsDead() && !InParty(a) && a.HasKeyword(npc)
+			StorageUtil.SetFloatValue(a, KEY_POWER, now)
+			StorageUtil.SetStringValue(a, KEY_POWER_WHAT, asWhat)
+			seen += 1
+		EndIf
+		i += 1
+	EndWhile
 EndFunction
 
 ; ---------------------------------------------------------------------------
@@ -146,6 +222,9 @@ EndEvent
 ;   listed without a name ({base, ref_id, minor: 1}). A crime row has "masked":1 when a hood hid the player's face where
 ;   that hides who they are (as MLWW_Recognition): the Hub names "a hooded stranger" to those who do not know the player.
 ;   The player's followers are never witnesses (InParty): they were with the player, not onlookers who spread it.
+;   A "cleared" row (a dungeon the player emptied, from MLWW_State.CheckDungeons): {id, day, place, hold, named, player};
+;   named is 1 when the player is famous in that hold (fame 3+), so news may say who did it; else only that it was
+;   cleared. A Hub that does not read "cleared" yet ignores it.
 ; ---------------------------------------------------------------------------
 
 ; A murder or an attack by the player on a person (not the party). One attack row per person per day; a murder the same
@@ -176,6 +255,23 @@ Function LogCrime(Actor akVictim, string asCrime, int aiHold)
 	AppendRow("crimes", row, replace)
 EndFunction
 
+; A dungeon the player just cleared, for the Hub's news: abNamed when the player is famous in its hold.
+Function LogCleared(Location akPlace, bool abNamed)
+	If !akPlace || akPlace.GetName() == ""
+		Return
+	EndIf
+	float now = Utility.GetCurrentGameTime()
+	MLWW_State world = Game.GetFormFromFile(0x000800, "Mantella Living World - World.esp") as MLWW_State
+	string hold = ""
+	If world
+		hold = world.HoldName(world.HoldOfLocation(akPlace))
+	EndIf
+	string row = "{\"id\":\"cleared-" + MLWW_Util.Hex(akPlace.GetFormID(), 8) + "-" + ((now * 1000.0) as int) + "\",\"day\":" + now \
+		+ ",\"place\":" + MLWW_Util.Quote(akPlace.GetName()) + ",\"hold\":" + MLWW_Util.Quote(hold) + ",\"named\":" + (abNamed as int) \
+		+ ",\"player\":" + MLWW_Util.Quote(MLWW_Util.PlayerName()) + "}"
+	AppendRow("cleared", row, "")
+EndFunction
+
 ; A named person who died, not by the player's hand (MLWW_Died only reports named people).
 Function LogDeath(Actor akDead)
 	If !akDead || akDead.IsChild()
@@ -202,18 +298,10 @@ string Function PlaceJson(Actor akActor, int aiHold)
 		place = akActor.GetParentCell().GetName()
 	EndIf
 	string town = ""
-	Keyword city = Game.GetFormFromFile(0x013168, "Skyrim.esm") as Keyword        ; LocTypeCity
-	Keyword townType = Game.GetFormFromFile(0x013166, "Skyrim.esm") as Keyword    ; LocTypeTown
-	Keyword settlement = Game.GetFormFromFile(0x013167, "Skyrim.esm") as Keyword  ; LocTypeSettlement
-	Location loc = here
-	int depth = 0
-	While loc && town == "" && depth < 8
-		If loc.HasKeyword(city) || loc.HasKeyword(townType) || loc.HasKeyword(settlement)
-			town = loc.GetName()
-		EndIf
-		loc = PO3_SKSEFunctions.GetParentLocation(loc)
-		depth += 1
-	EndWhile
+	Location townLoc = MLWW_Util.TownOf(here)
+	If townLoc
+		town = townLoc.GetName()
+	EndIf
 	string hold = ""
 	MLWW_State world = Game.GetFormFromFile(0x000800, "Mantella Living World - World.esp") as MLWW_State
 	If world
@@ -383,7 +471,15 @@ Function RecordGift(Form akSender, string asItem, int count, bool abScore)
 		If count >= 50
 			MLWW_Facts.Score(akSender, "gifts", PapyrusUtil.ClampFloat(count / 100.0, 0.5, 5.0))
 		EndIf
-	ElseIf abScore
+	EndIf
+	Form item = None
+	If asItem != "Gold"
+		item = MLWW_Util.FindNamed(akSender as ObjectReference, asItem)
+		MLWW_Util.KeepItem(akSender, KEY_GIFT_FORMS, item)
+	EndIf
+	If abScore && item && MLWW_Util.SuitsTrade(akSender as Actor, item)
+		MLWW_Facts.Score(akSender, "gifts", 2.0)  ; a gift that suits their trade counts double
+	ElseIf abScore && asItem != "Gold"
 		MLWW_Facts.Score(akSender, "gifts", 1.0)
 	EndIf
 	int today = MLWW_Util.Today()
@@ -591,12 +687,15 @@ string Function Line(Actor akNpc)
 	float now = Utility.GetCurrentGameTime()
 	string player = MLWW_Util.PlayerName()
 	string name = akNpc.GetDisplayName()
-	string[] items = new string[10]
+	string[] items = new string[17]
 	int n = 0
+	; Annoyances, "Grudges" off: the hostile acts (caught stealing, a stolen item worn, waking them, a hit) are not held
+	; against the player; gifts and trade stay.
+	bool grudges = MLWW_Util.SettingOn("personal_lines")
 
 	Form caughtBy = CaughtKey(akNpc)
 	float caught = StorageUtil.GetFloatValue(caughtBy, KEY_CAUGHT, -1.0)
-	If caught >= 0.0 && now - caught <= MEMORY_DAYS
+	If grudges && caught >= 0.0 && now - caught <= MEMORY_DAYS
 		If StorageUtil.GetStringValue(caughtBy, KEY_CAUGHT_KIND) == "pickpocketing"
 			items[n] = name + " caught " + player + " picking their pocket " + When(caught, now)
 		Else
@@ -605,14 +704,17 @@ string Function Line(Actor akNpc)
 		n += 1
 	EndIf
 
-	string worn = MLWW_Native.WornStolenFrom(akNpc)
+	string worn = ""
+	If grudges
+		worn = MLWW_Native.WornStolenFrom(akNpc)
+	EndIf
 	If worn != ""
 		items[n] = player + " is wearing " + worn + ", stolen from " + name
 		n += 1
 	EndIf
 
 	float woken = StorageUtil.GetFloatValue(akNpc, KEY_WOKEN, -1.0)
-	If woken >= 0.0 && now - woken <= WOKEN_DAYS
+	If grudges && woken >= 0.0 && now - woken <= WOKEN_DAYS
 		float hour = StorageUtil.GetFloatValue(akNpc, KEY_WOKEN_HOUR, 12.0)
 		If hour >= 22.0 || hour < 5.0
 			items[n] = player + " just woke " + name + " up in the middle of the night"
@@ -625,7 +727,7 @@ string Function Line(Actor akNpc)
 	float struck = StorageUtil.GetFloatValue(akNpc, KEY_STRUCK, -1.0)
 	; With the Hub, a party member the player has hurt already has it as a fact (MLWW_Facts, friendly fire).
 	bool hitFact = StorageUtil.GetIntValue(akNpc, "MLWW_HitByPlayer") > 0 && MLWW_Util.Hub()
-	If struck >= 0.0 && now - struck <= MEMORY_DAYS && !hitFact
+	If grudges && struck >= 0.0 && now - struck <= MEMORY_DAYS && !hitFact
 		items[n] = player + " struck " + name + " " + When(struck, now)
 		n += 1
 	EndIf
@@ -637,6 +739,42 @@ string Function Line(Actor akNpc)
 			verb = " kill "
 		EndIf
 		items[n] = name + " saw " + player + verb + StorageUtil.GetStringValue(akNpc, KEY_THALMOR_NAME) + " " + When(sawThalmor, now) + " (" + MLWW_Util.ThalmorClause(akNpc) + ")"
+		n += 1
+	EndIf
+
+	float sawPower = StorageUtil.GetFloatValue(akNpc, KEY_POWER, -1.0)
+	If sawPower >= 0.0 && now - sawPower <= POWER_DAYS && MLWW_Util.SettingOn("onlooker_remarks")
+		items[n] = name + " saw " + player + " " + StorageUtil.GetStringValue(akNpc, KEY_POWER_WHAT) + " in town " + When(sawPower, now)
+		n += 1
+	EndIf
+
+	string use = GiftInUse(akNpc, name, player)
+	If use != ""
+		items[n] = use
+		n += 1
+	EndIf
+	use = GotInUse(akNpc, name, player)
+	If use != ""
+		items[n] = use
+		n += 1
+	EndIf
+
+	; A named NPC has the loan as a fact in their file (MLWW_Facts); anyone else hears it here.
+	ActorBase base = akNpc.GetActorBase()
+	If base && !base.IsUnique() && MLWW_Loans.Owed(akNpc) != 0 && MLWW_Util.HubSwitchOn("debt_lines")  ; Money and bounties
+		items[n] = MLWW_Util.Replace(MLWW_Util.Replace(MLWW_Loans.Text(akNpc, player), "from them", "from " + name), "They borrowed", name + " borrowed")
+		n += 1
+	EndIf
+
+	string deal = Deal(akNpc, now, name, player)
+	If deal != ""
+		items[n] = deal
+		n += 1
+	EndIf
+
+	float reported = StorageUtil.GetFloatValue(akNpc, "MLWW_ReportedDay", -1.0)
+	If reported >= 0.0 && now - reported <= MEMORY_DAYS
+		items[n] = name + " reported " + player + " to the guards for " + StorageUtil.GetStringValue(akNpc, "MLWW_ReportedCrime") + " " + When(reported, now)
 		n += 1
 	EndIf
 
@@ -682,6 +820,71 @@ string Function Line(Actor akNpc)
 		i += 1
 	EndWhile
 	Return line + "."
+EndFunction
+
+; A wearable gift from the player this NPC now wears (1) or no longer has (3); 2 (has it, not worn) is kept silently.
+; Each change is told once: the told state sits beside the item. At most one item per join.
+string Function GiftInUse(Actor akNpc, string asName, string asPlayer)
+	string useKey = KEY_GIFT_FORMS + "Use"
+	int i = StorageUtil.FormListCount(akNpc, KEY_GIFT_FORMS)
+	While i > 0
+		i -= 1
+		Form item = StorageUtil.FormListGet(akNpc, KEY_GIFT_FORMS, i)
+		int use = 3
+		If item && akNpc.IsEquipped(item)
+			use = 1
+		ElseIf item && akNpc.GetItemCount(item) > 0
+			use = 2
+		EndIf
+		If item && use != StorageUtil.IntListGet(akNpc, useKey, i)
+			StorageUtil.IntListSet(akNpc, useKey, i, use)
+			If use == 1
+				Return asName + " is wearing the " + item.GetName() + " " + asPlayer + " gave them"
+			ElseIf use == 3
+				Return asName + " no longer has the " + item.GetName() + " " + asPlayer + " gave them"
+			EndIf
+		EndIf
+	EndWhile
+	Return ""
+EndFunction
+
+; A wearable the player got from this NPC by talk (given or sold) and wears now; told once until taken off again.
+string Function GotInUse(Actor akNpc, string asName, string asPlayer)
+	string useKey = KEY_GOT_FORMS + "Use"
+	int i = StorageUtil.FormListCount(akNpc, KEY_GOT_FORMS)
+	While i > 0
+		i -= 1
+		Form item = StorageUtil.FormListGet(akNpc, KEY_GOT_FORMS, i)
+		int worn = 0
+		If item && PlayerRef.IsEquipped(item)
+			worn = 1
+		EndIf
+		If item && worn != StorageUtil.IntListGet(akNpc, useKey, i)
+			StorageUtil.IntListSet(akNpc, useKey, i, worn)
+			If worn == 1
+				Return asPlayer + " is wearing the " + item.GetName() + " they got from " + asName
+			EndIf
+		EndIf
+	EndWhile
+	Return ""
+EndFunction
+
+; What this guard was paid or talked into (MLWW_Crime.RememberDeal) in the last MEMORY_DAYS; "" when nothing.
+string Function Deal(Actor akNpc, float afNow, string asName, string asPlayer)
+	float day = StorageUtil.GetFloatValue(akNpc, "MLWW_DealDay", -1.0)
+	If day < 0.0 || afNow - day > MEMORY_DAYS
+		Return ""
+	EndIf
+	int gold = StorageUtil.GetIntValue(akNpc, "MLWW_DealGold")
+	If StorageUtil.GetStringValue(akNpc, "MLWW_DealKind") == "persuade"
+		Return asPlayer + " talked " + asName + " into letting a " + gold + " gold bounty go " + When(day, afNow)
+	EndIf
+	string line = asName + " took a " + gold + " gold bribe from " + asPlayer + " " + When(day, afNow)
+	int bribes = StorageUtil.GetIntValue(akNpc, "MLWW_Bribes")
+	If bribes > 1
+		line += " (" + bribes + " bribes from " + asPlayer + " within a month)"
+	EndIf
+	Return line
 EndFunction
 
 ; "a Silver Ring and 100 septims today, 2 Apples 3 days ago" for the gifts of the last MEMORY_DAYS, newest first.

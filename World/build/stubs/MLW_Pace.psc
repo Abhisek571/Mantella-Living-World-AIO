@@ -11,3 +11,8 @@ string Function ReportText() global
 EndFunction
 Function Reset() global
 EndFunction
+bool Function TrySpeak(string asSource, int aiPriority, Actor akSpeaker, float afCooldown) global
+	Return false
+EndFunction
+Function Release(string asSource) global
+EndFunction
