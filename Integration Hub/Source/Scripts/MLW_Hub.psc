@@ -31,6 +31,22 @@ float updateDueAt = 0.0  ; real time the pending OnUpdate is due, 0 for none
 
 Event OnInit()
 	RegisterForMenu("Loading Menu")
+	RegisterTalkEvents()
+EndEvent
+
+; Chattiness (MLW_Pace) stamps the start and end of every Mantella conversation. MLW_Setup.Sync calls this after each
+; loading screen too, so saves made before it pick it up; registering again is harmless.
+Function RegisterTalkEvents()
+	RegisterForModEvent("MantellaConversation_Started", "OnPaceTalkStarted")
+	RegisterForModEvent("MantellaConversation_Ended", "OnPaceTalkEnded")
+EndFunction
+
+Event OnPaceTalkStarted()
+	MLW_Pace.TalkStarted()
+EndEvent
+
+Event OnPaceTalkEnded()
+	MLW_Pace.TalkEnded()
 EndEvent
 
 Event OnMenuOpen(string asMenuName)

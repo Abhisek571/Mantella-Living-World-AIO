@@ -7,14 +7,20 @@ import math
 import os
 import re
 import time
+from contextlib import contextmanager
 
 from . import characters, data_io, lw_state, memory, memory_ui, preview, prompt_rules, settings, ui_help, ui_overrides, update_check
 from . import events_ui
+from . import module_switches
+from . import voices
 from . import command_ui
 from . import npc_page_ui
+from . import annoyances_ui
+from . import ui_mode
+from . import tutorial
 
 # (name, pattern of the action files it installs, or None if detected another way, what it does, what to set).
-# Knowledge is found by its extension folder, Missives by its prompt rule (neither ships an action file).
+# Knowledge is found by its extension folder, Missives and Touch by their prompt rule (none ships an action file).
 MODULES = [
     ('Integration Hub', None, 'The core every other module uses: temperament, shared quiet times, pacing and these tabs.',
      'The Overview page of the MCM. With Arousal: press the Living World hotkey with nobody targeted once to run the setup.'),
@@ -34,9 +40,13 @@ MODULES = [
      'Nothing to set.'),
     ('Survival', r'mantella_mlws_', 'Hunger, cold, rest, food, beds, wounds and vampirism, noticed by the NPCs who would see them.',
      'Survival Mode for hunger, Survival Mode Improved for cold and tiredness. Settings file survival_settings.json.'),
+    ('Touch', '50_touch.txt', "Head pats, pokes, kisses and hugs (Awwww - Interactive Touch, I'm Glad You're Here) told to the NPC, who answers them.",
+     'Nothing to set.'),
 ]
+# Modules found by the prompt rule they ship (no action file).
+PROMPT_RULE_MODULES = {'Missives', 'Touch'}
 # the module row of the map on the Status page
-MAP_ROW = ['Followers', 'World', 'Knowledge', 'Missives', 'Survival', 'Relationships', 'Arousal', 'OStim Expansion']
+MAP_ROW = ['Followers', 'World', 'Knowledge', 'Missives', 'Touch', 'Survival', 'Relationships', 'Arousal', 'OStim Expansion']
 
 TABLE_HEADERS = ['Time', 'Model', 'Cached', 'Cache write', 'New', 'Output', 'Cost $']
 
@@ -54,7 +64,7 @@ def installed_modules(actions_dir: str = 'data/actions', extensions_dir: str = '
         elif name == 'Knowledge':
             if os.path.isdir(os.path.join(extensions_dir, pattern)):
                 found.append(name)
-        elif name == 'Missives':
+        elif name in PROMPT_RULE_MODULES:
             if os.path.isfile(os.path.join(os.path.dirname(actions_dir), 'prompt_rules', pattern)):
                 found.append(name)
         elif any(re.match(pattern, f) for f in files):
@@ -183,6 +193,7 @@ REQUIRED = {
     'Followers': [("Nether's Follower Framework", ('../../nwsFollowerFramework.esp',))],
     'World': [('Address Library for SKSE Plugins', ('version*-1-*',))],
     'Missives': [('Missives', ('../../Missives.esp',))],
+    'Touch': [("Awwww - Interactive Touch or I'm Glad You're Here", ('Awww.dll', '../../ImGladYoureHere.esp'))],
     'Survival': [('Address Library for SKSE Plugins', ('version*-1-*',))],
     'Arousal': [OSL_AROUSED],
     'OStim Expansion': [('OStim Standalone', ('OStim.dll',)), OSL_AROUSED],
@@ -198,6 +209,67 @@ def missing_requirements(name: str, plugins_dir: str | None = None) -> list[str]
     root = glob.escape(plugins_dir)
     return [mod for mod, files in REQUIRED.get(name, [])
             if not any(glob.glob(os.path.join(root, f)) for f in files)]
+
+
+# Modules whose required mod only makes sense with the module: that mod installed without the module is a missing
+# piece worth flagging, not a choice (World and Survival only need the Address Library, which everyone has).
+PARTNER_MODULES = ('Touch', 'Missives', 'Followers', 'Arousal', 'OStim Expansion')
+
+
+def partner_without_module(name: str, plugins_dir: str | None = None) -> str:
+    """The required mod's name when it is installed but this module is not, else ''. Nothing is judged outside the
+    game's folder (see missing_requirements)."""
+    plugins_dir = plugins_dir or os.path.normpath(os.path.join(os.getcwd(), '..'))
+    if name not in PARTNER_MODULES or not os.path.isfile(os.path.join(plugins_dir, 'MantellaLauncher.dll')):
+        return ''
+    return '' if missing_requirements(name, plugins_dir) else ', '.join(mod for mod, _ in REQUIRED[name])
+
+
+# Mods a module can use but does not need: (name, files as in REQUIRED, what it adds). Listed under Missing mods
+# when the module is installed and none of the files is there; never a problem on the map.
+OPTIONAL = {
+    'Survival': [('Survival Mode (Creation Club)', ('../../ccqdrsse001-survivalmode.esl',), 'hunger'),
+                 ('Survival Mode Improved - SKSE', ('SurvivalModeImproved.dll',), 'cold, tiredness and WarmYou'),
+                 ('Sleep in Bed SKSE', ('SleepInBedSKSE.dll',), 'sleeping beside you, the line on waking and the bedtime reason')],
+    'Arousal': [('OStim Standalone', ('OStim.dll',), 'counting real scene climaxes'),
+                ('M.A.R.A.S', ('MARAS.dll', '../../TT_MARAS.esp'), 'engaged, married or lover counting as close'),
+                ('Awwww - Interactive Touch', ('Awww.dll',), 'kisses moving arousal')],
+    'Relationships': [('M.A.R.A.S', ('MARAS.dll', '../../TT_MARAS.esp'), 'affection, engagement and marriage'),
+                      ("Lover's Ledger", ('LoversLedger.dll',), 'shared history and the talk after a scene')],
+    'Missives': [('Missives - Voice and Quest Expansion', ('../../MissivesExpansion.esp',), 'the expansion jobs')],
+}
+# Modules that add to another module: (module, helper module, what the helper adds).
+OPTIONAL_MODULES = [('Knowledge', 'World', 'quest-tied knowledge, quest secrets and Dragonborn rumours'),
+                    ('World', 'Missives', 'NPCs with a job for you walking up (Initiative)'),
+                    ('Missives', 'World', 'job givers walking up to offer work')]
+
+
+def missing_mods(installed: set, plugins_dir: str | None = None) -> list[str]:
+    """Plain lines for the Missing mods list: a module whose partner mod is installed without it, then the optional
+    mods and helper modules each installed module goes without. Empty outside the game's folder (see
+    missing_requirements), so nothing is claimed that cannot be seen."""
+    plugins_dir = plugins_dir or os.path.normpath(os.path.join(os.getcwd(), '..'))
+    if not os.path.isfile(os.path.join(plugins_dir, 'MantellaLauncher.dll')):
+        return []
+    root = glob.escape(plugins_dir)
+    present = lambda files: any(glob.glob(os.path.join(root, f)) for f in files)
+    lines = [f'{name}: {partner} is installed, but the {name} module is not. Install it so NPCs use {partner}'
+             for name in PARTNER_MODULES if name not in installed and (partner := partner_without_module(name, plugins_dir))]
+    lines += [f'{name}: without {mod}, no {adds}' for name in OPTIONAL if name in installed
+              for mod, files, adds in OPTIONAL[name] if not present(files)]
+    lines += [f'{name}: without the {helper} module, no {adds}' for name, helper, adds in OPTIONAL_MODULES
+              if name in installed and helper not in installed]
+    return lines
+
+
+def missing_html(lines: list[str]) -> str:
+    """The Missing mods list, closed by default and in the plain text colour: optional pieces, not problems."""
+    if not lines:
+        return ''
+    items = ''.join(f'<li style="margin:2px 0">{html.escape(line)}</li>' for line in lines)
+    return (f'<details style="margin:12px 0 0"><summary style="cursor:pointer"><b>Missing mods ({len(lines)})</b> '
+            f'<span style="opacity:.75">optional: what you would gain by installing them</span></summary>'
+            f'<ul style="margin:4px 0 0;padding-left:20px">{items}</ul></details>')
 
 
 # The game side writes its data folder when a Mantella conversation starts or ends, never on load or save.
@@ -247,7 +319,7 @@ def module_status(name: str, installed: bool, values: dict, data_dir: str | None
 
 
 COLORS = {'ok': '#22c55e', 'todo': '#eab308', 'bad': '#ef4444', 'off': '#9ca3af', 'idle': '#9ca3af', 'update': '#60a5fa'}
-WORDS = {'ok': 'Working', 'todo': 'Needs a step', 'bad': 'Problem', 'off': 'Not installed', 'idle': 'Not checked yet',
+WORDS = {'ok': 'Working', 'todo': 'Needs your attention', 'bad': 'Problem', 'off': 'Not installed', 'idle': 'Not checked yet',
          'update': 'Update available'}
 
 
@@ -327,7 +399,7 @@ def update_lines(updates: dict | None, found: dict[str, tuple[str, str]]) -> lis
 def start_here_html(actions_dir: str, extensions_dir: str, values: dict, data_dir: str | None = None,
                     advanced: bool | None = None, updates: dict | None = None,
                     model: tuple[str, str] | None = None, lip: tuple[str, str] | None = None,
-                    move: str | None = None) -> str:
+                    move: str | None = None, plugins_dir: str | None = None) -> str:
     """The module map (the game, Mantella, the Hub and each module, coloured by status; hover a box for the reason),
     then what needs attention in plain words. lip: lip_line()'s (name, text), listed as a step, never a problem.
     move: update_check.move_line(), one plain line in the update colour after the updates, never on the map."""
@@ -375,8 +447,10 @@ def start_here_html(actions_dir: str, extensions_dir: str, values: dict, data_di
         attention = f'<h3 style="margin:14px 0 4px">What needs attention</h3><ul style="margin:0;padding-left:20px">{items}</ul>'
     else:
         attention = f'<p style="margin:14px 0 0"><b style="color:{COLORS["ok"]}">Everything installed is working.</b></p>'
+    installed = {name for name, (level, _) in found.items() if level != 'off'}
     return (picture
-            + f'<div style="font-size:.85em;margin-top:8px;opacity:.85">{legend}</div>' + attention)
+            + f'<div style="font-size:.85em;margin-top:8px;opacity:.85">{legend}</div>' + attention
+            + missing_html(missing_mods(installed, plugins_dir)))
 
 
 MAP_HEADING = ui_help.heading('Module map', 'Green: installed and nothing missing that this tab can check. Yellow: installed, '
@@ -405,6 +479,15 @@ def totals_text(log: list[dict]) -> str:
     per_hour = f", about ${t['per_hour']:.2f} per hour" if t['per_hour'] is not None else ''
     return (f"{t['replies']} replies: {t['cache_read']:,} tokens read from cache, {t['cache_write']:,} written, "
             f"{t['uncached']:,} new, {t['output']:,} output. Cost ${t['cost']:.4f}{per_hour}.")
+
+
+def cost_line(log: list[dict]) -> str:
+    """Tokens and cost in one line, for Simple."""
+    if not log:
+        return 'Cost this session: no replies yet.'
+    t = usage_totals(log)
+    per_hour = f", about ${t['per_hour']:.2f} per hour" if t['per_hour'] is not None else ''
+    return f"Cost this session: ${t['cost']:.4f} for {t['replies']} replies{per_hour}."
 
 
 def preview_text(p: dict) -> str:
@@ -466,7 +549,14 @@ SETTING_HELP = {
     'story_control': ('Limit what custom events can change', "Adds a rule telling NPCs that custom events are facts, not permission (they cannot decide consent, marriage or quests on their own)."),
     'action_gates': ('Gates for other actions', "Actions from other mods with no Living World gate, as Name: gate, comma separated. "
                      "follower = party members only. Empty = no extra gates."),
+    'knowledge_levels': ('Knowledge levels', "Each NPC only gets the facts their 1-5 knowledge levels reach (a farmer knows his village, a court mage knows magic). Off: everyone gets what they got before."),
+    'clear_mantella_voices': ('Clear Mantella voices', "Mantella's voices play evenly in both ears and only get quieter with distance. "
+                              "Off: they use Skyrim's 3D sound, so a speaker beside or behind you is quieter and duller."),
     'world_note': ('Tell NPCs what they would know about you', "With World: fame, bounty and deeds, where word would reach."),
+    'claim_check': ('Check what you claim to be', "With World: when you claim to be a Thane, the Dragonborn, in a guild or its "
+                    "head and the game says you are not, NPCs are told, and one who would know may doubt you."),
+    'stranger_names': ('Strangers do not know your name', "With World: an NPC who never met you, in a hold where you are not famous or Thane, "
+                       "does not use your name until you say it (or learns it from news). Off: everyone knows your name."),
     'basic_bios': ('Basic bio for NPCs with no bio', "A few lines from race, job and home. Overrides win."),
     'memory_budget': ('Memory for close NPCs (tokens)', "Per conversation, for followers and close NPCs. A token is about 3/4 of a word."),
     'memory_budget_stranger': ('Memory for everyone else (tokens)', "The same for everyone else. Lower keeps strangers cheap."),
@@ -479,7 +569,7 @@ SETTING_HELP = {
     'lore_budget': ('Lore per reply (tokens)', "The most lore Knowledge may add to one reply."),
     'dragonborn_secret': ('Keep Dragonborn secret', "NPCs know a Dragonborn exists, not that it is you."),
     'bio_examples': ('Example lines kept from each bio', "Stock bios end with example lines. Fewer is cheaper."),
-    'update_check_days': ('Check for module updates every (days)', "3 recommended, 7 is fine, 0 = never. Shown on Status."),
+    'update_check_days': ('Check for module updates every (days)', "7 recommended, 0 = never. Shown on Status."),
     'hide_lip_notice': ('Hide the lip sync notice', "Lip sync is optional: without its files NPCs talk without moving "
                         "their lips. On: Status no longer lists the missing lip sync file."),
     'disabled_rules': ('Rule files switched off', "Rule files to leave out, e.g. one module's rules."),
@@ -512,6 +602,25 @@ def examples_value(choice) -> int:
 
 safe = ui_help.safe  # values drawn on page load: an error shows a fallback, never stops the page
 
+# hover text of the Status, Settings and Export/Import buttons (ui_help.button_tips), by elem_id
+STATUS_BUTTON_TIPS = {
+    'lw-b-check-again': "Checks every module again and redraws the map and the cost line. Changes nothing.",
+    'lw-b-refresh-cost': "Reads the cost of this session's replies again, after you talked. Changes nothing.",
+    'lw-b-refresh-last-prompt': "Shows the request of the newest reply again, part by part and by section. Changes "
+                                "nothing.",
+}
+SETTINGS_BUTTON_TIPS = {
+    'lw-b-save-settings': "Saves every setting on this page except the sections with their own Save button. Used "
+                          "from the next reply.",
+    'lw-b-save-strangers': "Saves only the two Strangers and claims switches. Used from the next talk.",
+}
+TRANSFER_BUTTON_TIPS = {
+    'lw-b-export': "Packs the ticked parts into one zip in living_world_exports, ready to download. Changes nothing "
+                   "else; API keys are never included.",
+    'lw-b-import': "Asks first, then copies the ticked parts of the zip over your files, also newer ones. Every "
+                   "replaced file is backed up to living_world_import_backups first. Used from the next conversation.",
+}
+
 
 def build_status(gr, api, actions_dir: str = 'data/actions', extensions_dir: str = 'extensions', settings_path: str = settings.PATH,
                  config=None) -> None:
@@ -527,25 +636,27 @@ def build_status(gr, api, actions_dir: str = 'data/actions', extensions_dir: str
         return checked_line() + map_page()
     page = safe(page, 'The module map could not be drawn this time; press Check again.')
     totals = safe(lambda: totals_text(api.usage_log()))
+    cost = safe(lambda: cost_line(api.usage_log()))
     usage = safe(lambda: usage_markdown(api.usage_log()))
     last = safe(lambda: preview_text(preview.latest()))
     sections_now = safe(lambda: preview.sections_text())
-    gr.HTML(ui_help.intro('Is every module working, and what did each reply cost?',
-                          "The module map shows the game, Mantella, the Hub and each module, coloured by what this page "
-                          "can check. Below it: what each module does, tokens and cost per reply, and what the model "
-                          "received on the last reply."))
+    gr.HTML(ui_help.intro('Is every module working?',
+                          "The map is coloured by what this page can check. Advanced adds the cost per reply and what the "
+                          "model received on the last reply."))
+    gr.HTML(ui_help.button_tips(STATUS_BUTTON_TIPS))
     with gr.Row(equal_height=False):
         gr.HTML(MAP_HEADING)  # no scale in this Gradio: it fills the row, the button keeps its width
-        again = gr.Button('Check again', size='sm', scale=0, min_width=140)
+        again = gr.Button('Check again', size='sm', scale=0, min_width=140, elem_id='lw-b-check-again')
     # a function: drawn on every page load (Check again draws it anew). No timer: in this Gradio a component with
     # every= runs its function forever on the server's own event loop and holds a queue slot for each open page, so a
     # new page waited behind the old pages' timers and sat on "Loading..." (live test 7: over three minutes)
     shown = gr.HTML(page)
-    again.click(page, outputs=[shown])
+    cost_now = ui_mode.simple(gr, 'Markdown', cost)  # Advanced has the full table under Tokens and cost
+    again.click(lambda: (page(), cost()), outputs=[shown, cost_now])
     with gr.Accordion('What each module does', open=False):
         gr.HTML(details_html())
 
-    with gr.Accordion('Tokens and cost', open=False):
+    with ui_mode.advanced(gr, 'Accordion', 'Tokens and cost', open=False):
         gr.HTML(ui_help.about('What each reply cost this session. Press Refresh after talking.', "Each reply's size and cost. Cached: the part reused from the last "
                                 "reply (the long bio and rules), billed at about a tenth. Cache write: stored for reuse "
                                 "(the first reply costs a bit more). New: fresh text. Output: what the NPC said."))
@@ -554,10 +665,10 @@ def build_status(gr, api, actions_dir: str = 'data/actions', extensions_dir: str
         summary = gr.Markdown(totals)
         table = gr.Markdown(usage)
         with gr.Row():
-            refresh = gr.Button('Refresh', size='sm', scale=0, min_width=160)
+            refresh = gr.Button('Refresh', size='sm', scale=0, min_width=160, elem_id='lw-b-refresh-cost')
         refresh.click(lambda: (totals(), usage()), outputs=[summary, table])
 
-    with gr.Accordion('Prompt preview', open=False):
+    with ui_mode.advanced(gr, 'Accordion', 'Prompt preview', open=False):
         gr.HTML(ui_help.about('What the model received on the last reply, part by part. Fills in after a reply.',
                               "The parts of the last request and their size in tokens: the bio, memory, rules, lore and "
                               "so on. Use it to see why a reply was expensive or what an NPC was told."))
@@ -567,64 +678,76 @@ def build_status(gr, api, actions_dir: str = 'data/actions', extensions_dir: str
                               "commands, rules and the whole system prompt. Actions are only counted."))
         sections = gr.Markdown(sections_now)
         with gr.Row():
-            gr.Button('Refresh', size='sm', scale=0, min_width=160).click(
+            gr.Button('Refresh', size='sm', scale=0, min_width=160, elem_id='lw-b-refresh-last-prompt').click(
                 lambda: (last(), sections_now()), outputs=[shown, sections])
 
 
 def build_settings(gr, config=None, rules_dir: str = 'data/prompt_rules', settings_path: str = settings.PATH) -> None:
     """The Settings page: prompt rules and settings, then Export / Import."""
     values = settings.load(settings_path)
-    gr.HTML(ui_help.intro('Change what you like, then Save settings at the bottom. Applies from the next reply.',
-                          "Prompt rules and settings. Rule files are short instructions each module adds to the "
-                          "prompt; the table shows their size. Settings apply from the next reply."))
+    gr.HTML(ui_help.intro('Change what you like, then press Save settings.',
+                          "Settings apply from the next reply. Advanced adds fine-tuning: token limits, prompt rules, "
+                          "custom event settings and action filters."))
     # values are functions: Gradio calls them on every page load, so a reloaded page (or a second window) shows what is
     # saved now, not what was saved when Mantella started, and Save settings never writes old values back
+    gr.HTML(ui_help.button_tips(SETTINGS_BUTTON_TIPS))
     now = lambda: settings.load(settings_path)
     current = lambda key: (lambda: now()[key])
-    check = lambda key: gr.Checkbox(value=current(key), label=SETTING_HELP[key][0], info=SETTING_HELP[key][1])
-    number = lambda key: gr.Number(value=current(key), label=SETTING_HELP[key][0], info=SETTING_HELP[key][1], precision=0, minimum=0)
+    # Advanced-only fields are made hidden and shown by the Simple / Advanced switch (ui_mode)
+    field = lambda kind, advanced, **kw: (ui_mode.advanced(gr, kind, **kw) if advanced else getattr(gr, kind)(**kw))
+    check = lambda key, advanced=True: field('Checkbox', advanced, value=current(key), label=SETTING_HELP[key][0],
+                                             info=SETTING_HELP[key][1])
+    number = lambda key, advanced=True: field('Number', advanced, value=current(key), label=SETTING_HELP[key][0],
+                                              info=SETTING_HELP[key][1], precision=0, minimum=0)
     rule_files = sorted(set(prompt_rules.rule_token_counts(rules_dir)) | set(values['disabled_rules']))
     with gr.Accordion('What NPCs are told', open=True):
         use_filter = check('action_filter')
         intimacy = gr.Radio(choices=list(characters.INTIMACY_LABELS.values()),
                             value=lambda: characters.INTIMACY_LABELS[characters.intimacy_mode(now())],
                             label=SETTING_HELP['intimacy_check'][0], info=SETTING_HELP['intimacy_check'][1])
-        gates_box = gr.Textbox(value=lambda: gates_text(now()['action_gates']), label=SETTING_HELP['action_gates'][0],
-                               info=SETTING_HELP['action_gates'][1])
+        gates_box = ui_mode.advanced(gr, 'Textbox', value=lambda: gates_text(now()['action_gates']),
+                                     label=SETTING_HELP['action_gates'][0], info=SETTING_HELP['action_gates'][1])
         story = check('story_control')
-        world = check('world_note')
+        world = check('world_note', advanced=False)
         basic = check('basic_bios')
         short_bios = check('bio_optimise')
     with gr.Accordion('Memory', open=False):
         with gr.Row():
-            memory_budget = number('memory_budget')
-            stranger_budget = number('memory_budget_stranger')
+            memory_budget = number('memory_budget', advanced=False)
+            stranger_budget = number('memory_budget_stranger', advanced=False)
         trim = number('trim_after_tokens')
-        recall = check('memory_recall')
-        download = check('memory_model_download')
+        recall = check('memory_recall', advanced=False)
+        download = check('memory_model_download', advanced=False)
         chatter = check('chatter_filter')
-        diary = check('follower_diary')
+        diary = check('follower_diary', advanced=False)
     with gr.Accordion('Knowledge', open=False):
         mode_label = lambda: next((k for k, v in KNOWLEDGE_MODES.items() if v == now()['knowledge_mode']), 'Profiles and lore')
         kmode = gr.Radio(choices=list(KNOWLEDGE_MODES), value=mode_label, label=SETTING_HELP['knowledge_mode'][0], info=SETTING_HELP['knowledge_mode'][1])
         lore_budget = number('lore_budget')
-        secret = check('dragonborn_secret')
-    with gr.Accordion('Prompt rules', open=False):
+        secret = check('dragonborn_secret', advanced=False)
+        levels = check('knowledge_levels', advanced=False)
+    with ui_mode.advanced(gr, 'Accordion', 'Prompt rules', open=False):
         rules = gr.Dataframe(headers=['Rule file', 'Tokens', 'In use'], value=safe(lambda: rules_table(rules_dir, now()), []), interactive=False)
         examples = gr.Dropdown(choices=EXAMPLES, value=lambda: examples_choice(now()['bio_examples']), allow_custom_value=True,
                                label=SETTING_HELP['bio_examples'][0], info=SETTING_HELP['bio_examples'][1])
         off = gr.Dropdown(choices=rule_files, value=lambda: list(now()['disabled_rules']), multiselect=True,
                           label=SETTING_HELP['disabled_rules'][0], info=SETTING_HELP['disabled_rules'][1])
+    with gr.Accordion('Voices', open=False):
+        clear_voices = gr.Checkbox(value=lambda: now().get('clear_mantella_voices', True),
+                                   label=SETTING_HELP['clear_mantella_voices'][0], info=SETTING_HELP['clear_mantella_voices'][1])
     with gr.Accordion('Updates and notices', open=False):
         gr.HTML(ui_help.label(SETTING_HELP['update_check_days'][0], UPDATE_CHECK_WHY))
         with gr.Row(equal_height=False):
             updates = gr.Number(value=current('update_check_days'), show_label=False, precision=0, minimum=0, scale=0, min_width=120)
             gr.HTML(f'<div style="opacity:.8;padding-top:8px">{html.escape(SETTING_HELP["update_check_days"][1])}</div>')
         hide_lip = check('hide_lip_notice')
-    events_ui.build_settings(gr, settings_path)
+    _build_stranger_setting(gr, settings_path)
+    module_switches.build_settings(gr)  # switches other modules read on the game side
+    with ui_mode.advanced(gr, 'Column'):
+        events_ui.build_settings(gr, settings_path)
     saved = gr.Markdown('')
 
-    def save(f, s, wn, bb, m, l, o, e, sm, tr, ds, km, uc, ag=None, rc=None, dl=None, ch=None, di=None, ic=None, bo=None, hl=None):
+    def save(f, s, wn, bb, m, l, o, e, sm, tr, ds, km, uc, ag=None, rc=None, dl=None, ch=None, di=None, ic=None, bo=None, hl=None, kl=None, cv=None):
         keep = lambda value, key: now()[key] if value is None else bool(value)
         mode = intimacy_value(ic, characters.intimacy_mode(now()))
         if mode != characters.intimacy_mode(now()):
@@ -632,7 +755,8 @@ def build_settings(gr, config=None, rules_dir: str = 'data/prompt_rules', settin
         new = dict(now(), memory_recall=keep(rc, 'memory_recall'), memory_model_download=keep(dl, 'memory_model_download'),
                    chatter_filter=keep(ch, 'chatter_filter'), follower_diary=keep(di, 'follower_diary'), bio_optimise=keep(bo, 'bio_optimise'), action_filter=bool(f), intimacy_check=mode, story_control=bool(s), world_note=bool(wn), basic_bios=bool(bb),
                    action_gates=now()['action_gates'] if ag is None else gates_value(ag),
-                   update_check_days=max(0, int(uc or 0)), hide_lip_notice=keep(hl, 'hide_lip_notice'),
+                   update_check_days=max(0, int(uc or 0)), hide_lip_notice=keep(hl, 'hide_lip_notice'), knowledge_levels=keep(kl, 'knowledge_levels'),
+                   clear_mantella_voices=now().get('clear_mantella_voices', True) if cv is None else bool(cv),
                    memory_budget=positive(m, settings.DEFAULTS['memory_budget']),
                    memory_budget_stranger=positive(sm, settings.DEFAULTS['memory_budget_stranger']),
                    trim_after_tokens=max(0, int(tr or 0)), dragonborn_secret=bool(ds),
@@ -640,13 +764,30 @@ def build_settings(gr, config=None, rules_dir: str = 'data/prompt_rules', settin
                    lore_budget=min(MAX_LORE_BUDGET, max(50, positive(l, settings.DEFAULTS['lore_budget']))), bio_examples=examples_value(e),
                    disabled_rules=[x.strip() for x in (o if isinstance(o, list) else str(o or '').split(',')) if str(x).strip()])
         settings.save(settings_path, new)
+        voices.sync(new)  # the Mantella side reads the clear-voices choice from its own small file
         return ui_overrides._notify(gr, 'Saved. The next reply uses these settings.'), rules_table(rules_dir, new)
     with gr.Row():
-        gr.Button('Save settings', variant='primary', scale=0, min_width=160).click(
-            save, inputs=[use_filter, story, world, basic, memory_budget, lore_budget, off, examples, stranger_budget, trim, secret, kmode, updates, gates_box, recall, download, chatter, diary, intimacy, short_bios, hide_lip],
+        gr.Button('Save settings', variant='primary', scale=0, min_width=160, elem_id='lw-b-save-settings').click(
+            save, inputs=[use_filter, story, world, basic, memory_budget, lore_budget, off, examples, stranger_budget, trim, secret, kmode, updates, gates_box, recall, download, chatter, diary, intimacy, short_bios, hide_lip, levels, clear_voices],
             outputs=[saved, rules])
     gr.HTML('<hr style="margin:18px 0 0;border:none;border-top:1px solid rgba(128,128,128,.35)">')
     build_transfer(gr, config, settings_path)
+
+
+def _build_stranger_setting(gr, settings_path: str) -> None:
+    """Its own small section with its own Save button, so it never writes the other settings."""
+    now = lambda: settings.load(settings_path)
+    with gr.Accordion('Strangers and claims', open=False):
+        box = gr.Checkbox(value=lambda: now()['stranger_names'], label=SETTING_HELP['stranger_names'][0],
+                          info=SETTING_HELP['stranger_names'][1])
+        claim = gr.Checkbox(value=lambda: now()['claim_check'], label=SETTING_HELP['claim_check'][0],
+                            info=SETTING_HELP['claim_check'][1])
+        said = gr.Markdown('')
+
+        def save(value, check):
+            settings.save(settings_path, dict(now(), stranger_names=bool(value), claim_check=bool(check)))
+            return ui_overrides._notify(gr, 'Saved. Applies from the next talk.')
+        gr.Button('Save these', scale=0, min_width=140, elem_id='lw-b-save-strangers').click(save, inputs=[box, claim], outputs=[said])
 
 
 def build_transfer(gr, config=None, settings_path: str = settings.PATH) -> None:
@@ -660,6 +801,7 @@ def build_transfer(gr, config=None, settings_path: str = settings.PATH) -> None:
                             "(overrides, player, memory per save, settings). Import reads a zip, shows what is inside, "
                             "and copies only what you tick. Every file it would replace is backed up first. API keys "
                             "are never exported.", 'Move or back up your overrides, memories and settings.'))
+    gr.HTML(ui_help.button_tips(TRANSFER_BUTTON_TIPS))
     with gr.Accordion('Export', open=False):
         worlds = memory_ui.saves(paths.conversations)
         out_parts = gr.CheckboxGroup(choices=[names[p] for p in data_io.PARTS], value=[names[p] for p in data_io.PARTS[:4]], label='Include')
@@ -677,7 +819,7 @@ def build_transfer(gr, config=None, settings_path: str = settings.PATH) -> None:
                                       player_description=ui_overrides.player_description(config) if 'player' in chosen else None)
             return path, ui_overrides._notify(gr, f"Exported to {path}. Download it below, or find it there.")
         with gr.Row():
-            gr.Button('Export', scale=0, min_width=160).click(export, inputs=[out_parts, out_saves], outputs=[out_file, out_said], show_api=False)
+            gr.Button('Export', scale=0, min_width=160, elem_id='lw-b-export').click(export, inputs=[out_parts, out_saves], outputs=[out_file, out_said], show_api=False)
 
     with gr.Accordion('Import', open=False):
         in_file = gr.File(label='Living World export (.zip)', file_types=['.zip'], type='filepath')
@@ -717,7 +859,7 @@ def build_transfer(gr, config=None, settings_path: str = settings.PATH) -> None:
 
         in_file.change(inspect, inputs=[in_file], outputs=[in_parts, in_saves, in_said], show_api=False)
         with gr.Row():
-            gr.Button('Import', variant='primary', scale=0, min_width=160).click(
+            gr.Button('Import', variant='primary', scale=0, min_width=160, elem_id='lw-b-import').click(
                 do_import, inputs=[sure, in_file, in_parts, in_saves], outputs=[in_said], show_api=False,
                 js=ui_overrides._confirm_js('Import the ticked parts? This replaces the local files, also ones newer than the zip. Replaced files are backed up first.'))
 
@@ -732,10 +874,10 @@ def add_page(name: str, build) -> None:
     MODULE_PAGES[:] = [(n, b) for n, b in MODULE_PAGES if n != name] + [(name, build)]
 
 
-def _module_pages(gr) -> None:
+def _module_pages(gr, current=None) -> None:
     """The pages other modules added; one that fails to build says so on its own page and leaves the others alone."""
     for name, build in list(MODULE_PAGES):
-        with gr.Tab(name):
+        with _page(gr, name, current):
             try:
                 build(gr)
             except Exception as e:
@@ -750,42 +892,82 @@ def build_events(gr, settings_path: str = settings.PATH, config=None) -> None:
                           "commands) is on the NPCs page."))
     events_ui.build(gr, config=config)
     command_ui.build(gr, settings_path=settings_path)
-    memory_ui.build_save(gr)
+    with ui_mode.advanced(gr, 'Column'):  # deleting a whole save's memories: Advanced only
+        memory_ui.build_save(gr)
 
 
-def build_pages(gr, api, config, game_fn) -> None:
+def build_annoyances(gr, actions_dir: str = 'data/actions', extensions_dir: str = 'extensions') -> None:
+    """The Annoyances page; the modules installed are looked up on every page load."""
+    annoyances_ui.build_page(gr, lambda: set(installed_modules(actions_dir, extensions_dir)),
+                             {name for name, *_ in MODULES})
+
+
+def _mode_saver(settings_path: str):
+    """Keeps the Simple / Advanced choice in the Hub settings; writes only when it changed."""
+    def remember(mode):
+        values = settings.load(settings_path)
+        if values['ui_mode'] != mode:
+            settings.save(settings_path, dict(values, ui_mode=mode))
+    return remember
+
+
+@contextmanager
+def _page(gr, title: str, current):
+    """A page shown in both modes, tracked so a mode change keeps it open, with its Tutorial button at the top."""
+    tab = gr.Tab(title, id=title)
+    ui_mode.track(tab, title, current)
+    with tab:
+        tutorial.button(gr, title)
+        yield tab
+
+
+def build_pages(gr, api, config, game_fn, last_world_fn=lambda: None) -> None:
     """One Living World tab in Mantella's tab bar (Mantella exes with tabs of their own), with its pages inside.
     The pages sit in their own gr.Tabs, so nothing else placed in the tab can split them."""
     with gr.Tab('Living World'):
         gr.HTML(ui_help.danger_css())
-        with gr.Tabs(elem_classes=['lw-hub']):
-            with gr.Tab('Status'):
+        ui_mode.reset()
+        switch = ui_mode.build_switch(gr, saved=lambda: settings.load(settings.PATH)['ui_mode'])
+        current = gr.State(ui_mode.FIRST_PAGE)
+        with gr.Tabs(elem_classes=['lw-hub']) as tabs:
+            with _page(gr, 'Status', current):
                 build_status(gr, api, config=config)
-            with gr.Tab('NPCs'):
-                npc_page_ui.build(gr, config, game_fn)
-            with gr.Tab('Player'):
+            with _page(gr, 'NPCs', current):
+                npc_page_ui.build(gr, config, game_fn, last_world_fn=last_world_fn)
+            with _page(gr, 'Player', current):
                 ui_overrides.build_page(gr, config, game_fn)
-            with gr.Tab('Events'):
+            with _page(gr, 'Annoyances', current):
+                build_annoyances(gr)
+            with _page(gr, 'Events', current):
                 build_events(gr, config=config)
-            _module_pages(gr)
-            with gr.Tab('Settings'):
+            _module_pages(gr, current)
+            with _page(gr, 'Settings', current):
                 build_settings(gr, config)
+            with _page(gr, 'Help', current):
+                tutorial.build_help(gr)
+        ui_mode.wire(gr, switch, tabs, current, remember=_mode_saver(settings.PATH))
 
 
 def build(gr, api, actions_dir: str = 'data/actions', extensions_dir: str = 'extensions', rules_dir: str = 'data/prompt_rules',
-          settings_path: str = settings.PATH, game_fn=lambda: None) -> None:
-    """The same pages inside the one Living World tab an older Mantella exe makes (it has no player setting to show)."""
+          settings_path: str = settings.PATH, game_fn=lambda: None, last_world_fn=lambda: None) -> None:
+    """The same pages inside the one Living World tab an older Mantella exe makes (it has no player setting, so no Player
+    page)."""
     gr.HTML(ui_help.danger_css())
-    with gr.Tabs(elem_classes=['lw-hub']):
-        with gr.Tab('Status'):
+    ui_mode.reset()
+    switch = ui_mode.build_switch(gr, saved=lambda: settings.load(settings_path)['ui_mode'])
+    current = gr.State(ui_mode.FIRST_PAGE)
+    with gr.Tabs(elem_classes=['lw-hub']) as tabs:
+        with _page(gr, 'Status', current):
             build_status(gr, api, actions_dir, extensions_dir, settings_path)
-        with gr.Tab('NPCs'):
-            npc_page_ui.build(gr, None, game_fn)
-        with gr.Tab('Player'):
-            gr.HTML(ui_help.intro(*ui_overrides.CHARACTERS_INTRO))
-            ui_overrides.build_global(gr, game_fn)
-        with gr.Tab('Events'):
+        with _page(gr, 'NPCs', current):
+            npc_page_ui.build(gr, None, game_fn, last_world_fn=last_world_fn)
+        with _page(gr, 'Annoyances', current):
+            build_annoyances(gr, actions_dir, extensions_dir)
+        with _page(gr, 'Events', current):
             build_events(gr, settings_path)
-        _module_pages(gr)
-        with gr.Tab('Settings'):
+        _module_pages(gr, current)
+        with _page(gr, 'Settings', current):
             build_settings(gr, None, rules_dir, settings_path)
+        with _page(gr, 'Help', current):
+            tutorial.build_help(gr)
+    ui_mode.wire(gr, switch, tabs, current, remember=_mode_saver(settings_path))

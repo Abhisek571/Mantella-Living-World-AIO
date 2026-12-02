@@ -15,7 +15,7 @@ import time
 
 from . import (action_filter, archive, arcs, bio_evolve, bio_optimise, characters, command, contracts, embed, facts_history, lw_state, memory,
                memory_ui, npc_block, release, ui_help, ui_overrides)
-from . import mod_facts
+from . import awareness, fill_all, mod_facts, ui_mode
 
 logger = logging.getLogger('Mantella')
 
@@ -126,8 +126,9 @@ def player_name() -> str:
 
 
 class Ctx:
-    """One NPC on the page: who, their character row, their save's store (None without a save or a reference id) and
-    their live game values (the npc file the game wrote, read when first needed)."""
+    """One NPC on the page: who, their character row, their save's store (None without a save or a reference id), the
+    save's store for the sheet's talk rows (save_store: None without a save) and their live game values (the npc file
+    the game wrote, read when first needed)."""
 
     def __init__(self, conversations_dir, world, p: dict):
         self.p, self.world_id = p, world
@@ -135,6 +136,7 @@ class Ctx:
         self.row = character_row(p)
         self.race = self.row.get('race', '') or ''
         self.store = memory.MemoryStore(conversations_dir, world) if world and self.ref else None
+        self.save_store = memory.MemoryStore(conversations_dir, world) if world else None
         self._speaker = None
         self.player = player_name()
 
@@ -146,7 +148,12 @@ class Ctx:
         return self._speaker
 
     def entry(self) -> dict:
+        """The shared entry (every save), with the shipped defaults."""
         return characters.entry_for(self.name, self.race, CHARS) or {}
+
+    def sheet_entry(self) -> dict:
+        """The sheet as the picked save sees it: the shared entry with that save's talk rows (characters.entry_for_save)."""
+        return characters.entry_for_save(self.name, self.race, getattr(self, 'save_store', None), CHARS) or {}
 
 
 def context(conversations_dir, world, label) -> Ctx | None:
@@ -225,7 +232,7 @@ def badge(row: dict, running=None) -> str:
     if ui_overrides.bio_state(row) == 'no bio' and not ui_overrides._own_bio(row, _overrides()):
         return ui_overrides._state_html(('pending', "No bio yet: Mantella only knows their name (Living World gives them "
                                                     "a short basic bio from their race, job and home). Paste their "
-                                                    "Nexus page or a few notes below, then Write bio with AI."))
+                                                    "Nexus page or a few notes below, then Fill everything."))
     level, text = ui_overrides.override_state(row, _overrides(), running_bio=running, presets_path=_presets())
     return ui_overrides._state_html((level, text if level != 'none' else "Using Mantella's default bio. Edit it below "
                                                                          "to make your own."))
@@ -246,11 +253,13 @@ def personality_view(ctx: Ctx, running=None) -> dict:
             'badge': badge(row, running), 'ai_btn': upd(value='Optimize with AI' if has_default else 'Write bio with AI')}
 
 
-def save_personality(ctx: Ctx, bio: str, voice: str) -> str:
-    """Writes your override file (only the fields that differ from what Mantella has now)."""
+def save_personality(ctx: Ctx, bio: str, voice: str, race: str = '', gender: str = '') -> str:
+    """Writes your override file (only the fields that differ from what Mantella has now). race and gender are kept
+    only for an NPC Mantella has none for (Fill everything on a mod NPC)."""
     if not _norm(bio):
         return 'The bio is empty; nothing saved.'
-    path = ui_overrides.save_override(_overrides(), ctx.row, {'bio': bio, 'voice_model': voice or ''}, CSV or ui_overrides.DEFAULT_CSV)
+    path = ui_overrides.save_override(_overrides(), ctx.row, {'bio': bio, 'voice_model': voice or ''}, CSV or ui_overrides.DEFAULT_CSV,
+                                      race=race, gender=gender)
     if not path:
         return 'Nothing changed.'
     return f"Saved {os.path.basename(path)}. Press Apply now to use it from the next conversation."
@@ -349,13 +358,129 @@ def new_npc(name: str, race: str, bio: str, voice: str = '') -> str:
     return '' if path else 'Nothing was saved.'
 
 
+# --- 2b. fill everything (one request drafts every section) ---------------------------------------------------------------
+
+KNOWS_PREFIX = 'Knows about: '  # "knows about" lines are kept as Background custom lines (the Knows about section only
+# holds events from the world log)
+FILL_KEYS = ('fl_use_bio', 'fl_bio', 'fl_assumed', 'fl_use_bg', 'fl_race', 'fl_sex', 'fl_role', 'fl_religion', 'fl_values',
+             'fl_use_facts', 'fl_facts', 'fl_use_knows', 'fl_knows', 'fl_use_voice', 'fl_voice', 'fl_use_levels',
+             'fl_template', 'fl_levels')
+FILL_INPUTS = tuple(k for k in FILL_KEYS if k != 'fl_assumed')  # fill_ticked's arguments, in order
+
+
+def _voices() -> list[str]:
+    return ui_overrides.known_voices(CSV or ui_overrides.DEFAULT_CSV)
+
+
+def fill_check(ctx: Ctx, ask, pasted: str) -> tuple[str, bool, str]:
+    """(message, ready to send, size note): what Fill everything would send, before anything is sent."""
+    if ask is None:
+        return 'This needs a newer Mantella - Direct AI Connect.', False, ''
+    default = ui_overrides.default_bio(ctx.row, CSV or ui_overrides.DEFAULT_CSV)
+    if not _norm(pasted) and not default:
+        return 'Paste their Nexus page or write a few notes in the bio box first.', False, ''
+    system, text = fill_all.build_request(ctx.name, default, pasted, _voices())
+    note = fill_all.size_note(fill_all.request_tokens(system, text), len((pasted or '').strip()) > fill_all.MAX_INPUT_CHARS)
+    return 'Check the size below, then press Send.', True, note
+
+
+def fill_run(ctx: Ctx, ask, pasted: str) -> tuple[dict | None, str]:
+    """(draft or None, message): the one request. Nothing is saved."""
+    if ask is None:
+        return None, 'This needs a newer Mantella - Direct AI Connect.'
+    default = ui_overrides.default_bio(ctx.row, CSV or ui_overrides.DEFAULT_CSV)
+    return fill_all.ask_fill(ask, ctx.name, default, pasted, _voices())
+
+
+def fill_view(draft: dict) -> dict:
+    """The draft panel's fields by FILL_KEYS; a section with something in it starts ticked."""
+    bg, levels = draft.get('background') or {}, draft.get('knowledge')
+    assumed = draft.get('assumed') or ''
+    return {'fl_use_bio': bool(draft.get('bio')), 'fl_bio': draft.get('bio') or '',
+            'fl_assumed': f"Assumed (not in what you gave): {assumed}" if assumed else '',
+            'fl_use_bg': any(bg.values()), 'fl_race': bg.get('race', ''), 'fl_sex': bg.get('sex', ''),
+            'fl_role': bg.get('role', ''), 'fl_religion': bg.get('religion', ''), 'fl_values': bg.get('values', ''),
+            'fl_use_facts': bool(draft.get('facts')), 'fl_facts': '\n'.join(draft.get('facts') or []),
+            'fl_use_knows': bool(draft.get('knows')), 'fl_knows': '\n'.join(draft.get('knows') or []),
+            'fl_use_voice': bool(draft.get('voice')), 'fl_voice': draft.get('voice') or None,
+            'fl_use_levels': bool(levels), 'fl_template': (levels or {}).get('template') or None,
+            'fl_levels': fill_all.levels_text(levels)}
+
+
+def fill_ticked(use_bio, bio, use_bg, race, sex, role, religion, values, use_facts, facts, use_knows, knows, use_voice,
+                voice, use_levels, template, levels) -> dict:
+    """The draft panel's values as {section: value}, only for ticked sections that hold something."""
+    background = {'race': _norm(race), 'sex': _norm(sex), 'role': _norm(role), 'religion': _norm(religion),
+                  'values': _norm(values)}
+    lines = lambda text: [_norm(l) for l in str(text or '').splitlines() if _norm(l)]
+    found = {'bio': (use_bio, str(bio or '').strip()),
+             'background': (use_bg, background if any(background.values()) else None),
+             'facts': (use_facts, lines(facts)), 'knows': (use_knows, lines(knows)), 'voice': (use_voice, _norm(voice)),
+             'knowledge': (use_levels, fill_all.levels_from_text(levels, _norm(template)) if _norm(levels) or _norm(template) else None)}
+    return {section: value for section, (ticked, value) in found.items() if ticked and value}
+
+
+def _fill_personality(ctx: Ctx, ticked: dict) -> str:
+    if 'bio' not in ticked and 'voice' not in ticked:
+        return ''
+    bio = ticked.get('bio') or ctx.row.get('bio', '') or ''
+    voice = ticked.get('voice') or ctx.row.get('voice_model', '') or ''
+    background = ticked.get('background') or {}  # the closest Skyrim race when the page did not say
+    said = save_personality(ctx, bio, voice, background.get('race', ''), background.get('sex', ''))
+    ctx.row = character_row(ctx.p)  # the views after this read the saved override
+    return said
+
+
+def _fill_background(ctx: Ctx, ticked: dict) -> str:
+    """Background fields, plus facts (when there is no save to date them in) and knows-about lines as custom lines."""
+    extra = [KNOWS_PREFIX + line for line in ticked.get('knows', [])]
+    if ctx.store is None:
+        extra = list(ticked.get('facts', [])) + extra
+    if 'background' not in ticked and not extra:
+        return ''
+    now = background_view(ctx)
+    fields = ticked.get('background') or {}
+    pick = lambda key: fields.get(key) or now['b_' + key]
+    custom = characters.custom_lines(now['b_custom'])
+    custom += [line for line in extra if line not in custom]
+    return save_background(ctx, pick('race'), pick('sex'), pick('role'), now['b_role_pin'], pick('religion'),
+                           pick('values'), now['b_stances'], '\n'.join(custom),
+                           [now['flag_' + k] for k in characters.FLAG_KEYS])
+
+
+def _fill_facts(ctx: Ctx, ticked: dict) -> str:
+    """Facts as dated custom lines in this save's history (add_fact also writes them to the Background)."""
+    if 'facts' not in ticked or ctx.store is None:
+        return ''
+    added = sum(1 for line in ticked['facts'] if add_fact(ctx, 'Custom line', line).startswith('Added'))
+    return f"{added} fact line(s) added."
+
+
+def _fill_knowledge(ctx: Ctx, ticked: dict) -> str:
+    if 'knowledge' not in ticked:
+        return ''
+    awareness.save(awareness_key(ctx), ticked['knowledge'], 'user')
+    return 'Knowledge levels saved.'
+
+
+FILL_STEPS = (_fill_personality, _fill_background, _fill_facts, _fill_knowledge)
+
+
+def save_fill(ctx: Ctx, ticked: dict) -> str:
+    """Saves the ticked sections of a draft through each section's own save function."""
+    if not ticked:
+        return 'Nothing is ticked; nothing saved.'
+    said = [text for text in (step(ctx, ticked) for step in FILL_STEPS) if text]
+    return ' '.join(said) or 'Nothing changed.'
+
+
 # --- 3. background ---------------------------------------------------------------------------------------------------------
 
 GAME_LABELS = dict(characters.LIVE)
 
 
 def background_view(ctx: Ctx) -> dict:
-    entry, npc = ctx.entry(), ctx.speaker
+    entry, npc = ctx.sheet_entry(), ctx.speaker  # the sheet as the picked save sees it (its talk rows included)
     locked, pinned = entry.get('locked') or {}, entry.get('pinned') or {}
     live = characters.live_values(npc, ctx.player)
     race = locked.get('race') or str(npc.get('race') or ctx.race or '').strip()
@@ -391,16 +516,200 @@ def background_view(ctx: Ctx) -> dict:
            'b_mismatch': ui_help.red_lines(mismatch_lines(_mismatches(ctx), ('custom', 'belief')))}
     for k in characters.FLAG_KEYS:
         out['flag_' + k] = bool((entry.get('flags') or {}).get(k))
+    out.update(sheet_view(ctx, entry, npc, world))
     return out
 
 
-def save_background(ctx: Ctx, race, sex, role, role_pin, religion, values, stances, custom, flags) -> str:
-    """Saves race and sex (locked), role, religion, values, feelings toward groups, custom lines and flags. Beliefs typed
-    over a game-owned fact are kept (they are added and ended in Facts history)."""
+# --- 3a. the character sheet rows (inside Background) ------------------------------------------------------------------
+
+# sheet slots with their own edit box here (religion and values use the Background's boxes above them)
+SHEET_BOXES = (('war_side', 'Side in the war'), ('likes', 'Likes'), ('dislikes', 'Dislikes'),
+               ('met', 'How they met you'), ('wrong', 'Worst wrong done to them'),
+               ('family', 'Family (one relative per line)'), ('partner_talk', 'Partner (what a talk said)'),
+               ('standing_talk', 'Standing (what a talk said)'))
+SHEET_TITLES = {'identity': 'Identity', 'beliefs': 'Beliefs', 'preferences': 'Preferences', 'player ties': 'With you',
+                'family': 'Family', 'life': 'Life', 'knowledge': 'Knowledge', 'custom': 'Your lines'}
+SHEET_FROM = {'game': 'the game', 'memory': 'memory', 'you': 'you', 'talk': 'a talk', '': 'mod default'}
+SHEET_HELP = ("Everything sent about them, by group, and who set each line: the game (read-only), memory, you, a talk, "
+              "a mod default, or the module that keeps it (read-only). A talk can change a line; was: shows what it said before. "
+              "What talks change stays with the save picked above; what you type and lock applies to every save, and a line you "
+              "type wins over older talk changes. Lock keeps a line as it "
+              "is: talks never change it, you still can. A default you leave as it is stays a default. In a group talk each NPC "
+              "may get fewer module lines than this page lists.")
+THIS_SAVE = "from this save's talks"
+NO_SAVE_NOTE = '<div class="lw-sheet-note">No save picked yet: this is the sheet shared by every save.</div>'
+
+
+def _sheet_row_html(row: dict) -> str:
+    """One row: label, value, who set it, locked, and what a change replaced. Every text is escaped."""
+    value = html.escape(row['value']).replace('\n', '; ')
+    origin = THIS_SAVE if row.get('this_save') else SHEET_FROM.get(row['source'], row['source'])  # else a module's name
+    note = origin + (' · locked' if row['locked'] else '') + (f" · {row['not_sent']}" if row.get('not_sent') else '')
+    was = f'<div class="lw-sheet-was">was: {html.escape(row["was"])}</div>' if row['was'] else ''
+    return (f'<div class="lw-sheet-row"><b>{html.escape(row["label"])}:</b> {value} '
+            f'<span style="opacity:.7">({html.escape(note)})</span>{was}</div>')
+
+
+def sheet_rows_html(rows: list[dict]) -> str:
+    """The sheet rows that hold a value, under their group titles, in the order sent."""
+    shown = [row for row in rows if row['value']]
+    parts = []
+    for group in characters.SHEET_GROUP_NAMES:
+        lines = [_sheet_row_html(row) for row in shown if row['group'] == group]
+        if lines:
+            parts.append(f'<div class="lw-sheet-group"><b>{html.escape(SHEET_TITLES[group])}</b>{"".join(lines)}</div>')
+    return ''.join(parts) or '<div>Nothing on the sheet yet.</div>'
+
+
+def sheet_view(ctx: Ctx, entry: dict, npc: dict, world) -> dict:
+    """The sheet rows, the age, each edit box (what the entry holds, never the game's or memory's value, so saving
+    unchanged changes nothing) and each Lock tick."""
+    memory_dict = characters._memory_of(getattr(ctx, 'store', None), npc)
+    rows = characters.sheet_rows(entry, npc, ctx.player, memory_dict, world)
+    locks = entry.get('locks') or []
+    note = '' if getattr(ctx, 'save_store', None) is not None else NO_SAVE_NOTE
+    out = {'b_age': (entry.get('locked') or {}).get('age_group', ''), 'sh_rows': note + sheet_rows_html(rows)}
+    out.update({'sh_' + slot: characters.slot_value(entry, slot) for slot, _ in SHEET_BOXES})
+    out.update({'sh_lock_' + slot: slot in locks for slot in characters.SHEET_SLOTS})
+    # what each box showed when the page was loaded: Save keeps only the boxes changed since (a talk may write meanwhile)
+    out['sh_shown'] = dict({slot: out['sh_' + slot] for slot, _ in SHEET_BOXES},
+                           religion=entry.get('religion', ''), values=entry.get('values', ''))
+    return out
+
+
+def sheet_fields(values) -> dict:
+    """The page's sheet inputs (age, the SHEET_BOXES boxes, a Lock tick per sheet slot, then what the boxes showed
+    when loaded, in that order) as {'age_group', 'slots', 'locks', 'shown'} for save_background."""
+    values = list(values)
+    boxes = values[1:1 + len(SHEET_BOXES)]
+    ticks_end = 1 + len(SHEET_BOXES) + len(characters.SHEET_SLOTS)
+    ticks = values[1 + len(SHEET_BOXES):ticks_end]
+    shown = values[ticks_end] if len(values) > ticks_end and isinstance(values[ticks_end], dict) else None
+    return {'age_group': values[0] if values else '',
+            'slots': {slot: box for (slot, _), box in zip(SHEET_BOXES, boxes)},
+            'locks': {slot: bool(tick) for slot, tick in zip(characters.SHEET_SLOTS, ticks)},
+            'shown': shown}
+
+
+SHEET_KEYS = (['b_age', 'sh_rows'] + ['sh_' + slot for slot, _ in SHEET_BOXES]
+              + ['sh_lock_' + slot for slot in characters.SHEET_SLOTS] + ['sh_shown'])  # the view keys the sheet adds to Background
+LOCK_INFO = {'religion': 'Religion: a talk never changes it.', 'values': 'Cares about: a talk never changes it.'}
+
+
+def sheet_section(gr, c: dict) -> list:
+    """The character sheet inside Background: a Lock tick for religion and values (their boxes are above), the rows,
+    then an edit box and a Lock tick per other sheet slot. Fills c; returns save_background's sheet inputs in
+    sheet_fields order (the Age dropdown, which sits with race and sex, comes first)."""
+    with gr.Row():
+        for slot, scale in (('religion', 1), ('values', 2)):
+            c['sh_lock_' + slot] = gr.Checkbox(label='Lock', info=LOCK_INFO[slot], value=False, scale=scale)
+    gr.HTML(ui_help.label('Character sheet', SHEET_HELP))
+    c['sh_rows'] = gr.HTML('', elem_classes=['lw-sheet-rows'])
+    for slot, label in SHEET_BOXES:
+        with gr.Row():
+            c['sh_' + slot] = gr.Textbox(label=label, lines=3 if slot == 'family' else 1, scale=4,
+                                         elem_classes=['lw-sheet-box'])
+            c['sh_lock_' + slot] = gr.Checkbox(label='Lock', value=False, scale=0, min_width=100)
+    c['sh_shown'] = gr.State({})  # what the boxes showed when the NPC was loaded (sheet_view)
+    return ([c['b_age']] + [c['sh_' + slot] for slot, _ in SHEET_BOXES] + [c['sh_lock_' + s] for s in characters.SHEET_SLOTS]
+            + [c['sh_shown']])
+
+
+def _locked_facts(entry: dict, race, sex, sheet: dict | None) -> dict:
+    """Race, sex and age as kept: the age from the sheet's dropdown, else the one the entry already holds."""
+    age = sheet['age_group'] if sheet is not None and 'age_group' in sheet else (entry.get('locked') or {}).get('age_group', '')
+    pairs = (('race', _norm(race)), ('sex', _norm(sex)), ('age_group', _norm(age).lower()))
+    return {k: v for k, v in pairs if v}
+
+
+def _kept_talk_stances(old: dict, new: dict) -> list[str]:
+    """The talk-set stances still as the talk set them; one the user changed is the user's now."""
+    stances = old.get('stances') or {}
+    return [f for f in old.get('talk_stances') or [] if f in new and new[f] == stances.get(f)]
+
+
+def _still_default(shown: dict, slot: str, value) -> bool:
+    """True when the page showed a shipped default for this slot and the user left it as it was."""
+    return ((shown.get('source') or {}).get(slot) == 'default'
+            and characters.slot_text(slot, value) == characters.slot_value(shown, slot))
+
+
+def _box_unchanged(boxes: dict | None, slot: str, value) -> bool:
+    """True when the page's box still holds what it showed when loaded (boxes: sheet_fields' 'shown'; None: unknown)."""
+    if not isinstance(boxes, dict) or slot not in boxes:
+        return False
+    return characters.slot_text(slot, value if isinstance(value, str) else '') == \
+        characters.slot_text(slot, boxes[slot] if isinstance(boxes[slot], str) else '')
+
+
+def _type_slot(entry: dict, slot: str, value, at: str) -> None:
+    """One box the user changed into the shared entry as theirs, typed at at. A value the shared entry already holds
+    (the page showed this save's talk row over it) is stamped as typed now, so it wins over that older row."""
+    text = value if isinstance(value, str) else ''
+    if not characters.set_slot(entry, slot, text, 'you', at) and text.strip() \
+            and characters.slot_text(slot, text) == characters.slot_value(entry, slot):
+        characters.stamp_typed(entry, slot, at)
+
+
+def _still_from_save(merged: dict | None, slot: str, value) -> bool:
+    """True when the page showed this save's talk row for this slot and the value is still that row's."""
+    if not merged or slot not in (merged.get('save_talk') or []):
+        return False
+    return characters.slot_text(slot, value if isinstance(value, str) else '') == characters.slot_value(merged, slot)
+
+
+def _keep_locked_talk(entry: dict, merged: dict, locks: dict, boxes: dict | None, at: str) -> None:
+    """A slot newly locked while it showed this save's talk row (box left as shown) keeps that value: it is copied into
+    the shared entry as the user's choice, typed at at, since a locked slot always shows the shared value."""
+    for slot in merged.get('save_talk') or []:
+        value = characters.slot_value(merged, slot)
+        if locks.get(slot) and slot not in (entry.get('locks') or []) and value \
+                and (boxes is None or _box_unchanged(boxes, slot, value)):
+            _type_slot(entry, slot, value, at)
+
+
+def _apply_sheet(entry: dict, shown: dict, typed: dict, locks: dict | None, boxes: dict | None = None,
+                 merged: dict | None = None, at: str | None = None) -> list[str]:
+    """Typed sheet slots into entry (changed in place) through set_slot as the user's, typed at at (else now): an
+    unchanged value keeps who set it, a default left as it is is not saved, and a box left as the page showed it (boxes)
+    is not saved either, so a value a talk wrote after the page was loaded stays. The user's own edit goes in even on a
+    locked slot (a lock only stops talks). locks: {slot: ticked}; None keeps the entry's locks. merged: the sheet as the
+    page showed it (the save's talk rows over the shared entry), for a newly locked talk row (_keep_locked_talk).
+    Returns the slots the user blanked (the caller clears their talk rows in the picked save)."""
+    at = at or characters.utc_now()
+    kept = list(entry.get('locks') or [])
+    entry['locks'] = []
+    blanked = []
+    for slot, value in typed.items():
+        if slot in characters.SHEET_SLOTS and not _still_default(shown, slot, value) and not _box_unchanged(boxes, slot, value) \
+                and not _still_from_save(merged, slot, value):
+            _type_slot(entry, slot, value, at)
+            blanked += [] if characters.slot_text(slot, value if isinstance(value, str) else '') else [slot]
+    if locks is not None and merged:
+        entry['locks'] = kept
+        _keep_locked_talk(entry, merged, locks, boxes, at)
+        entry['locks'] = []
+    entry['locks'] = kept if locks is None else [slot for slot in characters.SHEET_SLOTS if locks.get(slot)]
+    return blanked
+
+
+def _shared_stances(new: dict, merged: dict) -> dict:
+    """The stances to keep in the shared entry from the table: one this save's talks set and left as it was stays
+    this save's (it is not made yours)."""
+    from_save = merged.get('save_stances') or {}
+    return {f: s for f, s in new.items() if from_save.get(f) != s}
+
+
+def save_background(ctx: Ctx, race, sex, role, role_pin, religion, values, stances, custom, flags, sheet=None) -> str:
+    """Saves race, sex and age (locked), role, religion, values, the character sheet, feelings toward groups, custom
+    lines and flags. Beliefs typed over a game-owned fact are kept (they are added and ended in Facts history).
+    sheet: {'age_group', 'slots', 'locks'} from the sheet rows (sheet_fields); None (Fill everything) keeps them."""
     npc, world = ctx.speaker, lw_state.load_world()
-    existing = characters.entry_for(ctx.name, ctx.race, CHARS)
-    entry = dict(existing or {})
-    entry['locked'] = {k: v for k, v in (('race', _norm(race)), ('sex', _norm(sex))) if v}
+    shown = characters.entry_for(ctx.name, ctx.race, CHARS)  # the shared entry, shipped defaults included
+    merged = ctx.sheet_entry()  # what the page showed: the picked save's talk rows over it
+    existing = shown if characters.is_user_entry(shown) else None  # shipped defaults only: no entry of the user's yet
+    entry = characters.clean(existing) if existing else {}  # without the shipped defaults; the fields below are kept
+    entry['locked'] = _locked_facts(entry, race, sex, sheet)
     pinned = dict(entry.get('pinned') or {})
     live_role = characters.live_values(npc, ctx.player).get('role', '')
     if _norm(role) and (role_pin or _norm(role) != _norm(live_role)):
@@ -409,15 +718,21 @@ def save_background(ctx: Ctx, race, sex, role, role_pin, religion, values, stanc
         pinned.pop('role', None)
     entry['pinned'] = pinned
     members = characters.members_for(entry, npc)
-    entry['stances'] = characters.pinned_stances(_rows(stances), characters.auto_stances(members, npc, world))
+    new_stances = _shared_stances(characters.pinned_stances(_rows(stances), characters.auto_stances(members, npc, world)), merged)
+    entry['talk_stances'] = _kept_talk_stances(entry, new_stances)
+    entry['stances'] = new_stances
     entry['custom'] = custom or ''
-    entry['religion'], entry['values'] = _norm(religion), _norm(values)
+    typed = dict((sheet or {}).get('slots') or {}, religion=_norm(religion), values=_norm(values))
+    blanked = _apply_sheet(entry, shown or {}, typed, (sheet or {}).get('locks') if sheet is not None else None,
+                           (sheet or {}).get('shown'), merged)
+    cleared = characters.clear_talk_slots(ctx.name, ctx.race, getattr(ctx, 'save_store', None),
+                                          [slot for slot in blanked if slot in (merged.get('save_talk') or [])], CHARS)
     entry['flags'] = {k: True for k, on in zip(characters.FLAG_KEYS, flags or []) if on}
     if existing is None:  # opening an NPC and saving changes nothing must not make an entry of the game's race and sex
         same = {k: v for k, v in entry['locked'].items() if v.lower() != str(npc.get(k) or '').strip().lower()}
         if characters.is_empty(dict(entry, locked=same)):
             return 'Nothing to save: everything matches the game.'
-    if not characters.save_entry(ctx.name, ctx.race, entry, CHARS):
+    if not characters.save_entry(ctx.name, ctx.race, entry, CHARS) and not cleared:
         return 'Nothing changed.'
     return f"Saved {ctx.name}'s Background. Used from the next reply."
 
@@ -425,12 +740,55 @@ def save_background(ctx: Ctx, race, sex, role, role_pin, religion, values, stanc
 def reset_background(ctx: Ctx) -> str:
     """Back to the game's values: race, sex, role, religion, values, feelings and custom lines go; flags stay."""
     existing = characters.entry_for(ctx.name, ctx.race, CHARS)
-    if not existing:
+    if not characters.is_user_entry(existing):
         return f"{ctx.name} has no Background of your own to reset."
     flags = dict(existing.get('flags') or {})
     if not characters.save_entry(ctx.name, ctx.race, {'flags': flags}, CHARS) and flags:
         return 'Nothing changed.'
     return f"{ctx.name}'s Background is back to the game's values (flags kept). Used from the next reply."
+
+
+# --- 3b. what they know (awareness levels) ----------------------------------------------------------------------------------
+
+LEVEL_KEYS = tuple(('areas', k) for k in awareness.AREAS) + tuple(('topics', k) for k in awareness.TOPICS)
+AW_KEYS = ('aw_template', 'aw_source') + tuple('aw_' + k for _, k in LEVEL_KEYS)
+AW_SOURCES = {'user': 'Set by you.', 'auto': 'Set by itself from who they are. Change it and save to keep your own.'}
+
+
+def awareness_key(ctx: Ctx) -> str:
+    """The same key as their presets: name and race from their character row (same in every save)."""
+    return ui_overrides.npc_key(ctx.row)
+
+
+def levels_view(levels: dict | None) -> dict:
+    """The sliders by AW_KEYS from {'areas', 'topics'}; a level not given stays in the middle."""
+    levels = levels or {}
+    return {'aw_' + k: (levels.get(group) or {}).get(k, fill_all.MIDDLE_LEVEL) for group, k in LEVEL_KEYS}
+
+
+def awareness_view(ctx: Ctx) -> dict:
+    found = awareness.get(awareness_key(ctx))
+    if not found:
+        return {'aw_template': None, 'aw_source': 'Not rated yet. Pick a template or set the sliders, then save.',
+                **levels_view(None)}
+    return {'aw_template': found.get('template') or None, 'aw_source': AW_SOURCES.get(found.get('source'), ''),
+            **levels_view(found)}
+
+
+def template_levels(choice: str) -> dict:
+    """The sliders for a picked template (empty when it is not one)."""
+    template = awareness.TEMPLATES.get(choice)
+    return levels_view(template) if template else {}
+
+
+def save_awareness(ctx: Ctx, template: str, *levels) -> str:
+    if len(levels) != len(LEVEL_KEYS):
+        return 'Nothing saved: the levels did not arrive.'
+    found = fill_all.knowledge({'template': template or '',
+                                'areas': {k: v for (group, k), v in zip(LEVEL_KEYS, levels) if group == 'areas'},
+                                'topics': {k: v for (group, k), v in zip(LEVEL_KEYS, levels) if group == 'topics'}})
+    awareness.save(awareness_key(ctx), found, 'user')
+    return f"Saved what {ctx.name} knows. Used from the next reply."
 
 
 # --- 4. now ----------------------------------------------------------------------------------------------------------------
@@ -1164,15 +1522,71 @@ def knows_section(gr) -> dict:
         out['k_pick'] = gr.Dropdown(choices=[], value=None, label='Event they know', interactive=True, filterable=True)
         out['k_who'] = gr.Markdown('')
         with gr.Row():
-            out['k_who_btn'] = gr.Button('Who else knows', scale=0, min_width=150)
+            out['k_who_btn'] = gr.Button('Who else knows', scale=0, min_width=150, elem_id='lw-b-knows-who')
             out['k_forget_btn'] = gr.Button('Make them forget it', size='sm', variant='stop', elem_classes=['lw-danger'],
-                                            scale=0, min_width=180)
+                                            scale=0, min_width=180, elem_id='lw-b-knows-forget')
         with gr.Row():
             out['k_tell_pick'] = gr.Dropdown(choices=[], value=None, label='Tell them (an event from the world log)',
                                              interactive=True, filterable=True, scale=3)
             out['k_told_by'] = gr.Textbox(label='Told by (optional)', scale=1)
-        out['k_tell_btn'] = gr.Button('Tell them', scale=0, min_width=130)
+        out['k_tell_btn'] = gr.Button('Tell them', scale=0, min_width=130, elem_id='lw-b-knows-tell')
         out['k_said'] = gr.Markdown('')
+    return out
+
+
+def fill_section(gr) -> dict:
+    """The Fill everything draft: one "use this" tick and editable text per section, then Save ticked."""
+    out = {}
+    gr.HTML(ui_help.about('A draft for every section. Untick what you do not want, edit the rest, then Save ticked.',
+                          'Facts are added to their facts history when this save knows them, else to their Background '
+                          'custom lines. "Knows about" lines go to the Background custom lines.'))
+    out['fl_use_bio'] = gr.Checkbox(label='Use this bio', value=True)
+    out['fl_bio'] = gr.Textbox(show_label=False, lines=8, interactive=True, autoscroll=False)
+    out['fl_assumed'] = gr.Markdown('')
+    out['fl_use_bg'] = gr.Checkbox(label='Use this Background', value=True)
+    with gr.Row():
+        out['fl_race'] = gr.Textbox(label='Race', scale=1)
+        out['fl_sex'] = gr.Dropdown(choices=['', 'male', 'female'], value='', label='Sex', allow_custom_value=True, scale=1)
+        out['fl_role'] = gr.Textbox(label='Role', scale=2)
+    with gr.Row():
+        out['fl_religion'] = gr.Textbox(label='Religion', scale=1)
+        out['fl_values'] = gr.Textbox(label='Cares about and will not do', scale=2)
+    out['fl_use_facts'] = gr.Checkbox(label='Use these facts', value=True)
+    out['fl_facts'] = gr.Textbox(label='Facts (one per line)', lines=3)
+    out['fl_use_knows'] = gr.Checkbox(label='Use these "knows about" lines', value=True)
+    out['fl_knows'] = gr.Textbox(label='Knows about (one per line)', lines=3)
+    out['fl_use_voice'] = gr.Checkbox(label='Use this voice', value=True)
+    out['fl_voice'] = gr.Dropdown(choices=_voices(), value=None, label='Voice model', filterable=True)
+    out['fl_use_levels'] = gr.Checkbox(label='Use these knowledge levels', value=True)
+    with gr.Row():
+        out['fl_template'] = gr.Dropdown(choices=list(awareness.TEMPLATES), value=None, label='Like a', scale=1)
+        out['fl_levels'] = gr.Textbox(label='What they know, 1 to 5', scale=3)
+    with gr.Row():
+        out['fl_save'] = gr.Button('Save ticked', variant='primary', scale=0, min_width=140, elem_id='lw-b-fill-save')
+        out['fl_close'] = gr.Button('Discard draft', scale=0, min_width=140, elem_id='lw-b-fill-discard')
+    return out
+
+
+def awareness_section(gr) -> dict:
+    """What they know (1-5): a template and one slider per area and topic (Advanced only)."""
+    out = {}
+    with ui_mode.advanced(gr, 'Accordion', 'What they know (1-5)', open=False):
+        gr.HTML(ui_help.about('How much they know, from 1 (nothing) to 5 (expert). Same in every save.',
+                              'Set sliders from template moves every slider at once; change any of them, then save. Areas are how far '
+                              'their knowledge reaches; topics are what they know about.'))
+        out['aw_source'] = gr.Markdown('')
+        with gr.Row(elem_classes=['lw-inline']):
+            out['aw_template'] = gr.Dropdown(choices=list(awareness.TEMPLATES), value=None, label='Template',
+                                             interactive=True, scale=3)
+            out['aw_use_template'] = gr.Button('Set sliders from template', scale=0, min_width=200, elem_id='lw-b-aw-template')
+        with gr.Row():
+            for k in awareness.AREAS:
+                out['aw_' + k] = gr.Slider(minimum=1, maximum=5, step=1, value=fill_all.MIDDLE_LEVEL, label=k.capitalize())
+        with gr.Row():
+            for k in awareness.TOPICS:
+                out['aw_' + k] = gr.Slider(minimum=1, maximum=5, step=1, value=fill_all.MIDDLE_LEVEL, label=k.capitalize())
+        out['aw_save'] = gr.Button('Save knowledge levels', variant='primary', scale=0, min_width=200, elem_id='lw-b-aw-save')
+        out['aw_said'] = gr.Markdown('')
     return out
 
 
@@ -1234,12 +1648,13 @@ def summary_html(ctx: Ctx) -> str:
 
 def load_view(ctx: Ctx | None, running=None) -> dict:
     """Every section of one NPC (all empty, and the editor hidden, without one)."""
+    closed = {'fill_panel': upd(visible=False), 'fill_ask': upd(visible=False)}  # a draft belongs to the NPC it was made for
     if ctx is None:
-        return {'editor': upd(visible=False), 'saved_part': upd(visible=False), 'no_ref': '', 'summary': ''}
+        return {'editor': upd(visible=False), 'saved_part': upd(visible=False), 'no_ref': '', 'summary': '', **closed}
     out = {'editor': upd(visible=True), 'saved_part': upd(visible=ctx.store is not None),
-           'no_ref': NO_REF_NOTE if ctx.store is None else '', 'summary': summary_html(ctx)}
+           'no_ref': NO_REF_NOTE if ctx.store is None else '', 'summary': summary_html(ctx), **closed}
     for view in (preview_view, lambda c: personality_view(c, running), short_bio_view, background_view, now_view, facts_view,
-                 memories_view, commands_view, knows_view):
+                 memories_view, commands_view, knows_view, awareness_view):
         try:
             out.update(view(ctx))
         except Exception as e:
@@ -1259,28 +1674,121 @@ SECTION_ABOUT = {
     'knows': 'World events they have heard of, and how.',
 }
 
+# hover text of the NPC page's buttons (ui_help.button_tips), by elem_id
+BUTTON_TIPS = {
+    'lw-b-save-bio': "Saves the bio in the box as your override for this NPC. Used from their next conversation.",
+    'lw-b-apply': "Loads your saved bios into the running Mantella now, instead of at its next start.",
+    'lw-b-optimize': "Rewrites only the bio: tidies your text or rough notes into a clean bio. You see the proposal "
+                     "first; nothing is saved until you press Use this bio, then Save bio.",
+    'lw-b-fill': "Paste a mod page or notes in the bio box first. Drafts every section at once: bio, voice, "
+                 "Background, facts and what they know. Shows the size of the request before sending; you tick what "
+                 "to keep before anything is saved.",
+    'lw-b-use-bio': "Puts the AI proposal in the bio box. Press Save bio to keep it.",
+    'lw-b-save-version': "Keeps the bio in the box as a named version of this NPC. The Version list switches between "
+                         "versions.",
+    'lw-b-del-version': "Deletes the version picked in the Version list.",
+    'lw-b-reset-bio': "Removes your bio for this NPC; Mantella's own bio is used again.",
+    'lw-b-save-bg': "Saves race, sex, age, role, religion, values, the character sheet with its locks, custom lines and "
+                    "flags for this NPC.",
+    'lw-b-reset-bg': "Puts the Background back to what the game says, removing your changes and the character sheet.",
+    'lw-b-rewrite-now': "Their Now paragraph is rewritten after your next talk with them (not when Lock is ticked).",
+    'lw-b-gaps': "Removes the lines about a gap in their memory, left by a forget that leaves a gap.",
+    'lw-b-notes-ai': "Turns your rough notes into memory lines you can check and then add.",
+    'lw-b-npc-refresh': "Reads the NPC list of the picked save again, keeping the NPC you picked. Changes nothing.",
+    'lw-b-new-npc': "Saves a new override file with this name, race and bio. Press Apply now in Personality to use it "
+                    "this session; otherwise Mantella reads it at its next start.",
+    'lw-b-preview-refresh': "Builds the prompt preview again after a change. Changes nothing.",
+    'lw-b-fill-send': "Sends the one request that drafts every section. Nothing is saved: the draft opens below for you "
+                      "to tick and edit.",
+    'lw-b-fill-cancel': "Closes the size check without sending anything.",
+    'lw-b-fill-save': "Saves the ticked parts of the draft (bio and voice, Background, facts, knowledge levels); unticked "
+                      "parts are left alone. Press Apply now to use a new bio this session.",
+    'lw-b-fill-discard': "Closes the draft without saving any of it.",
+    'lw-b-aw-template': "Moves every slider to the picked template's levels. Nothing is saved until you press Save "
+                        "knowledge levels.",
+    'lw-b-aw-save': "Saves the sliders as what this NPC knows, the same in every save. Used from the next reply.",
+    'lw-b-short-original': "Switches this NPC between their original bio and the short bio; the choice sticks until you "
+                           "press it again. Used from the next talk.",
+    'lw-b-short-again': "Writes this NPC's short bio again now (one or two requests), checked like the automatic one. "
+                        "Your bio is not changed. Used from the next talk.",
+    'lw-b-now-save': "Saves the Now paragraph, Lock and the note for others. Used from the next conversation with them.",
+    'lw-b-now-reset': "Asks first, then clears the Now paragraph. It grows again from what happens next.",
+    'lw-b-fact-visible': "Saves whether they know the picked line. A line they do not know stays here but is never sent. "
+                         "The game's own lines cannot be hidden.",
+    'lw-b-fact-end': "Asks first, then ends the picked line of your own: it stays in the history as ended and leaves "
+                     "their Background.",
+    'lw-b-fact-add': "Adds your line from today, to the facts history and their Background. A belief changes what they "
+                     "believe, never the game.",
+    'lw-b-mem-search': "Shows only the memories that match the search box; empty shows them all. Changes nothing.",
+    'lw-b-mem-save': "Puts your text in place of the picked memory; its day, source and story stay. The old text is "
+                     "gone for good.",
+    'lw-b-mem-hide': "Hides the picked memory: kept, but never sent. Unhide brings it back.",
+    'lw-b-mem-unhide': "Brings the picked hidden memory back. They remember it again from the next conversation.",
+    'lw-b-mem-delete': "Asks first, then removes the picked memory for good. A backup file is kept in "
+                       "living_world_memory_removed.",
+    'lw-b-mem-add': "Adds each line of the box as a memory, dated today (a 'day | hour | text' line keeps its own date). "
+                    "They remember it from the next conversation.",
+    'lw-b-mem-feeling': "Saves the line about how they feel about you. Used from the next conversation.",
+    'lw-b-mem-notes': "Saves the long-term notes table. Rows with the same topic are joined into one.",
+    'lw-b-story-save': "Saves the picked story's name and summary; they are kept as you wrote them from now on.",
+    'lw-b-story-in': "Moves the memory picked above into the picked story.",
+    'lw-b-story-out': "Takes the memory picked above out of its story. The memory itself stays.",
+    'lw-b-story-merge': "Merges the ticked stories into the picked story.",
+    'lw-b-story-new': "Makes a new story named as in the Name box, holding the memory picked above (if one is picked).",
+    'lw-b-story-remove': "Asks first, then removes the picked story. Its memories stay.",
+    'lw-b-mem-forget-all': "Asks first, then this NPC forgets you in this save: memories, feeling and notes move to "
+                           "living_world_memory_removed. Only copying them back by hand undoes it.",
+    'lw-b-cmd-release': "Asks first, then ends the picked command for this NPC (or everyone it binds, when ticked), the "
+                        "way picked under When released. Fact lines it made end.",
+    'lw-b-cmd-forget': "Asks first, then hides their memories that match the text, clean or with a gap as picked. Nothing "
+                       "is deleted; Unhide in Memories brings them back.",
+    'lw-b-knows-who': "Lists everyone who knows the picked event and how, with what really happened. Changes nothing.",
+    'lw-b-knows-forget': "Asks first, then they forget the picked event: their memory of it is hidden (nothing is "
+                         "deleted) and it stops reaching them, unless someone tells them.",
+    'lw-b-knows-tell': "Gives them one memory of the picked world event now, told by the name you typed (or just told).",
+}
+
 INTRO = ('Pick a save and an NPC: everything about them, in the order the model reads it.',
-         "Each part below is one part of what this NPC is told, in the order sent: Personality (their bio), Background "
-         "(facts at game start), Now (their situation as they believe it), Memories, Commands. Where they differ, the "
-         "later part wins. Personality and Background are the same in every save; the rest is per save character. "
-         "Marriage, home, follower status and faction membership come from the game: what you type here changes what "
-         "they believe, never the game.")
+         "What you type here changes what they believe, never the game. Advanced adds the prompt preview, short "
+         "bios, feelings toward groups, knowledge sliders, facts history and the tools for all NPCs at once.")
 
 
-def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None:
+def default_save(conversations_dir, worlds: list[str], last_world=None) -> str | None:
+    """The save the page opens on: the last talk's (last_world, the Hub's current save), else the save whose memory
+    folder changed last, else the first one; None without saves."""
+    if last_world in worlds:
+        return last_world
+
+    def changed(world):
+        try:
+            return os.path.getmtime(os.path.join(conversations_dir, world, 'living_world'))
+        except OSError:
+            return -1.0
+    newest = max(worlds, key=changed, default=None)
+    return newest if newest is not None and changed(newest) >= 0 else (worlds[0] if worlds else None)
+
+
+def build(gr, config=None, game_fn=lambda: None, conversations_dir=None, last_world_fn=lambda: None) -> None:
     conv = conversations_dir or memory_ui.DEFAULT_CONVERSATIONS
     ask = ui_overrides.model_asker(config) if config is not None else None
     running = lambda: ui_overrides.running_bio_fn(game_fn())
     worlds = memory_ui.saves(conv)
-    first = worlds[0] if worlds else None
+    first = default_save(conv, worlds, last_world_fn())
+
+    def opening_save():
+        """The save picked when the page loads (every browser load, not only at server start): the last talk's save,
+        else the one changed last; its change event lists that save's NPCs."""
+        return default_save(conv, memory_ui.saves(conv), last_world_fn())
     c = {}  # component by key, for load_view's keys
     gr.HTML(ui_help.intro(*INTRO))
+    gr.HTML(ui_help.button_tips(BUTTON_TIPS))
     with gr.Row():
-        world = gr.Dropdown(choices=worlds, value=first, label='Save (your character)', interactive=True, scale=1)
+        world = gr.Dropdown(choices=worlds, value=ui_help.safe(opening_save, first), label='Save (your character)',
+                            interactive=True, allow_custom_value=True, scale=1)  # a save made since start: Refresh lists it
         pick = gr.Dropdown(choices=[p['label'] for p in npc_list(conv, first)], value=None,
                            label='NPC (type to search)', filterable=True, interactive=True, scale=3)
         only = gr.Checkbox(label='Only who remembers you', value=False, scale=0, min_width=240)
-        refresh = gr.Button('Refresh list', size='sm', scale=0, min_width=120)
+        refresh = gr.Button('Refresh list', size='sm', scale=0, min_width=120, elem_id='lw-b-npc-refresh')
     c['summary'] = gr.HTML('')
     said = gr.Markdown('')
     with gr.Accordion('Add an NPC who is not in the list', open=False):
@@ -1292,44 +1800,54 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
             new_race = gr.Dropdown(choices=ui_overrides.known_races(CSV or ui_overrides.DEFAULT_CSV), value=None, label='Race',
                                    allow_custom_value=True, filterable=True, scale=1)
         new_bio = gr.Textbox(label='Bio (or rough notes; improve it later with Write bio with AI)', lines=4)
-        new_btn = gr.Button('Save new NPC', scale=0, min_width=160)
+        new_btn = gr.Button('Save new NPC', scale=0, min_width=160, elem_id='lw-b-new-npc')
     sure = gr.Checkbox(visible=False)  # the browser's "are you sure?" answer (ui_overrides._confirm_js)
     editor = gr.Column(visible=False)
     c['editor'] = editor
     with editor:
         # 1. prompt preview
-        with gr.Accordion('Prompt preview', open=False):
+        with ui_mode.advanced(gr, 'Accordion', 'Prompt preview', open=False):
             gr.HTML(ui_help.about(SECTION_ABOUT['preview'], "Everything this NPC is told, in the order sent: the parts "
                                   "below, one after another. Refresh builds it again after a change."))
             c['pv_note'] = gr.Markdown('')
             c['pv_text'] = gr.Textbox(show_label=False, lines=14, max_lines=40, interactive=False, autoscroll=False)
-            pv_refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120)
+            pv_refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120, elem_id='lw-b-preview-refresh')
         # 2. personality
         with gr.Accordion('Personality', open=True):
-            gr.HTML(ui_help.about(SECTION_ABOUT['personality'], "Who they are: their bio. Your version replaces Mantella's "
-                                  "default completely; Mantella's list and the game are never changed. Save bio writes "
-                                  "your override file; Apply now loads it into the running Mantella. Version: Default is "
-                                  "Mantella's own bio; under it your saved presets."))
+            gr.HTML(ui_help.about(SECTION_ABOUT['personality'], "Your bio replaces Mantella's default for this NPC. Save "
+                                  "bio writes your override file; Apply now loads it into the running Mantella. Fill "
+                                  "everything turns a pasted mod page or notes into a draft for every section."))
             c['badge'] = gr.HTML('')
             with gr.Row():
-                c['version'] = gr.Dropdown(choices=[], value=None, label='Version (Default or one of your presets)',
-                                           interactive=True, scale=2)
+                c['version'] = gr.Dropdown(choices=[], value=None,
+                                                label='Version (Default or one of your presets)', interactive=True, scale=2)
                 c['voice'] = gr.Dropdown(choices=ui_overrides.known_voices(CSV or ui_overrides.DEFAULT_CSV), value=None,
                                          label='Voice model', filterable=True, allow_custom_value=True, scale=2)
             c['bio'] = gr.Textbox(show_label=False, lines=10, placeholder='Their bio.', autoscroll=False)
             with gr.Row():
-                save_bio_btn = gr.Button('Save bio', variant='primary', scale=0, min_width=140)
-                apply_btn = gr.Button('Apply now', scale=0, min_width=140)
-                c['ai_btn'] = gr.Button('Optimize with AI', scale=0, min_width=160)
+                save_bio_btn = gr.Button('Save bio', variant='primary', scale=0, min_width=140, elem_id='lw-b-save-bio')
+                apply_btn = gr.Button('Apply now', scale=0, min_width=140, elem_id='lw-b-apply')
+                c['ai_btn'] = gr.Button('Optimize with AI', scale=0, min_width=160, elem_id='lw-b-optimize')
+                fill_btn = gr.Button('Fill everything', scale=0, min_width=160, elem_id='lw-b-fill')
             p_said = gr.Markdown('')
             proposal = gr.Textbox(label='AI proposal (not saved until you press Use this bio and Save bio)', lines=8,
                                   visible=False, interactive=True)
-            use_btn = gr.Button('Use this bio', visible=False, scale=0, min_width=140)
-            with gr.Row():
+            use_btn = gr.Button('Use this bio', visible=False, scale=0, min_width=140, elem_id='lw-b-use-bio')
+            fill_ask_box = gr.Column(visible=False)  # the size of the request, before anything is sent
+            with fill_ask_box:
+                fill_size = gr.Markdown('')
+                with gr.Row():
+                    fill_send = gr.Button('Send', variant='primary', scale=0, min_width=120, elem_id='lw-b-fill-send')
+                    fill_cancel = gr.Button('Cancel', scale=0, min_width=120, elem_id='lw-b-fill-cancel')
+            fill_panel = gr.Column(visible=False)
+            with fill_panel:
+                fl = fill_section(gr)
+            c['fill_ask'], c['fill_panel'] = fill_ask_box, fill_panel
+            with gr.Row(elem_classes=['lw-inline']):
                 preset_name = gr.Textbox(show_label=False, placeholder='Name this version, e.g. Warm and teasing', scale=3)
-                preset_btn = gr.Button('Save as preset', scale=0, min_width=150)
-                preset_del = gr.Button('Delete preset', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=140)
-            with gr.Accordion('Short bio (sent instead of the bio)', open=False):
+                preset_btn = gr.Button('Save as preset', scale=0, min_width=150, elem_id='lw-b-save-version')
+                preset_del = gr.Button('Delete preset', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=140, elem_id='lw-b-del-version')
+            with ui_mode.advanced(gr, 'Accordion', 'Short bio (sent instead of the bio)', open=False):
                 gr.HTML(ui_help.label('Short bio', "A long bio is rewritten once into a short sheet without what "
                                       "Background already says, and that is sent instead. It is checked so no name or "
                                       "number is lost; if the check fails the original is sent. Your bio and override "
@@ -1339,12 +1857,12 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                     c['sb_original'] = gr.Textbox(label='Original', lines=10, max_lines=30, interactive=False, autoscroll=False)
                     c['sb_short'] = gr.Textbox(label='Short version', lines=10, max_lines=30, interactive=False, autoscroll=False)
                 with gr.Row():
-                    c['sb_toggle'] = gr.Button('Use original for this NPC', scale=0, min_width=200)
-                    sb_again = gr.Button('Optimise again', scale=0, min_width=160)
+                    c['sb_toggle'] = gr.Button('Use original for this NPC', scale=0, min_width=200, elem_id='lw-b-short-original')
+                    sb_again = gr.Button('Optimise again', scale=0, min_width=160, elem_id='lw-b-short-again')
             with gr.Accordion('Example bio (Hadvar), for reference only', open=False):
                 gr.Textbox(value=ui_overrides.EXAMPLE_OVERRIDE, show_label=False, lines=8, interactive=False)
             with gr.Row():
-                reset_bio_btn = gr.Button("Reset to Mantella's default", size='sm', variant='stop', elem_classes=['lw-danger'],
+                reset_bio_btn = gr.Button("Reset to Mantella's default", size='sm', variant='stop', elem_classes=['lw-danger'], elem_id='lw-b-reset-bio',
                                           scale=0, min_width=200)
         # 3. background
         with gr.Accordion('Background', open=False):
@@ -1358,6 +1876,7 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
             with gr.Row():
                 c['b_race'] = gr.Textbox(label='Race', placeholder='From the game', scale=1)
                 c['b_sex'] = gr.Dropdown(choices=['', 'male', 'female'], value='', label='Sex', allow_custom_value=True, scale=1)
+                c['b_age'] = gr.Dropdown(choices=[''] + list(characters.AGE_GROUPS), value='', label='Age', scale=1)
                 c['b_role'] = gr.Textbox(label='Role', placeholder='From the game', scale=2)
                 c['b_role_pin'] = gr.Checkbox(label='Keep my role', value=False, scale=0, min_width=140)
             with gr.Row():
@@ -1365,10 +1884,12 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                 c['b_values'] = gr.Textbox(label='Cares about and will not do', scale=2,
                                            placeholder='Empty: a short one is written from their bio')
             c['b_religion_note'] = gr.Markdown('')
-            c['b_stances'] = gr.Dataframe(headers=['Group', 'Feeling', 'Keep'], datatype=['str', 'str', 'bool'],
+            sheet_inputs = sheet_section(gr, c)
+            c['b_stances'] = ui_mode.advanced(gr, 'Dataframe', headers=['Group', 'Feeling', 'Keep'], datatype=['str', 'str', 'bool'],
                                           col_count=(3, 'fixed'), type='array', interactive=True,
                                           label='Feelings toward groups (loves, likes, neutral, dislikes, hates)')
-            c['b_custom'] = gr.Textbox(label='Custom lines (one per line)', lines=3, placeholder='Favourite food: sweetrolls')
+            c['b_custom'] = gr.Textbox(label='Custom lines (one per line)', lines=3,
+                                             placeholder='Favourite food: sweetrolls')
             gr.HTML(ui_help.label('Flags', 'Obeyed in Mantella and in the game. A child is never close or intimate, '
                                   'whatever is ticked.'))
             flags = []
@@ -1376,9 +1897,13 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                 c['flag_' + k] = gr.Checkbox(label=text, info=tip, value=False)
                 flags.append(c['flag_' + k])
             with gr.Row():
-                save_bg_btn = gr.Button('Save background', variant='primary', scale=0, min_width=160)
-                reset_bg_btn = gr.Button('Reset to the game', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=160)
+                save_bg_btn = gr.Button('Save background', variant='primary', scale=0, min_width=160, elem_id='lw-b-save-bg')
+                reset_bg_btn = gr.Button('Reset to the game', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=160, elem_id='lw-b-reset-bg')
             b_said = gr.Markdown('')
+        # 3b. what they know
+        aw = awareness_section(gr)
+        for key in AW_KEYS:
+            c[key] = aw[key]
         c['no_ref'] = gr.Markdown('')
         saved_part = gr.Column(visible=False)
         c['saved_part'] = saved_part
@@ -1398,13 +1923,13 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                 c['n_others'] = gr.Textbox(label='Note for others (what other NPCs are told about them)', lines=1)
                 c['n_gaps'] = gr.Markdown('')
                 with gr.Row():
-                    save_now_btn = gr.Button('Save', variant='primary', scale=0, min_width=120)
-                    due_btn = gr.Button('Rewrite after next talk', scale=0, min_width=200)
-                    gaps_btn = gr.Button('Clear gap lines', scale=0, min_width=160)
-                    reset_now_btn = gr.Button('Reset', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=120)
+                    save_now_btn = gr.Button('Save', variant='primary', scale=0, min_width=120, elem_id='lw-b-now-save')
+                    due_btn = gr.Button('Rewrite after next talk', scale=0, min_width=200, elem_id='lw-b-rewrite-now')
+                    gaps_btn = gr.Button('Clear gap lines', scale=0, min_width=160, elem_id='lw-b-gaps')
+                    reset_now_btn = gr.Button('Reset', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=120, elem_id='lw-b-now-reset')
                 n_said = gr.Markdown('')
             # 5. facts history
-            with gr.Accordion('Facts history', open=False):
+            with ui_mode.advanced(gr, 'Accordion', 'Facts history', open=False):
                 gr.HTML(ui_help.about(SECTION_ABOUT['facts'], "Their facts with dates, in this save. Lines from the game "
                                       "are read-only. Your own lines can be added and ended; a line can be hidden from them "
                                       "(shown here only, never sent). Since: game day. On hold: replaced for now; it "
@@ -1419,13 +1944,13 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                     c['f_pick'] = gr.Dropdown(choices=[], value=None, label='Line', interactive=True, scale=3)
                     f_visible = gr.Checkbox(label='They know it', value=True, scale=0, min_width=140)
                 with gr.Row():
-                    f_vis_btn = gr.Button('Save "They know it"', scale=0, min_width=180)
-                    f_end_btn = gr.Button('End this line', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=150)
+                    f_vis_btn = gr.Button('Save "They know it"', scale=0, min_width=180, elem_id='lw-b-fact-visible')
+                    f_end_btn = gr.Button('End this line', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=150, elem_id='lw-b-fact-end')
                 with gr.Row():
                     f_kind = gr.Dropdown(choices=list(ADD_FACTS), value='Custom line', label='New line', scale=1)
                     f_value = gr.Textbox(label='Text', scale=3)
                     f_new_visible = gr.Checkbox(label='They know it', value=True, scale=0, min_width=140)
-                f_add_btn = gr.Button('Add line', scale=0, min_width=140)
+                f_add_btn = gr.Button('Add line', scale=0, min_width=140, elem_id='lw-b-fact-add')
                 f_said = gr.Markdown('')
             # 6. memories
             with gr.Accordion('Memories', open=False):
@@ -1439,31 +1964,31 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                 c['m_count'] = gr.Markdown('')
                 with gr.Row():
                     m_search = gr.Textbox(show_label=False, placeholder='Search their memories', scale=3)
-                    m_search_btn = gr.Button('Search', size='sm', scale=0, min_width=120)
+                    m_search_btn = gr.Button('Search', size='sm', scale=0, min_width=120, elem_id='lw-b-mem-search')
                 c['m_table'] = gr.Dataframe(headers=['Day', 'Hour', 'Memory', 'How known', 'Spell', 'State', 'Importance', 'Story'],
                                             type='array', interactive=False, wrap=True,
                                             column_widths=['5%', '5%', '40%', '10%', '10%', '11%', '9%', '10%'])
                 c['m_pick'] = gr.Dropdown(choices=[], value=None, label='Memory', interactive=True, filterable=True)
                 c['m_edit'] = gr.Textbox(label='Text of the picked memory', lines=3)
                 with gr.Row():
-                    m_save_btn = gr.Button('Save edit', variant='primary', scale=0, min_width=130)
-                    m_hide_btn = gr.Button('Hide', scale=0, min_width=100)
-                    m_unhide_btn = gr.Button('Unhide', scale=0, min_width=100)
-                    m_delete_btn = gr.Button('Delete', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=100)
+                    m_save_btn = gr.Button('Save edit', variant='primary', scale=0, min_width=130, elem_id='lw-b-mem-save')
+                    m_hide_btn = gr.Button('Hide', scale=0, min_width=100, elem_id='lw-b-mem-hide')
+                    m_unhide_btn = gr.Button('Unhide', scale=0, min_width=100, elem_id='lw-b-mem-unhide')
+                    m_delete_btn = gr.Button('Delete', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=100, elem_id='lw-b-mem-delete')
                 with gr.Row():
                     m_new = gr.Textbox(label='Add a memory (one per line)', lines=2, scale=3,
                                        placeholder='What happened, from their point of view; or rough notes for the AI button')
                     m_source = gr.Dropdown(choices=list(SOURCE_LABELS.values()), value='seen', label='How known', scale=1)
                     m_told = gr.Textbox(label='Told by', scale=1)
                 with gr.Row():
-                    m_add_btn = gr.Button('Add memory', scale=0, min_width=140)
-                    m_ai_btn = gr.Button('Turn notes into memories (AI)', scale=0, min_width=230)
+                    m_add_btn = gr.Button('Add memory', scale=0, min_width=140, elem_id='lw-b-mem-add')
+                    m_ai_btn = gr.Button('Turn notes into memories (AI)', scale=0, min_width=230, elem_id='lw-b-notes-ai')
                 with gr.Accordion('How they feel and long-term notes', open=False):
                     c['m_feeling'] = gr.Textbox(label='How they feel about you (one line)')
-                    m_feeling_btn = gr.Button('Save feeling', scale=0, min_width=140)
+                    m_feeling_btn = gr.Button('Save feeling', scale=0, min_width=140, elem_id='lw-b-mem-feeling')
                     c['m_long'] = gr.Dataframe(headers=['Topic', 'What they remember'], datatype=['str', 'str'], type='array',
                                                row_count=(1, 'dynamic'), col_count=(2, 'fixed'), interactive=True, wrap=True)
-                    m_long_btn = gr.Button('Save notes', scale=0, min_width=140)
+                    m_long_btn = gr.Button('Save notes', scale=0, min_width=140, elem_id='lw-b-mem-notes')
                 with gr.Accordion('Stories (linked memories kept together)', open=False):
                     c['a_table'] = gr.Dataframe(headers=['Story', 'Summary', 'Day', 'Memories'], type='array',
                                                 interactive=False, wrap=True, height=260,
@@ -1473,17 +1998,17 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                         a_name = gr.Textbox(label='Name', scale=1)
                         a_summary = gr.Textbox(label='Summary', scale=3)
                     with gr.Row():
-                        a_rename_btn = gr.Button('Save name and summary', scale=0, min_width=200)
-                        a_in_btn = gr.Button('Move picked memory in', scale=0, min_width=190)
-                        a_out_btn = gr.Button('Take picked memory out', scale=0, min_width=190)
+                        a_rename_btn = gr.Button('Save name and summary', scale=0, min_width=200, elem_id='lw-b-story-save')
+                        a_in_btn = gr.Button('Move picked memory in', scale=0, min_width=190, elem_id='lw-b-story-in')
+                        a_out_btn = gr.Button('Take picked memory out', scale=0, min_width=190, elem_id='lw-b-story-out')
                     c['a_merge'] = gr.Dropdown(choices=[], value=[], multiselect=True, label='Merge these into the picked story')
                     with gr.Row():
-                        a_merge_btn = gr.Button('Merge', scale=0, min_width=120)
-                        a_new_btn = gr.Button('New story (with the picked memory)', scale=0, min_width=240)
-                        a_del_btn = gr.Button('Remove story', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=140)
+                        a_merge_btn = gr.Button('Merge', scale=0, min_width=120, elem_id='lw-b-story-merge')
+                        a_new_btn = gr.Button('New story (with the picked memory)', scale=0, min_width=240, elem_id='lw-b-story-new')
+                        a_del_btn = gr.Button('Remove story', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=140, elem_id='lw-b-story-remove')
                 with gr.Row():
                     m_forget_all = gr.Button("Delete all of this NPC's memories", size='sm', variant='stop',
-                                             elem_classes=['lw-danger'], scale=0, min_width=240)
+                                             elem_classes=['lw-danger'], scale=0, min_width=240, elem_id='lw-b-mem-forget-all')
                 m_said = gr.Markdown('')
             # 7. commands
             with gr.Accordion('Commands', open=False):
@@ -1500,10 +2025,10 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
                     c['c_marriage'] = gr.Checkbox(label='Also end the marriage made under it (asked in the game)',
                                                   value=False, visible=False)
                     c_everyone = gr.Checkbox(label='Release it for everyone it binds', value=False)
-                c_release_btn = gr.Button('Release', variant='primary', scale=0, min_width=130)
+                c_release_btn = gr.Button('Release', variant='primary', scale=0, min_width=130, elem_id='lw-b-cmd-release')
                 with gr.Row():
                     c_what = gr.Textbox(label='Forget (what they should forget)', placeholder='e.g. the night at the Bannered Mare', scale=3)
-                    c_forget_btn = gr.Button('Forget', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=120)
+                    c_forget_btn = gr.Button('Forget', size='sm', variant='stop', elem_classes=['lw-danger'], scale=0, min_width=120, elem_id='lw-b-cmd-forget')
                 c['c_record'] = gr.Dataframe(headers=['When (real time)', 'What', 'About', 'Game days', 'By', 'How'],
                                              type='array', interactive=False, wrap=True, height=200,
                                              label='True record (what really happened; never told to them)')
@@ -1512,6 +2037,7 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
             k = knows_section(gr)
             for key in ('k_text', 'k_table', 'k_pick', 'k_tell_pick', 'k_who'):
                 c[key] = k[key]
+    ui_overrides.build_global(gr, game_fn, config)  # All NPCs at once (Advanced only)
 
     def to_gr(value):
         return gr.update(**value['__update__']) if isinstance(value, dict) and '__update__' in value else value
@@ -1538,17 +2064,18 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
         'personality': ['bio', 'voice', 'version', 'badge', 'ai_btn'],
         'short': ['sb_status', 'sb_original', 'sb_short', 'sb_toggle'],
         'background': ['b_race', 'b_sex', 'b_game', 'b_role', 'b_role_pin', 'b_religion', 'b_religion_note', 'b_values',
-                       'b_stances', 'b_custom', 'b_mismatch'] + ['flag_' + k for k in characters.FLAG_KEYS],
+                       'b_stances', 'b_custom', 'b_mismatch'] + ['flag_' + k for k in characters.FLAG_KEYS] + SHEET_KEYS,
         'now': ['n_status', 'n_mismatch', 'n_text', 'n_lock', 'n_others', 'n_gaps'],
         'facts': ['f_table', 'f_pick', 'f_mismatch', 'f_note'],
         'memories': ['m_mood', 'm_count', 'm_table', 'm_pick', 'm_edit', 'm_feeling', 'm_long', 'a_table', 'a_pick', 'a_merge'],
         'commands': ['c_list', 'c_pick', 'c_marriage', 'c_record'],
         'knows': ['k_text', 'k_table', 'k_pick', 'k_tell_pick', 'k_who'],
+        'awareness': list(AW_KEYS),
     }
     VIEW = {'preview': preview_view, 'personality': lambda x: personality_view(x, running()), 'short': short_bio_view,
             'background': background_view,
             'now': now_view, 'facts': facts_view, 'memories': memories_view, 'commands': commands_view,
-            'knows': knows_view}
+            'knows': knows_view, 'awareness': awareness_view}
 
     def comps(keys):
         return [c[k] for k in keys]
@@ -1592,7 +2119,12 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
         guard(lambda w, l: ['', *show(w, l)], 1 + len(ALL)), inputs=[world, pick], outputs=[said] + comps(ALL))
     world.change(lambda w, o: (relist(w, o), ''), inputs=[world, only], outputs=[pick, said])
     only.change(lambda w, o: relist(w, o), inputs=[world, only], outputs=[pick])
-    refresh.click(lambda w, o, l: (relist(w, o, l), 'List read again.'), inputs=[world, only, pick], outputs=[pick, said])
+    def reread(w, o, l):
+        """Refresh list: the saves read again (a new character's save shows up) and the NPC list of the save picked."""
+        saves = memory_ui.saves(conv)
+        picked = w if w in saves else default_save(conv, saves, last_world_fn())
+        return gr.update(choices=saves, value=picked), relist(picked, o, l), 'List read again.'
+    refresh.click(reread, inputs=[world, only, pick], outputs=[world, pick, said])
 
     def add_new(w, o, n, r, b):
         problem = new_npc(n, r, b)
@@ -1616,6 +2148,30 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
     wire(c['ai_btn'], ai, [], [c['bio']], p_said, extra=(proposal, use_btn))
     use_btn.click(lambda p: (p, gr.update(visible=False), gr.update(visible=False), 'Copied into the bio. Press Save bio to keep it.'),
                   inputs=[proposal], outputs=[c['bio'], proposal, use_btn, p_said])
+
+    # fill everything: Fill everything shows the request's size, Send asks the model, Save ticked saves the draft
+    fill_ask = ui_overrides.model_asker(config, max_tokens=fill_all.MAX_REPLY_TOKENS) if config is not None else None
+
+    def fill_start(ctx, b):
+        message, ready, note = fill_check(ctx, fill_ask, b)
+        return message, gr.update(visible=ready), note
+    wire(fill_btn, fill_start, [], [c['bio']], p_said, extra=(fill_ask_box, fill_size))
+
+    def fill_send_fn(ctx, b):
+        draft, message = fill_run(ctx, fill_ask, b)
+        if draft is None:
+            return (message, gr.update(visible=False), gr.update(), *(gr.update() for _ in FILL_KEYS))
+        return (message, gr.update(visible=False), gr.update(visible=True), *outs(FILL_KEYS, fill_view(draft)))
+    wire(fill_send, fill_send_fn, [], [c['bio']], p_said, extra=(fill_ask_box, fill_panel, *(fl[k] for k in FILL_KEYS)))
+    fill_cancel.click(lambda: (gr.update(visible=False), 'Nothing sent.'), outputs=[fill_ask_box, p_said])
+
+    def fill_save_fn(ctx, *values):
+        ticked = fill_ticked(*values)
+        return save_fill(ctx, ticked), gr.update(visible=not ticked)
+    wire(fl['fl_save'], fill_save_fn, ['personality', 'short', 'preview', 'background', 'facts', 'awareness'],
+         [fl[k] for k in FILL_INPUTS], p_said, extra=(fill_panel,))
+    fl['fl_close'].click(lambda: (gr.update(visible=False), 'Draft discarded; nothing saved.'), outputs=[fill_panel, p_said])
+
     wire(preset_btn, lambda ctx, n, b: save_preset(ctx, n, b), ['personality'], [preset_name, c['bio']], p_said)
     wire_sure(preset_del, lambda ctx, v, ok: delete_preset(ctx, v) if ok else 'Not deleted.', ['personality'],
               [c['version']], p_said, 'Delete this preset? A saved override using the same text stays as it is.')
@@ -1635,6 +2191,7 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
         if profile:  # a preset saved with its Background fills those fields too (saved with Save background)
             ctx.entry = lambda: profile
             bg = background_view(ctx)
+            bg.pop('sh_shown', None)  # the boxes now hold the preset's values: Save compares them with what was loaded
         if same and not profile:
             return (gr.update(), '', *(gr.update() for _ in keys))
         note = f"'{choice}' is in the bio box" + (' and Background' if profile else '') + '. Nothing is saved until you press Save.'
@@ -1642,11 +2199,21 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None) -> None
     c['version'].change(guard(version_pick, 2 + len(SECTION['background'])), inputs=[world, pick, c['version'], c['bio']],
                         outputs=[c['bio'], p_said] + comps(SECTION['background']))
 
-    wire(save_bg_btn, lambda ctx, *v: save_background(ctx, *v[:8], list(v[8:])), ['background', 'preview'],
-         [c['b_race'], c['b_sex'], c['b_role'], c['b_role_pin'], c['b_religion'], c['b_values'], c['b_stances'], c['b_custom']] + flags,
-         b_said)
+    flag_end = 8 + len(flags)
+    wire(save_bg_btn, lambda ctx, *v: save_background(ctx, *v[:8], list(v[8:flag_end]), sheet=sheet_fields(v[flag_end:])),
+         ['background', 'preview'],
+         [c['b_race'], c['b_sex'], c['b_role'], c['b_role_pin'], c['b_religion'], c['b_values'], c['b_stances'], c['b_custom']]
+         + flags + sheet_inputs, b_said)
     wire_sure(reset_bg_btn, lambda ctx, ok: reset_background(ctx) if ok else 'Not reset.', ['background', 'preview'], [], b_said,
-              "Reset this NPC's Background to the game's values? Race, sex, role, religion, values, feelings and custom lines go; flags stay.")
+              "Reset this NPC's Background to the game's values? Race, sex, age, role, religion, values, the character "
+              "sheet, feelings and custom lines go; flags stay.")
+
+    def template_pick(choice):  # a button, not the dropdown's change: loading an NPC sets both without a clash
+        found = template_levels(choice)
+        return tuple(gr.update(value=found['aw_' + k]) if found else gr.update() for _, k in LEVEL_KEYS)
+    aw['aw_use_template'].click(template_pick, inputs=[aw['aw_template']], outputs=[aw['aw_' + k] for _, k in LEVEL_KEYS])
+    wire(aw['aw_save'], save_awareness, ['awareness'], [aw['aw_template']] + [aw['aw_' + k] for _, k in LEVEL_KEYS],
+         aw['aw_said'])
 
     wire(save_now_btn, save_now, ['now', 'preview'], [c['n_text'], c['n_lock'], c['n_others']], n_said)
     wire(due_btn, rewrite_soon, ['now'], [], n_said)

@@ -39,6 +39,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check('same entry again is not rewritten', not C.save_entry('Lydia', 'Nord', entry))
     check('race spelled differently still found', C.entry_for('lydia', 'NORD') is not None)
     check('race unknown: the only entry with that name', C.entry_for('Lydia', '') is not None)
+    check('a namesake of another race does not take the entry', C.entry_for('Lydia', 'Breton') is None
+          and not C.flag({'name': 'Lydia', 'race': 'Breton'}, 'never_intimate'))
+    C.save_entry('Erienne', '', {'custom': 'Favourite food: honey cake'})
+    check('an entry saved without a race fits the race the game shows',
+          (C.entry_for('Erienne', '00UBE_Nord') or {}).get('custom') == 'Favourite food: honey cake')
+    C.save_entry('Erienne', 'Imperial', {'custom': 'Another Erienne'})
+    check('...but not once a namesake with a race exists', C.entry_for('Erienne', 'Breton') is None)
     check('flag read by name', C.flag({'name': 'Lydia'}, 'never_intimate') and not C.flag({'name': 'Lydia'}, 'always_close'))
     check('trades_without_asking getter, by name too', C.trades_without_asking('Lydia') is False)
     C.save_entry('Aela the Huntress', 'Nord', {'flags': {'trades_without_asking': True, 'ignore_commands': True}})
@@ -201,6 +208,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
         def entry(self):
             return C.entry_for('Lydia', 'Nord') or {}
+
+        def sheet_entry(self):  # no save picked: the shared entry
+            return self.entry()
     C.save_entry('Lydia', 'Nord', {})
     said = P.save_background(PageNpc(), 'Nord', 'female', live['role'], False, '', '', rows, '', [False] * len(C.FLAGS))
     check('nothing edited: no entry made of the game race and sex', 'Nothing to save' in said and C.entry_for('Lydia', 'Nord') is None, said)
@@ -283,14 +293,14 @@ ui_tab.add_page('Broken', lambda gr: 1 / 0)
 gr = Gr()
 ui_tab.build_pages(gr, Api(), Cfg, lambda: None)
 tabs = [c.args[0] for c in gr.made if c.kind == 'Tab']
-check('module pages after Events, before Settings', tabs == ['Living World', 'Status', 'NPCs', 'Player', 'Events', 'World Knowledge', 'Broken', 'Settings'], tabs)
+check('module pages after Events, before Settings', tabs == ['Living World', 'Status', 'NPCs', 'Player', 'Annoyances', 'Events', 'World Knowledge', 'Broken', 'Settings', 'Help'], tabs)
 check('a module page that fails says so and the rest builds', built and any(c.kind == 'Markdown' and 'Broken could not be shown' in str(c.args[0]) for c in gr.made))
 ui_tab.add_page('World Knowledge', lambda gr: None)
 check('adding a page twice replaces it', [n for n, _ in ui_tab.MODULE_PAGES].count('World Knowledge') == 1)
 ui_tab.MODULE_PAGES.clear()
 gr = Gr()
 ui_tab.build_pages(gr, Api(), Cfg, lambda: None)
-check('without Knowledge: the pages', [c.args[0] for c in gr.made if c.kind == 'Tab'] == ['Living World', 'Status', 'NPCs', 'Player', 'Events', 'Settings'])
+check('without Knowledge: the pages', [c.args[0] for c in gr.made if c.kind == 'Tab'] == ['Living World', 'Status', 'NPCs', 'Player', 'Annoyances', 'Events', 'Settings', 'Help'])
 SECTIONS = ('Prompt preview', 'Personality', 'Background', 'Now', 'Facts history', 'Memories', 'Commands', 'Knows about')
 tab_at = [i for i, c in enumerate(gr.made) if c.kind == 'Tab']
 npcs = gr.made[next(i for i in tab_at if gr.made[i].args[0] == 'NPCs'):next(i for i in tab_at if gr.made[i].args[0] == 'Player')]

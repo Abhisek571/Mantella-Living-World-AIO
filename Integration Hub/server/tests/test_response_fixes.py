@@ -106,9 +106,32 @@ with tempfile.TemporaryDirectory() as tmp:
 # --- Survival right-now facts ----------------------------------------------------------------------------------------
 npc = {'name': 'Lydia', 'fact_surv_cold': '-1|0|3|Player is freezing.', 'fact_surv_meal': '3|5|2|You and Player shared a meal.',
        'fact_maras_x': '-1|-1|1|You are married to Player.'}
-lasting = [r['text'] for r in LW.lasting_facts(npc, 0, None)]
-check("memory block: Survival's right-now facts left out", 'Player is freezing.' not in lasting, lasting)
-check('memory block: other facts kept', 'You and Player shared a meal.' in lasting and 'You are married to Player.' in lasting, lasting)
+import inspect
+from living_world import characters
+check('memory block: no module facts any more (one fact place: the sheet)', not hasattr(LW, 'lasting_facts')
+      and 'facts_for' not in inspect.getsource(LW._memory_text))
+liked = dict(npc, fact_mlwt_prefs='4|-1|2|Likes hugs.', fact_mae_favourites='4|-1|2|Favourite positions with Player: spooning.')
+on_sheet = characters.fact_lines(liked, {}, 'Player', installed=None, today=0)
+check("sheet: Survival's right-now facts left out", not any('freezing' in l for l in on_sheet), on_sheet)
+check('sheet: the other facts once each', on_sheet.count('- Partner: You are married to Player.') == 1
+      and on_sheet.count('- Habits: You and Player shared a meal. (today)') == 1
+      and on_sheet.count('- Likes hugs.') == 1, on_sheet)
+check("right-now facts still go with each reply", 'Player is freezing.' in LW.now_facts_line([npc], 0, None))
+no_food = dict(npc, fact_surv_supplies='-1|0|2|Player is carrying no food.')
+check("Survival's day-long right-now facts (no food) go with each reply too",
+      'Player is carrying no food.' in LW.now_facts_line([no_food], 0, None))
+real_talk_day = LW._last_store.get('talk_day')
+LW._last_store['talk_day'] = 42
+check("the Background's day is the talk's start day the memory hook noted", LW._talk_day() == 42)
+LW._forget_talk_day()
+real_file_day = lw_state.load_today
+lw_state.load_today = lambda: 7
+check('after the talk ends the old day is forgotten (the day file again)', LW._talk_day() == 7)
+LW._memory_text('stock', {'game_days': 51.5})  # no store: the hook returns early, but notes the day first
+check('the day is noted even when the hook has no store', LW._talk_day() == 51 - memory.MANTELLA_DAY)
+check('talk end forgets the day', '_forget_talk_day()' in inspect.getsource(LW._summarize))
+lw_state.load_today = real_file_day
+LW._last_store['talk_day'] = real_talk_day
 check('greeting: no reply yet', not LW._has_reply([{'role': 'system', 'content': 's'}, user('(greet)')]))
 check('after the greeting', LW._has_reply([user('(greet)'), {'role': 'assistant', 'content': 'Hello.'}]))
 

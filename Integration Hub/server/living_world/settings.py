@@ -13,8 +13,11 @@ DEFAULTS = {
     'bio_examples': 3,         # example dialogue lines kept from each stock bio (-1 = all; short and hand-set bios are never cut)
     'short_actions': True,     # first sentence of each action's description only
     'knowledge_mode': 'full',  # Knowledge: 'full' (profiles and lore), 'profiles' (no lore lines) or 'off'
+    'knowledge_levels': True,  # Knowledge: each NPC only gets the facts their knowledge levels reach (awareness.py)
     'dragonborn_secret': False, # Knowledge: nobody connects the Dragonborn news to the player
     'world_note': True,
+    'claim_check': True,       # a false claim of a title (Thane, Dragonborn, a guild) gets one game fact (claims.py)
+    'stranger_names': True,    # an NPC who never learned the player's name does not use it (npc_block.nameless)
     'basic_bios': True,        # NPCs with no bio get a short one from their race, job and home (not Mantella's one line)        # World: what NPCs know of the player's fame, bounty and deeds
     'bio_optimise': True,      # each long bio is rewritten once into a short sheet (bio_optimise.py); off: originals are sent
     'trim_after_tokens': 8000, # save the memory and trim a talk once it is this long (0 = Mantella's own limit)
@@ -36,8 +39,10 @@ DEFAULTS = {
     'mod_facts_plugins': '',   # without Mod Organizer: plugins.txt ('' = %LOCALAPPDATA%\Skyrim Special Edition\plugins.txt)
     'stage_timing': False,     # speed testing: the game side and this side write stage times (timing_game.csv, timing_backend.csv)
     'prepare_npc_data': False, # speed testing: the game side prepares an NPC's file when the player aims at them
-    'update_check_days': 3,    # ask Nexus every this many days whether installed modules have a newer version (0 = never)
+    'update_check_days': 7,    # ask Nexus every this many days whether installed modules have a newer version (0 = never)
     'hide_lip_notice': False,  # Status page: leave out the line saying Mantella's lip sync files are missing
+    'ui_mode': 'Simple',       # the Living World tab's Simple / Advanced switch, as last chosen (ui_mode.py)
+    'clear_mantella_voices': True,  # Mantella voices equally clear in both ears, fading only with distance (voices.py; Direct AI Connect)
     # gates for actions whose files carry none (stock Mantella): Inventory hands over any NPC's items, Attack works on anyone
     'action_gates': {'Inventory': 'follower', 'Attack': 'follower'},
 }

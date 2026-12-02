@@ -59,7 +59,13 @@ with tempfile.TemporaryDirectory() as tmp:
     speakers = [{'name': 'Alvor', 'job': 'You need Iron Ore brought to you; you posted a notice on the job board for it.'},
                 {'name': 'Hilde', 'job': ''}, {'name': 'Sigrid'}]
     text = lw_state.jobs_text(speakers)
-    check('jobs text for givers only', text == 'Job board notices Alvor posted (Alvor knows this):\n- You need Iron Ore brought to you; you posted a notice on the job board for it.', text)
+    check('jobs text for givers only', text == 'Job board work Alvor knows about:\n- You need Iron Ore brought to you; you posted a notice on the job board for it.', text)
+    check('Followers facts have an owner', lw_state.fact_owner('fact_mlwf_orders') == 'Followers')
+    check('Touch preferences have an owner', lw_state.fact_owner('fact_mlwt_prefs') == 'Touch')
+    check('OStim Expansion favourites have an owner', lw_state.fact_owner('fact_mae_favourites') == 'OStim Expansion')
+    check('OStim Expansion affection keeps its owner', lw_state.fact_owner('fact_affection_together') == 'OStim Expansion')
+    check('a Touch preference is dropped without Touch',
+          lw_state.game_facts({'fact_mlwt_prefs': '1|-1|2|Likes hugs.'}, 5, {'OStim Expansion'}) == [])
     check('no jobs, no text', lw_state.jobs_text([{'name': 'Hilde'}]) == '')
 
 with tempfile.TemporaryDirectory() as tmp:

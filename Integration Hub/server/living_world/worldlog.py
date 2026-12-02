@@ -47,6 +47,8 @@ NO_CHILD_KINDS = ('marriage', 'engagement', 'divorce', 'breakup', 'intimate')  #
 # record and the mechanics (stopping spread, strangeness) only. The NPC herself may know (a release she remembers) and
 # can tell others in a later talk; that travels as her talk's own memory, never through the rings.
 PRIVATE_KINDS = ('intimate',)
+# An event is also private when it happened under a cover (a custom event typed "unseen:", effects.py: 'covered' holds
+# that event's id) or is only kept for the record ('private', e.g. the proof shown in a talk): see is_private.
 NEVER_NEWS_KINDS = ('wipe', 'release')
 BIG_KINDS = ('marriage', 'divorce', 'killing')
 TOWN_KINDS = ('city', 'town', 'settlement', 'village')
@@ -302,6 +304,19 @@ def read_log(store) -> dict:
 
 def events(store) -> list[dict]:
     return [e for e in read_log(store)['events'] if isinstance(e, dict) and e.get('id')]
+
+
+def dead_bases(store, today=None) -> set[str]:
+    """The base ids (base_key) of everyone the world log says died or was killed, up to game day today (a later one
+    belongs to a save the player went back from). The victim is the last person involved, never the player."""
+    dead = set()
+    for event in events(store):
+        if event.get('kind') not in ('death', 'killing') or (today is not None and _float(event.get('day')) >= today + 1):
+            continue
+        victims = [p for p in event.get('involved') or [] if isinstance(p, dict) and p.get('key') != 'player' and p.get('base')]
+        if victims:
+            dead.add(base_key(victims[-1]['base']))
+    return dead
 
 
 def find(store, event_id: str) -> dict | None:
@@ -721,6 +736,42 @@ def classify_text(text: str) -> tuple[str, str] | None:
     return None
 
 
+ROMANCE_WORDS = re.compile(r"\b(?:in love|loves? (?:him|her|you|me|them)|romanc\w*|courting|sweethearts?|betrothed|engaged|"
+                           r"marr(?:y|ies|ied|iage)|wed(?:s|ded|ding)?|spouse|wife|husband)\b", re.I)
+
+
+def is_private(event: dict) -> bool:
+    """Reaches only those present, never the news rings: a private kind, an event under a cover, or one kept only for
+    the record."""
+    return event.get('kind') in PRIVATE_KINDS or bool(event.get('covered')) or bool(event.get('private'))
+
+
+def adult_sense(text: str) -> bool:
+    """Intimate, marriage or romance words: what a child is never named in."""
+    found = classify_text(text)
+    return bool(found and found[0] in NO_CHILD_KINDS) or bool(ROMANCE_WORDS.search(text or ''))
+
+
+def text_names_child(store, text: str, present=()) -> bool:
+    """An intimate, marriage or romance text that names a child: a minor among present (person dicts) or a child the
+    save knows, named in it. Such a fact is never stored anywhere. Never raises."""
+    try:
+        if not adult_sense(text):
+            return False
+        present = _people_list(present)
+        people = read_people(store) if store is not None else {}
+        words = norm(text)
+        named = lambda name: bool(name) and len(name) > 2 and re.search(r'\b' + re.escape(norm(name)) + r'\b', words)
+        involved = [p for p in present if named(p['name'])]
+        for entry in people.values():
+            name = (entry.get('mname') or entry.get('name')) if isinstance(entry, dict) else ''
+            if named(name) and entry.get('minor'):
+                involved.append(person(name, entry.get('base'), entry.get('ref'), minor=True))
+        return _names_child({'involved': involved, 'present': present, 'true_text': text, 'public_text': ''}, people)
+    except Exception:
+        return True  # unsure: stored nowhere
+
+
 def decide_size(kind: str, **facts) -> str:
     """big or small by rules: marriages, divorces and killings are big; a death is big when it was a named person,
     by the player or in a town; a fight is big with a dragon, a named foe, a death on the player's side or six foes;
@@ -811,6 +862,9 @@ def log_event(store, kind: str, true_text: str, public_text: str = '', day=None,
         if kind in NO_CHILD_KINDS and _names_child(event, read_people(store)):
             logger.log(23, f"Living World: a {kind} event naming a child is not kept in the world log")
             return None
+        cover = _cover_of(store, event)
+        if cover:
+            event['covered'] = cover  # under the player's cover: only those present learn of it
         children = [p for p in event['present'] + event['involved'] if p.get('minor')]
         if children:  # remembered as children, so news about them and to them follows the child rules
             note_people(store, children)
@@ -847,6 +901,15 @@ def log_event(store, kind: str, true_text: str, public_text: str = '', day=None,
     except Exception as e:
         logger.warning(f"Living World: could not log a world event ({e})")
         return None
+
+
+def _cover_of(store, event: dict) -> str:
+    """The id of the custom event whose cover ("unseen:") was on in this event's place at its time, '' for none."""
+    try:
+        from . import effects
+        return effects.cover_at(store, event['place'], event['day'])
+    except Exception:
+        return ''
 
 
 def _stamp_now(store) -> dict:
@@ -928,7 +991,8 @@ def from_custom_event(store, row: dict, speakers=None, player: str = '') -> dict
             retract(store, event_id)
         return None
     text = _text(row.get('text'))
-    found = classify_text(text)
+    effects = row.get('effects') if isinstance(row.get('effects'), dict) else {}
+    found = None if effects.get('proof') or effects.get('deal') else classify_text(text)  # those keep their own record
     if found is None:
         return None
     kind, size = found
@@ -946,7 +1010,8 @@ def from_custom_event(store, row: dict, speakers=None, player: str = '') -> dict
             involved.append(person(name, entry.get('base'), entry.get('ref')))
     if player and re.search(r'\b' + re.escape(player) + r'\b', text):
         involved.append(player_person(player))
-    place = talk_place(speakers)
+    kept = row.get('place') if isinstance(row.get('place'), dict) else {}
+    place = dict(talk_place([]), **kept) if any(kept.values()) else talk_place(speakers)  # where it was typed, when known
     if not place['town']:  # a town named in the words ("A dragon attacked Riverwood")
         for word in re.findall(r"[A-Z][\w'-]+(?: [A-Z][\w'-]+)?", text):
             found = places().get(norm(word)) or places().get(norm(word.split(' ')[0]))
@@ -1006,7 +1071,8 @@ def from_marriages(store, player: str, rows=None) -> int:
 
 def from_battle(store, fight: dict, player: str = '') -> list[dict]:
     """A memorable fight from World's battles.json: one fight event (everyone in it knows; battle.py gives them their
-    own memory), and one killing event for each person who was no enemy and died by the player's hand. A fight still
+    own memory; a fight only the player's party saw is never news, see fight_spreads), and one killing event for each
+    person who was no enemy and died by the player's hand. A fight still
     going on gives only its killings, at once: those in it so far saw it and learn it at their next talk as seen (the
     fight's own account says nothing of a killing until it is over), however long the fight goes on."""
     out = []
@@ -1020,6 +1086,10 @@ def from_battle(store, fight: dict, player: str = '') -> list[dict]:
     fighters = battle.fighters(fight)
     if not fighters:
         return out
+    if not going_on:
+        town_news = town_attack(store, fight, fighters)
+        if town_news:
+            out.append(town_news)
     place_name = _text(fight.get('place'), 120)
     place = {'location': place_name, 'town': town_of_place(place_name), 'hold': hold_of_place(place_name)}
     present = [player_person(f['name']) if f.get('role') == 'player' else person(f['name'], f.get('base_id'), f['ref_id'])
@@ -1030,11 +1100,13 @@ def from_battle(store, fight: dict, player: str = '') -> list[dict]:
         ours, theirs = battle._sides(fight, 0)
         flags = {'dragon': any(_int(f.get('dragon')) for f in theirs), 'unique': any(_int(f.get('unique')) for f in theirs),
                  'death': any(_int(f.get('dead')) for f in ours), 'foes': len(theirs), 'player_named': True}
+        flags['party_only'] = bystanders_recorded(fight, fighters) and not fight_spreads(fighters, flags)
         at = f" at {place_name}" if place_name else ''
         text = f"There was a fight{at}: {battle._sides_text(fight, None)}. {battle._dead_text(fight, None)}"
         involved = [player_person(pname)] + [person(f['name'], f.get('base_id'), f['ref_id']) for f in theirs
                                               if _int(f.get('unique')) or _int(f.get('dragon'))][:4]
-        event = log_event(store, 'fight', text, text, end, place, involved, present, event_id='fight-' + str(fight['id']),
+        public = '' if flags['party_only'] else text
+        event = log_event(store, 'fight', text, public, end, place, involved, present, event_id='fight-' + str(fight['id']),
                           known=[p for p in present if p['key'] != PLAYER], flags=flags)
         if event:
             out.append(event)
@@ -1056,6 +1128,81 @@ def from_battle(store, fight: dict, player: str = '') -> list[dict]:
             if event:
                 out.append(event)
     return out
+
+
+PARTY_ROLES = ('player', 'party', 'summon')  # World's battle roles of the player, followers / teammates and summons
+SPREADING_FIGHT_FLAGS = ('dragon', 'unique', 'death')  # a fight with any of these is news even when only the party saw it
+
+
+def outsider_saw(fighters: list) -> bool:
+    """Someone outside the player's party who was no enemy (an ally or a bystander, or anyone not hostile) and still alive
+    to tell it was there."""
+    return any(f.get('role') not in PARTY_ROLES and not _int(f.get('hostile')) and not _int(f.get('dead')) for f in fighters)
+
+
+def bystanders_recorded(fight: dict, fighters: list) -> bool:
+    """World says whether onlookers were written for this fight ("bystanders": true or false, from its "Include
+    bystanders" setting). Either way the fighters it lists are known, so a fight only the party fought can stay with
+    them. A fight from an older World without the key is not known to be the party's alone: it spreads as before (a
+    bystander row there already counts as an outsider who saw it)."""
+    return 'bystanders' in fight or any(f.get('role') == 'bystander' for f in fighters)
+
+
+def fight_spreads(fighters: list, flags: dict) -> bool:
+    """A fight is passed on as news when an outsider saw it, or when it had a dragon, a unique foe or a death on the
+    player's side. One only the player's party fought and saw stays with those who were in it."""
+    if any(flags.get(k) for k in SPREADING_FIGHT_FLAGS):
+        return True
+    return outsider_saw(fighters)
+
+
+TOWN_ATTACK_FOES = 3  # hostile fighters that make a fight in a town an attack on the town
+TOWN_ATTACK_MERGE_DAYS = 3  # a second attack on the same town within this many days is the same news
+
+
+def town_attack(store, fight: dict, fighters: list) -> dict | None:
+    """A closed fight in a town (a city, town, settlement or village, or a place inside one) with a dragon or
+    TOWN_ATTACK_FOES or more hostile fighters on the other side: news for the whole town, people who hid indoors too.
+    A repeat attack on the same town within TOWN_ATTACK_MERGE_DAYS days only adds its people to the first one."""
+    place_name = _text(fight.get('place'), 120)
+    town = town_of_place(place_name)
+    if not town:
+        return None
+    try:
+        from . import battle
+        _, theirs = battle._sides(fight, 0)
+    except Exception:
+        return None
+    hostile = [f for f in theirs if _int(f.get('hostile')) or _int(f.get('dragon'))]
+    dragon = any(_int(f.get('dragon')) for f in hostile)
+    if not dragon and len(hostile) < TOWN_ATTACK_FOES:
+        return None
+    day = _float(fight.get('end'), _float(fight.get('start')))
+    earlier = next((e for e in events(store) if e.get('town_attack') and norm((e.get('place') or {}).get('town')) == norm(town)
+                    and abs(_float(e.get('day')) - day) <= TOWN_ATTACK_MERGE_DAYS), None)
+    by = 'a dragon' if dragon else f"{len(hostile)} hostile fighters"
+    text = f"{town} was attacked by {by}."
+    place = {'location': town, 'town': town, 'hold': hold_of_place(place_name) or hold_of_place(town)}
+    present = [person(f['name'], f.get('base_id'), f['ref_id']) for f in fighters if f.get('role') not in ('summon', 'player')]
+    return log_event(store, 'fight', text, text, day, place, [], present,
+                     event_id=earlier['id'] if earlier else f"town-attack-{fight['id']}",
+                     flags={'town_attack': True, 'big': True, 'dragon': dragon, 'foes': len(hostile)})
+
+
+def from_cleared(store, row: dict, player: str) -> dict | None:
+    """World's crimes.json "cleared" row ({id, day, place, hold, named, player}): a dungeon or lair cleared out, as
+    local news. The player is named in the news only when World says they are known there (named 1: fame 3 or more in
+    that hold); the log's own record always says who it was."""
+    place_name = _text(row.get('place'), 120)
+    if not place_name:
+        return None
+    hold = norm_hold(row.get('hold')) or hold_of_place(place_name)
+    named = _int(row.get('named')) == 1
+    true_text = f"{player} cleared out {place_name}."
+    public = true_text if named else f"{place_name} has been cleared out."
+    return log_event(store, 'fight', true_text, public, _float(row.get('day')),
+                     {'location': place_name, 'town': town_of_place(place_name), 'hold': hold}, [player_person(player)], [],
+                     event_id=_text(row.get('id'), 80), flags={'cleared': True, 'player_named': named})
 
 
 def from_battles(store, fights=None, player: str = '') -> int:
@@ -1323,6 +1470,7 @@ def from_crimes(store, player: str, data=None, fights=None, talk=None) -> int:
     mine = lambda r: isinstance(r, dict) and r.get('id') and norm(r.get('player')) == norm(player)
     crimes = [r for r in (lowered.get('crimes') if isinstance(lowered.get('crimes'), list) else []) if mine(r)]
     deaths = [r for r in (lowered.get('deaths') if isinstance(lowered.get('deaths'), list) else []) if mine(r)]
+    cleared = [r for r in (lowered.get('cleared') if isinstance(lowered.get('cleared'), list) else []) if mine(r)]
     if fights is None:
         try:
             from . import lw_state
@@ -1359,6 +1507,8 @@ def from_crimes(store, player: str, data=None, fights=None, talk=None) -> int:
         from_death(store, row.get('base'), row.get('name'), day, _text(row.get('place'), 120),
                    bool(row.get('by_player')), bool(row.get('unique')), witnesses, row.get('ref_id'),
                    row.get('town'), row.get('hold'), _text(row['id'], 60) if str(row['id']).startswith('death-') else 'death-' + _text(row['id'], 60))
+    for row in cleared:  # dungeons and lairs cleared out (World): local news
+        from_cleared(store, row, player)
     return len({e['id'] for e in events(store)} - before)
 
 

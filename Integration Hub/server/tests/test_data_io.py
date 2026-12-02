@@ -88,5 +88,18 @@ with tempfile.TemporaryDirectory() as tmp:
     check('backslash parts that climb out are skipped too', not list(tmp.rglob('evil2.json')) and not list(tmp.rglob('evil3.json'))
           and not list(tmp.parent.glob('evil*.json')), list(tmp.rglob('evil*')))
 
+# test_awareness_travels: knowledge levels go out and come back with the overrides part
+with tempfile.TemporaryDirectory() as t:
+    t = Path(t)
+    (t / 'src/data/Skyrim').mkdir(parents=True)
+    (t / 'src/data/Skyrim/living_world_awareness.json').write_text('{"npcs": {"lydia|nord": {}}}', encoding='utf-8')
+    zpath = D.export_zip(str(t / 'a.zip'), D.Paths(user=str(t / 'src'), hub_settings=str(t / 's.json')), parts={'overrides'}, saves=[])
+    check('knowledge levels exported with overrides', 'characters/living_world_awareness.json' in zipfile.ZipFile(zpath).namelist())
+    dst_paths = D.Paths(user=str(t / 'dst'), hub_settings=str(t / 'd.json'))
+    D.import_zip(zpath, dst_paths, parts={'overrides'}, saves=[], backup_root=str(t / 'b'))
+    check('knowledge levels imported', (t / 'dst/data/Skyrim/living_world_awareness.json').is_file())
+    none = D.export_zip(str(t / 'n.zip'), D.Paths(user=str(t / 'src'), hub_settings=str(t / 's.json')), parts={'player'}, saves=[])
+    check('knowledge levels not exported without overrides', 'characters/living_world_awareness.json' not in zipfile.ZipFile(none).namelist())
+
 print('RESULT: ' + ('ALL PASS' if not FAILS else f'{len(FAILS)} FAILED: {FAILS}'))
 sys.exit(1 if FAILS else 0)

@@ -111,15 +111,27 @@ EndFunction
 ; Once Mantella waits for the player (an NPC may still be speaking, up to 30 seconds), a neutral in-game event and an
 ; event-only turn: the NPCs answer the command now. The event says nothing about the command itself.
 Function AskForTurn(MantellaConversation akTalk, MLW_Channel akChannel, string asEvent) global
+	If !WaitForPlayerTurn(akTalk, akChannel)
+		Return  ; they answer it at the player's next reply
+	EndIf
+	akTalk.AddIngameEvent(asEvent)
+	RequestEventTurn(akTalk, akChannel)
+EndFunction
+
+; Waits (up to 30 seconds) until Mantella waits for the player and nobody is speaking. False when that never came or
+; the talk ended. Other modules pair it with RequestEventTurn for their own events (Touch).
+bool Function WaitForPlayerTurn(MantellaConversation akTalk, MLW_Channel akChannel) global
 	int tries = 0
 	While (!akChannel.AwaitingPlayer() || akTalk.GetIsTalking()) && tries < 60 && akTalk.IsRunning()
 		Utility.Wait(0.5)
 		tries += 1
 	EndWhile
-	If !akTalk.IsRunning() || !akChannel.AwaitingPlayer() || akTalk.GetIsTalking()
-		Return  ; they answer it at the player's next reply
-	EndIf
-	akTalk.AddIngameEvent(asEvent)
+	Return akTalk.IsRunning() && akChannel.AwaitingPlayer() && !akTalk.GetIsTalking()
+EndFunction
+
+; An event-only turn: the NPCs answer the events queued so far without the player speaking (needs Mantella - Direct
+; AI Connect). Call it once WaitForPlayerTurn said yes.
+Function RequestEventTurn(MantellaConversation akTalk, MLW_Channel akChannel) global
 	akChannel.TurnRequested()
 	akTalk.AddExtraRequestAction("mantella_event_turn")
 	; RequestContinueConversation(true) waits (up to 5 s) for an action result, then re-arms that wait for the next

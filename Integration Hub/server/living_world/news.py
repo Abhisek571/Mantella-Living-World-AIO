@@ -278,7 +278,7 @@ def _evaluate(prep, me: dict, ids: set, ties: list, now: float, with_people=(), 
     key, k = _entry_for(prep, ids)
     if k is not None and not _blocked_entry(k):
         return None  # knows it already
-    private = e.get('kind') in W.PRIVATE_KINDS  # what happens between two people is never passed on as news
+    private = W.is_private(e)  # between two people, under a cover or only for the record: never passed on as news
     wipe = inside_wipe(e, ids, me.get('town', ''), W._int((k or {}).get('reentry'), -1))
     if wipe is not None or _blocked_entry(k):
         for other in with_people or ():
@@ -337,7 +337,7 @@ def catch_up(store, npc, now_day, context=None) -> list[dict]:
     """At talk start, for one NPC in the talk: every logged event that should have reached them by now_day (game days)
     and has not, added as a memory (at most MAX_PER_TALK, most important first). context: {speakers (the game's
     speaker dicts), people ([(Mantella name, ref)]), with (the other people in this talk, identify() results),
-    ties, max, horizon (see _evaluate)}. Returns [{id, ring, how, by, memory}]. Never raises."""
+    ties, max, horizon (see _evaluate), seen_only (only ring 1, what they saw themselves: gossip is off)}. Returns [{id, ring, how, by, memory}]. Never raises."""
     try:
         memory = _memory()
         if store is None or memory is None or now_day is None:
@@ -362,9 +362,10 @@ def catch_up(store, npc, now_day, context=None) -> list[dict]:
         ids = _ids(me)
         ties = _tie_ids(W.ties_for(me, ties_data, people))
         found = []
+        seen_only = bool(context.get('seen_only'))
         for prep in reversed(prepared[-MAX_SCAN:]):
             how = _evaluate(prep, me, ids, ties, now, context.get('with') or (), W._float(context.get('horizon'), now))
-            if how:
+            if how and (how['ring'] == 1 or not seen_only):
                 found.append((prep['e'], how))
         found.sort(key=lambda pair: (pair[0].get('size') != 'big', pair[1]['ring'], -W._float(pair[0].get('importance')),
                                      -W._float(pair[0].get('day'))))

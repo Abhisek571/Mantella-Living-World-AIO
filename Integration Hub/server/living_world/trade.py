@@ -369,10 +369,10 @@ def sale_talk(messages) -> bool:
 
 
 # What really changed hands, from World's own trade result lines (MLWW_Trade Done): "(A handed B what; it was handed
-# over.)", and a merchant's sale "(P bought what from N for 52 gold; the goods and the gold were handed over.)".
+# over.)", a loan ("A lent B 50 gold, to be repaid within 7 days; it was handed over."), and a merchant's sale "(P bought what from N for 52 gold; the goods and the gold were handed over.)".
 _TRADE_TAIL = r"; (?:it was|the goods and the gold were) handed over"
 TRADE_RESULT = re.compile(r"\((?:[^()]|\([^()]*\))*?" + _TRADE_TAIL + r"[^()]*\)")
-_WHAT_EXTRA = re.compile(r" \((?:only \d+ were there|all .+? had)\)| instead of the .+? asked for")
+_WHAT_EXTRA = re.compile(r" \((?:only \d+ were there|all .+? had)\)| instead of the .+? asked for|(?: at \d+% interest)?, (?:\d+ gold )?to be repaid within \d+ days?")
 _GOLD = re.compile(r"(\d[\d,]*) gold")
 
 
@@ -397,7 +397,7 @@ def ledger(texts, npc: str, player: str) -> dict:
         # World's line itself has parentheses, so (( )) when Mantella shows it: the inner pair is the line
         for line in dict.fromkeys(m.group(0)[1:-1] for m in TRADE_RESULT.finditer(re.sub(r"\(\s*\(", '(', str(text)))):
             for giver, taker, gold_key, goods_key in moves:
-                m = re.match(_name(giver) + ' handed ' + _name(taker) + r" (.+?)" + _TRADE_TAIL, line)
+                m = re.match(_name(giver) + ' (?:handed|lent) ' + _name(taker) + r" (.+?)" + _TRADE_TAIL, line)
                 if not m:
                     continue
                 what = _WHAT_EXTRA.sub('', m.group(1)).strip()

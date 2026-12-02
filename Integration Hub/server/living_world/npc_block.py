@@ -12,7 +12,7 @@ import threading
 import time
 
 from . import bio_evolve, characters, contracts, facts_history
-from . import mod_facts
+from . import mod_facts, sheet_talk
 
 logger = logging.getLogger('Mantella')
 
@@ -102,17 +102,21 @@ def _people_ref(speaker: dict, people) -> tuple[str, str]:
 
 
 def npc_text(store, speaker: dict, people, player: str, world=None, chars=None, data=None, ties=None,
-             bio_changes: bool = True, knows=None) -> str:
+             bio_changes: bool = True, knows=None, today=None, speakers: int = 1, talk=None) -> str:
     """One NPC's Background and Now, as sent. knows(speaker) False: the NPC does not know who the hooded player is, so
-    the mod fact lines say "the hooded stranger" (live test 14)."""
+    the mod fact lines say "the hooded stranger" (live test 14). today, speakers: the talk's start day and how many
+    NPCs are in it (the sheet's module lines). talk: this save's sheet talk rows already read (sheet_talk.load)."""
     name = str(speaker.get('name') or '').strip()
     if not name:
         return ''
-    entry = characters.entry_for(name, speaker.get('race', ''), data=chars)
+    entry = characters.entry_for_save(name, speaker.get('race', ''), store, data=chars, talk=talk)
     mname, mref = _people_ref(speaker, people)
     state = bio_evolve.load(store, mname, mref) if store is not None else bio_evolve.empty()
-    lines = facts_history.background_lines(store, speaker, player, entry, world, values=state['values'], data=data, ties=ties)
+    remembered = _memory_of(store, mname, mref)
     stranger = knows is not None and not _safe_knows(knows, speaker)
+    lines = facts_history.background_lines(store, speaker, player, entry, world, values=state['values'], data=data, ties=ties,
+                                           memory_dict=remembered, today=today, speakers=speakers,
+                                           known_as=player_word(speaker, remembered, world, player, stranger))
     lines += mod_facts.npc_lines(speaker, HOODED_WORD if stranger else player)  # what other mods record (MLW_ModFacts)
     parts = []
     if lines:
@@ -122,6 +126,24 @@ def npc_text(store, speaker: dict, people, player: str, world=None, chars=None, 
         if now:
             parts.append(now)
     return '\n'.join(parts)
+
+
+def player_word(speaker: dict, remembered: dict | None, world, player: str, stranger: bool) -> str:
+    """How the NPC's remembered ties name the player: the hooded stranger when they do not recognise the hooded player,
+    the stranger when they never learned the name (nameless, as the memory masking says it), else the name."""
+    from . import memory  # not at the top, as in fact_memories
+    if stranger:
+        return HOODED_WORD
+    knows = knows_player(speaker, False, memory._player_talks(remembered or {}))
+    return memory.MASK_WORDS[memory.STRANGER] if nameless(remembered, world, player, knows) else player
+
+
+def _memory_of(store, name: str, ref_id: str) -> dict | None:
+    """The NPC's memory, read only, for the ties to the player on their sheet (None without a store)."""
+    if store is None:
+        return None
+    from . import memory  # not at the top, as in fact_memories
+    return memory._peek(store, name, ref_id)
 
 
 HOODED_WORD = 'the hooded stranger'  # the player, to an NPC who does not know who is under the hood
@@ -154,11 +176,13 @@ def text(store, speakers: list[dict], people, player: str, world=None, today=Non
                     fact_memories(store, mname, mref, found, player)
         chars = characters.load()
         data = facts_history.load(store)
+        talk = sheet_talk.load(store)
         ties = contracts.load_ties()
         for s, k in zip(speakers, keys):
             if k not in _frozen:
                 try:
-                    _frozen[k] = npc_text(store, s, people, player, world, chars, data, ties, bio_changes, knows)
+                    _frozen[k] = npc_text(store, s, people, player, world, chars, data, ties, bio_changes, knows,
+                                          today=today, speakers=len(speakers), talk=talk)
                 except Exception as e:
                     logger.warning(f"Living World: {s.get('name')}'s background could not be built ({e}); left out")
                     _frozen[k] = ''
@@ -281,6 +305,46 @@ def recognition_text(people, speakers, player: str, knows, world=None, hidden=No
     if strangers:
         lines.append(stranger_line(strangers, player))
     return '\n'.join(lines)
+
+
+def famous_here(world: dict | None) -> bool:
+    """The player is known by name where they are: fame FAME_KNOWN or more in the current hold, or Thane there. With no
+    world file or no hold (no World, or outside any hold) this is True: without the facts, everyone may know the name."""
+    if not isinstance(world, dict) or not isinstance(world.get('hold'), str) or not world['hold'].strip():
+        return True
+    return not hood_hides(world)
+
+
+def _names_player(entry: dict, player: str) -> bool:
+    return bool(player) and re.search(rf"(?<![\w']){re.escape(player)}(?![\w'])", str(entry.get('text') or ''), re.I) is not None
+
+
+def nameless(memory: dict | None, world: dict | None, player: str, knows_personally: bool) -> bool:
+    """True when this NPC has no way to know the player's name: they do not know the player personally (a tie, rank,
+    command or several talks), the player is not famous or Thane in this hold, they never talked with the player
+    knowing who it was (a talk where they did not learn the name, flagged nameless or unrecognised, does not count), no
+    memory of theirs (news, rumours, being told) names the player and they hold no folded older memories. Errs toward
+    knowing the name: any doubt, or a missing fact, gives False."""
+    if knows_personally or not player or player.lower() == 'the player' or famous_here(world):
+        return False
+    memory = memory if isinstance(memory, dict) else {}
+    if memory.get('name_known') or str(memory.get('earlier') or '').strip():
+        return False
+    for entry in memory.get('recent') or []:
+        if not isinstance(entry, dict) or entry.get('hidden'):
+            continue
+        met = not (entry.get('source') or entry.get('radiant') or entry.get('nameless') or entry.get('unrecognised'))
+        if met or _names_player(entry, player):
+            return False
+    return True
+
+
+def nameless_line(names, player: str) -> str:
+    """For NPCs who have never learned the player's name (nameless): they do not use it until the player gives it. The
+    name itself is never in this line (live test 15: a name in such a line got used)."""
+    who = ' and '.join(names)
+    return (f"(To {who}, the player is a stranger: {who} has never learned the player's name and does not use it unless "
+            f"the player says it.)")
 
 
 def stranger_line(names, player: str) -> str:

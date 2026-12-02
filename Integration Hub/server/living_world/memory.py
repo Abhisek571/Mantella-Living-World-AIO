@@ -22,7 +22,7 @@ import sqlite3
 import threading
 import time
 
-from . import archive, arcs, embed, lw_state, timeline, trade
+from . import annoyances, archive, arcs, earshot_memory, embed, lw_state, timeline, trade
 
 logger = logging.getLogger('Mantella')
 
@@ -52,6 +52,7 @@ KEEP_FLAGS = ('intimacy', 'harmed', 'death_close', 'rescue', 'fought_beside', 'f
               'taken', 'recognised', 'broken_promise')  # stay in the list ('promise' only lifts importance: open promises are in the facts list)
 ALWAYS_CAP = 8      # flagged memories (archive.FLAG_FLOORS) kept in the list per NPC; the rest merge into one line per flag
 NEWEST_ALWAYS = 5  # the newest memories always go first; the rest of recent compete by how strongly they are remembered
+HERE_TAG = ' (happened here)'  # on a recalled memory made where the talk now is
 RECALL_COUNT = 4  # older memories brought back by what the talk is about...
 RECALL_SHARE = 0.3  # ...in at most this part of the memory budget
 SHORT_IMPORTANCE = 0.2  # a talk too short for a summary is mostly small talk
@@ -72,9 +73,23 @@ META_ASK = (
     "0.5 a useful fact or a favour, 0.8 a promise, a fight or a gift that matters, 1 something life-changing), the main "
     "\"emotion\" in one word, the \"type\" (one of experience, relationship, knowledge, trauma, joy) and up to 4 short "
     "\"tags\" (people, places, things).\n")
+STRANGER_ASK = ("\n\n{names} met {player} as a stranger and never learned the name in this talk. In the memory and the "
+                "feelings call {player} \"a stranger\" (or \"the stranger\"), never by name.")
 HOODED_ASK = ("\n\n{names} did not recognise {player} in this talk: a hood hid their face, and they never learned the name. "
               "In the memory and the feelings call {player} \"a hooded stranger\" (or \"the hooded stranger\"), never by name.")
 META_JSON = ", \"importance\": 0.5, \"emotion\": \"...\", \"type\": \"experience\", \"tags\": []"
+# also asked in the summary call: what this talk changed about one of them for good (characters.apply_lasting)
+LASTING_SLOTS = ('religion', 'war_side', 'values', 'supports', 'standing', 'partner', 'wrong', 'met', 'likes', 'dislikes')
+LASTING_CHARS = 150
+LASTING_ASK = (
+    "Under \"lasting\", keep what each of them said about who they are or settled here for good, also when they only say "
+    "it for the first time and nothing changed: {{\"<their name>\": {{...}}}}, a few words each, in their own sense, with only "
+    "the keys this conversation showed: \"religion\" (what they believe or worship), \"war_side\" (their side in the civil "
+    "war), \"values\" (what they stand for or will not give up), \"supports\" (how they feel about a group: "
+    "{{\"<group>\": \"loves|likes|neutral|dislikes|hates\"}}), \"standing\" (how they stand with {player}), "
+    "\"partner\" (a partner), \"met\" (how they first met {player}), \"wrong\" (the worst wrong {player} did them), "
+    "\"likes\" and \"dislikes\" (food, gifts, places, habits). Never a passing mood, a guess, or what only {player} says "
+    "about them. If they showed none of this, then \"lasting\" is {{}}.\n")
 
 SUMMARY_PROMPT = (
     "You keep the memories of {names} in {game}. Below is a conversation they just had with {player}.\n"
@@ -89,9 +104,10 @@ SUMMARY_PROMPT = (
     "Write a debt as \"<who> owes <whom> <amount> gold for <what>\" (gold still to pay after a trade or a deal), with "
     "\"by\" the one who owes. \"by\" is who promised it ({player} or a name), \"due_in_days\" is the days until it is due if they said when "
     "(tomorrow is 1), otherwise null. Leave out vague talk like \"someday\" unless it is a real promise. In \"kept\", "
-    "copy word for word any open promise below that this conversation shows was done.\n" + META_ASK +
+    "copy word for word any open promise below that this conversation shows was done.\n" + META_ASK + LASTING_ASK +
     "Answer only with JSON: {{\"memory\": \"...\", \"feelings\": {{\"<name>\": \"...\"}}, \"moods\": {{\"<name>\": \"...\"}}, "
-    "\"promises\": [{{\"text\": \"...\", \"by\": \"...\", \"due_in_days\": null}}], \"kept\": []" + META_JSON + "}}\n\n"
+    "\"promises\": [{{\"text\": \"...\", \"by\": \"...\", \"due_in_days\": null}}], \"kept\": [], "
+    "\"lasting\": {{}}" + META_JSON + "}}\n\n"
     "Open promises: {promises}\n\n"
     "Who they are:\n{bios}")
 
@@ -534,6 +550,8 @@ def render(memory: dict, budget_tokens: int = DEFAULT_BUDGET, store: MemoryStore
     share = used + int(budget_tokens * RECALL_SHARE)
     for row in recalled or []:
         line = _line(row)
+        if row.get('here'):
+            line += HERE_TAG  # made where this talk is (archive.rank)
         if row.get('arc_line'):
             line = f"{row['arc_line']}\n{line}"
         if fits(line, min(share, budget_tokens)):
@@ -772,6 +790,60 @@ def _summary_data(reply: str) -> dict:
     return _cut_short(text)
 
 
+def _lasting_value(slot: str, value, stances) -> object:
+    """One lasting value as kept: supports a {faction: stance} dict with known stances only, any other slot one line of
+    text cut to LASTING_CHARS; empty when it holds nothing usable."""
+    if slot == 'supports':
+        groups = value if isinstance(value, dict) else {}
+        found = {' '.join(str(f).split())[:80]: str(s).strip().lower() for f, s in groups.items() if isinstance(s, str)}
+        return {f: s for f, s in found.items() if f and s in stances}
+    return ' '.join(value.split())[:LASTING_CHARS] if isinstance(value, str) else ''
+
+
+def parse_lasting(data: dict, names: list[str]) -> dict[str, dict[str, object]]:
+    """The summary's "lasting" part: {name: {slot: value}} for the NPCs in names only (in any letter case, given back as
+    named there) and LASTING_SLOTS only; empty values are left out. A reply without it gives {}."""
+    from . import characters
+    lasting = data.get('lasting') if isinstance(data, dict) else None
+    if not isinstance(lasting, dict):
+        return {}
+    by_low = {str(n).lower(): n for n in names or []}
+    out = {}
+    for who, slots in lasting.items():
+        name = by_low.get(str(who).strip().lower())
+        if not name or not isinstance(slots, dict):
+            continue
+        values = {slot: _lasting_value(slot, value, characters.STANCES) for slot, value in slots.items() if slot in LASTING_SLOTS}
+        values = {slot: value for slot, value in values.items() if value}
+        if values:
+            out[name] = values
+    return out
+
+
+def save_lasting(name: str, npc, reply: str, ctx: dict, store=None) -> list[str]:
+    """What this talk changed for good about one NPC (the summary's "lasting" part) into this save's talk rows of their
+    character sheet (characters.apply_lasting; store: the talk's memory store, whose folder keeps them), with the game's
+    live values from their npc state (ctx npc_for(npc), when the caller has it). Returns the changed slots. Nothing for
+    a talk among NPCs, a mid-talk reload summary, a reply without it, or no store."""
+    if not reply or store is None or ctx.get('is_radiant') or ctx.get('is_reload'):  # only the end-of-talk summary writes the sheet
+        return []
+    updates = parse_lasting(_summary_data(reply), [name]).get(name)
+    if not updates:
+        return []
+    if ctx.get('mask_word'):  # they never knew the name: it stays out of their sheet too
+        updates = {slot: mask_player(value, ctx.get('player') or '', ctx['mask_word']) if isinstance(value, str) else value
+                   for slot, value in updates.items()}
+    from . import characters
+    state = ctx['npc_for'](npc) if callable(ctx.get('npc_for')) else {}
+    state = state if isinstance(state, dict) else {}
+    race = str(state.get('race') or getattr(npc, 'race', '') or '')  # the speaker's race, as the Characters page keys it
+    live = characters.live_values(state, ctx.get('player') or 'the player')
+    changed = characters.apply_lasting(name, race, updates, live, store)
+    if changed:
+        logger.log(23, f"Living World: this talk changed {name}'s character sheet: {', '.join(changed)}")
+    return changed
+
+
 # live test 19: World refused Gerdur's hand-over of goat cheese ("(Nothing happened: ... Goat Cheese Wedge is worth 13
 # gold.)"), and the summary kept the sale nobody finished as the player's promise to pay ("<player> must pay thirteen gold
 # for the wedge of goat cheese before Gerdur hands it over"); her next greeting was "Still owe me thirteen gold for that
@@ -901,7 +973,8 @@ def add_promises(memory: dict, reply: str, day: int, stamp: dict | None = None, 
         for fact in memory['facts']:
             unkept = (fact.get('due_day', -1) >= 0 and day - fact['due_day'] > LAPSE_DAYS) or (
                 fact.get('due_day', -1) < 0 and fact.get('day', -1) >= 0 and day - fact['day'] > UNDATED_LAPSE_DAYS)
-            if fact.get('status') == 'lapsed' and id(fact) not in before and unkept:  # lapsed by time, not by the open cap
+            if fact.get('status') == 'lapsed' and id(fact) not in before and unkept and annoyances.allowed('broken_promises'):
+                # lapsed by time, not by the open cap; Grudges off (annoyances): nobody holds it against the player
                 memory['recent'].append({'day': day, 'hour': -1, 'text': f"A promise was not kept: {fact['text']}",
                                          'witnesses': [], 'type': 'relationship', 'flags': ['broken_promise'], 'source': 'own',
                                          **stamp})  # of this save's line, like the talk that noticed it
@@ -910,6 +983,58 @@ def add_promises(memory: dict, reply: str, day: int, stamp: dict | None = None, 
         still_open = [f for f in memory['facts'] if f.get('status') == 'open']
         room = MAX_FACTS - len(still_open)
         memory['facts'] = (settled[-room:] if room > 0 else []) + still_open
+
+
+_AMOUNT = re.compile(r"(?<![\d,.])(\d[\d,]*)\s*(?:gold|septims?|coins?)\b", re.I)
+
+
+def _promiser_side(fact: dict, name: str, player: str) -> str:
+    """'player' or 'npc': who made the promise ('' for someone else, whose promise a trade here cannot settle)."""
+    by = ' '.join(str(fact.get('by') or '').split()).lower()
+    if by in (player.lower(), 'the player'):
+        return 'player'
+    return 'npc' if by in ('', name.lower()) else ''
+
+
+def _trade_keeps(text: str, gold: int, goods: list) -> bool:
+    """True when what was handed over is exactly what the promise names: its gold amount, or a ware's whole name
+    (a plural 's' aside). Anything looser leaves the promise alone."""
+    if gold and any(int(amount.replace(',', '')) == gold for amount in _AMOUNT.findall(str(text))):
+        return True
+    words = f" {_norm(text)} "
+    for ware in goods:
+        ware = _norm(re.sub(r"^\d[\d,]*\s+", '', str(ware)))
+        if ware and (f" {ware} " in words or f" {ware}s " in words):
+            return True
+    return False
+
+
+def settle_by_trade(memory: dict, texts, name: str, player: str, day: int, stamp: dict | None = None) -> list[str]:
+    """Open promises the game's own trade results in this talk kept (World's "X handed Y ...; it was handed over"
+    lines): the player's by what they handed this NPC, the NPC's by what they handed the player. Each kept one is
+    marked kept and remembered in one line, with how late it was. Returns the promises kept."""
+    if day < 0 or not player or not name:
+        return []
+    record = trade.ledger(texts, name, player)
+    if not trade.moved(record):
+        return []
+    handed = {'player': (record['paid'], record['goods_in']), 'npc': (record['back'], record['goods_out'])}
+    stamp = stamp or {}
+    kept = []
+    for fact in memory['facts']:
+        side = _promiser_side(fact, name, player) if fact.get('status') == 'open' else ''
+        if not side or not _trade_keeps(fact.get('text'), *handed[side]):
+            continue
+        fact.update(status='kept', settled_day=day, settled_by='trade', **({'settled_talk': stamp['talk'], 'settled_seq': stamp['seq']}
+                                                                          if stamp else {}))
+        due = fact.get('due_day', -1)
+        late = day - due if isinstance(due, int) and 0 <= due < day else 0
+        who = player if side == 'player' else name
+        memory['recent'].append({'day': day, 'hour': -1, 'witnesses': [], 'type': 'relationship', 'source': 'own',
+                                 'text': f"{who} kept a promise: {fact['text']}" + (f" ({late} day{'s' if late != 1 else ''} late)" if late else ''),
+                                 **stamp})
+        kept.append(fact['text'])
+    return kept
 
 
 def _norm(text) -> str:
@@ -949,8 +1074,68 @@ def add_profile(memory: dict, reply: str, name: str) -> None:
         memory['profile'] = clean_profile(values.get(name, values))
 
 
+_DEBT = re.compile(r"\bowes?\b|\bdebt\b", re.I)
+
+
+def is_debt(text: str) -> bool:
+    """A promise that is a debt ("Brom owes Sven 50 gold", "I owe ...", "the debt ..."): what debt_lines stops."""
+    return bool(_DEBT.search(text or ''))
+
+
 def open_promises(memory: dict) -> list[str]:
     return [f['text'] for f in memory.get('facts', []) if f.get('status') == 'open' and not f.get('hidden_with')]
+
+
+WITHDRAWN = 'withdrawn'  # a debt whose custom event was taken back: kept, never shown
+
+
+def add_debt(store: MemoryStore, name: str, ref_id: str, text: str, by: str, day: int, due_day: int = -1,
+             event_id: str = '', known: bool = False, run: str = '') -> bool:
+    """A debt agreed in a custom event ("deal:", effects.py) as an open promise in this NPC's memory, stored like one
+    the summary found (open_promises, the sheet's Debt line). known: someone else's debt this NPC was shown proof of.
+    run: which apply of that event placed it (set_debt_status acts on one run only). False when the same debt is
+    already open, or nothing could be saved. Never raises."""
+    text = ' '.join(str(text or '').split())[:MAX_FACT_CHARS]
+    if not text or not name:
+        return False
+    try:
+        with store.lock(name, ref_id):
+            mem = store.load(name, ref_id)
+            if any(f.get('status') == 'open' and _same_promise(f.get('text', ''), text) for f in mem['facts']):
+                return False
+            fact = {'kind': 'promise', 'text': text, 'by': str(by or ''), 'day': _int(day), 'due_day': _int(due_day),
+                    'status': 'open', 'source': 'custom event', 'custom_event': str(event_id or ''),
+                    'effect_run': str(run or '')}
+            if known:
+                fact['known'] = True
+            branch = timeline.current(store)
+            fact.update(branch.stamp() if branch is not None else {})
+            mem['facts'].append(fact)
+            store.save(name, ref_id, mem)
+            return True
+    except Exception as e:
+        logger.warning(f"Living World: could not add a debt for {name} ({e})")
+        return False
+
+
+def set_debt_status(store: MemoryStore, name: str, ref_id: str, event_id: str, status: str, run: str | None = None) -> int:
+    """The debts one custom event added (add_debt) open again ('open') or withdrawn (WITHDRAWN); run: only those that
+    apply placed (an edit's earlier, replaced debt stays withdrawn). A debt paid or lapsed meanwhile is left as it is.
+    Returns how many changed. Never raises."""
+    before = WITHDRAWN if status == 'open' else 'open'
+    try:
+        with store.lock(name, ref_id):
+            mem = store.load(name, ref_id)
+            mine = [f for f in mem['facts'] if event_id and f.get('custom_event') == event_id and f.get('status') == before
+                    and (run is None or f.get('effect_run', '') == run)]
+            for fact in mine:
+                fact['status'] = status
+            if mine:
+                store.save(name, ref_id, mem)
+            return len(mine)
+    except Exception as e:
+        logger.warning(f"Living World: could not change a debt for {name} ({e})")
+        return 0
 
 
 def _ago(days: int) -> str:
@@ -971,22 +1156,30 @@ def _promise_line(fact: dict, player: str, name: str, today: int | None) -> str:
 
 
 def facts_text(memory: dict, game_facts: list[dict], today: int | None, player: str, name: str, budget_tokens: int = FACT_TOKENS,
-               profile: dict | None = None, branch=None) -> str:
+               profile: dict | None = None, branch=None, companion: bool = False, talked_often: bool = True,
+               debts: bool = True) -> str:
     """Definite facts, most important first, up to the budget: when you last talked, promises, then what the game
     recorded, then what wins them over. game_facts are lw_state.game_facts() rows, already checked for expiry, dated
-    by the game side; today is dated like the memories (MANTELLA_DAY)."""
+    by the game side; today is dated like the memories (MANTELLA_DAY). companion: a current follower, who was with the
+    player all along, so "last talked N days ago" would be wrong for them; it is left out. talked_often False (the MCM's
+    Annoyances page, reminders off): no "you talked N times lately" line. debts False (Money and bounties off): an open
+    debt ("... owes ...") is left out of the promises; it stays stored and comes back once the switch is on."""
     rows = []  # (priority, block, line); the budget goes to the highest priority first, ties keep this order
     last = next((e.get('day', -1) for e in reversed(memory.get('recent', [])) if e.get('day', -1) >= 0 and not e.get('radiant')
                  and not e.get('hidden') and timeline.usable(branch, e)), -1)
-    if today is not None and last >= 0 and today > last:
+    if today is not None and last >= 0 and today > last and not companion:
         rows.append((3, 0, f"You last talked with {player} {_ago(today - last)}."))
+    lately = _talks_lately(memory, today, branch)
+    if talked_often and lately >= OFTEN_TALKS:
+        rows.append((1, 0, f"You talked with {player} {lately} times in the last {OFTEN_DAYS} days."))
     # after loading an earlier save: a promise made on a later day is not shown, one settled on a later day is open again
     later = lambda day: today is not None and 0 <= today < _int(day)
     # the same for a promise made, or kept, in a talk after the loaded save (timeline.py)
     settled_aside = lambda f: not timeline.usable(branch, {'talk': f.get('settled_talk'), 'seq': f.get('settled_seq')})
     promises = [f for f in memory.get('facts', []) if not later(f.get('day', -1)) and not f.get('hidden_with') and timeline.usable(branch, f)
                 and (f.get('status') == 'open' or (f.get('status') == 'kept' and settled_aside(f))
-                     or (f.get('status') in ('kept', 'lapsed') and later(f.get('settled_day', -1))))]
+                     or (f.get('status') in ('kept', 'lapsed') and later(f.get('settled_day', -1))))
+                and (debts or not is_debt(f.get('text', '')))]
     overdue = lambda f: today is not None and 0 <= f.get('due_day', -1) < today
     rows += [(3 if overdue(f) else 2, 1, _promise_line(f, player, name, today)) for f in sorted(promises, key=lambda f: not overdue(f))]
     for fact in game_facts:
@@ -1005,6 +1198,19 @@ def facts_text(memory: dict, game_facts: list[dict], today: int | None, player: 
         kept[block].append(f"- {row}")
         used += tokens(row) + 1
     return '\n'.join(f"{headings[b]}\n" + '\n'.join(kept[b]) for b in (0, 1) if kept[b])
+
+
+OFTEN_TALKS = 5  # talks in OFTEN_DAYS that make 'you talked N times lately' worth saying
+OFTEN_DAYS = 7
+
+
+def _talks_lately(memory: dict, today: int | None, branch=None) -> int:
+    """Talks with the player in the last OFTEN_DAYS days (memories of talks, not news, rumours or talks among NPCs)."""
+    if today is None:
+        return 0
+    return sum(1 for e in memory.get('recent', []) if today - OFTEN_DAYS < e.get('day', -1) <= today and not e.get('radiant')
+               and not e.get('hidden') and e.get('source', 'seen') == 'seen' and (e.get('text') or e.get('shared'))
+               and timeline.usable(branch, e))
 
 
 def long_known_bonus(memory: dict, budget_tokens: int) -> int:
@@ -1029,10 +1235,12 @@ def is_player_talk(entry: dict) -> bool:
 
 
 HOODED = 'a hooded stranger'  # who the player is in the memory of a talk where the NPC did not recognise them
+STRANGER = 'a stranger'  # ...and where the NPC never learned the player's name (npc_block.nameless)
+MASK_WORDS = {HOODED: 'the hooded stranger', STRANGER: 'the stranger'}  # the name's place in such a memory
 _STRANGER_WORDS = r'(?:hooded\s+)?(?:stranger|figure|man|woman|traveller|traveler|fellow|visitor|customer)'
 
 
-def mask_player(text: str, player: str) -> str:
+def mask_player(text: str, player: str, word: str = 'the hooded stranger') -> str:
     """text with the player's name taken out, for an NPC who did not know who the player was: "A hooded stranger, Player,
     came in" -> "A hooded stranger came in", "gave Player the key" -> "gave the hooded stranger the key". Never raises."""
     try:
@@ -1041,13 +1249,13 @@ def mask_player(text: str, player: str) -> str:
             return text
         p = re.escape(name)
         # "a hooded stranger, Player," / "a hooded stranger named Player" / "the stranger Player": the name goes, the words stay
-        text = re.sub(rf"\b((?:an?|the)\s+{_STRANGER_WORDS})(?:\s*,\s*|\s+(?:named|called)\s+|\s+){p}\b\s*,?", r"\1 ", text,
+        text = re.sub(rf"\b((?:an?|the)\s+{_STRANGER_WORDS})(?:\s*,\s*|\s+(?:named|called)\s+|\s+)(?:the\s+)?{p}\b\s*,?", r"\1 ", text,
                       flags=re.I)
         text = re.sub(rf",\s*{p}\b(?=\s*[!?.,])", '', text, flags=re.I)  # spoken to by name: "Well met, Player!"
-        text = re.sub(rf"\b{p}'s\b", "the hooded stranger's", text, flags=re.I)
-        text = re.sub(rf"\b{p}\b", "the hooded stranger", text, flags=re.I)
+        text = re.sub(rf"\b(?:the\s+)?{p}'s\b", f"{word}'s", text, flags=re.I)
+        text = re.sub(rf"\b(?:the\s+)?{p}\b", word, text, flags=re.I)
         text = re.sub(r'\s+([,.;:!?])', r'\1', re.sub(r'[ \t]{2,}', ' ', text)).strip()
-        return re.sub(r'(^|[.!?]\s+)the hooded', lambda m: m.group(1) + 'The hooded', text)
+        return re.sub(rf'(^|[.!?]\s+){re.escape(word)}', lambda m: m.group(1) + word[:1].upper() + word[1:], text)
     except Exception:
         return text
 
@@ -1732,6 +1940,7 @@ def summarize(ctx: dict, store: MemoryStore) -> bool:
     threads = summaries.get_threads_for_summarization(ctx['messages'], ctx['npcs_in_conversation'])
     wanted = {c.name: c for c in ctx['npcs_to_summarize']}
     threads = {name: p for name, p in threads.items() if name in wanted}
+    threads = earshot_memory.as_heard(threads)  # a whisper or a line out of earshot stays out of who did not hear it
     player = ctx['npcs_in_conversation'].get_player_name() or 'the player'
     day, hour = day_hour(ctx.get('end_timestamp'))
     is_minor = ctx.get('is_minor') or (lambda character: False)
@@ -1799,10 +2008,13 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
     NPCs or a summary that fails leaves those lines for the next talk."""
     params = threads[group[0]]
     hooded = {name for name in group if unrecognised(wanted[name])}
+    nameless = ctx.get('nameless') or (lambda character: False)  # never learned the player's name (npc_block.nameless)
+    strangers = {name for name in group if name not in hooded and nameless(wanted[name])}
     talk = params.messages.get_talk_only()
-    if hooded and told_name(_player_lines(talk), player):
-        hooded = set()  # the player said their name in this talk: the memory keeps it (live test 18)
-    who = HOODED if hooded and len(hooded) == len(group) else player  # the name, unless nobody here knew it
+    if (hooded or strangers) and told_name(_player_lines(talk), player):
+        hooded, strangers = set(), set()  # the player said their name in this talk: the memory keeps it (live test 18)
+    # the name, unless nobody here knew it (a group where some did keeps it: they may say it aloud)
+    who = HOODED if hooded and len(hooded) == len(group) else (STRANGER if strangers and len(strangers) == len(group) else player)
     used = talk and not ctx.get('is_radiant') and not ctx.get('is_reload')  # only then does this talk save those lines
     taken = vanilla_dialogue(params.messages, player, skip=None) if used else ()
     earlier = vanilla_dialogue(params.messages, player, store, day, ctx.get('chatter_filter', True), compacted_sources(store, taken))
@@ -1836,6 +2048,8 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
             prompt += PROFILE_ASK.format(names=', '.join(unrated))
         if who == HOODED:
             prompt += HOODED_ASK.format(names=', '.join(group), player=player)
+        elif who == STRANGER:
+            prompt += STRANGER_ASK.format(names=', '.join(group), player=player)
         if len(group) == 1 and not ctx.get('is_radiant'):
             prompt += FIRST_PERSON.format(name=group[0])
         prompt += NO_RELATIVE
@@ -1863,13 +2077,17 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
     if not text:
         return
     text = with_record(strip_relative(text), records, player)
-    if who == HOODED:  # they never knew the name: it stays out of this memory and their feeling
-        text = mask_player(text, player)
-        feelings = {k: mask_player(v, player) for k, v in feelings.items()}
+    if who in MASK_WORDS:  # they never knew the name: it stays out of this memory and their feeling
+        text = mask_player(text, player, MASK_WORDS[who])
+        feelings = {k: mask_player(v, player, MASK_WORDS[who]) for k, v in feelings.items()}
     meta = parse_meta(reply) if reply else {'importance': SHORT_IMPORTANCE}
     entry = {'day': day, 'hour': hour, 'text': text, 'witnesses': list(group)}
     if len(group) > 1:
         entry = {'day': day, 'hour': hour, 'shared': store.save_shared(entry), 'witnesses': list(group)}
+    if isinstance(ctx.get('place'), str) and ctx['place'].strip():
+        entry['place'] = ' '.join(ctx['place'].split())[:120]  # where the talk was: recalled more readily there
+    if who == STRANGER:
+        entry['nameless'] = True  # a talk where they did not learn the name: never tells them it later (npc_block.nameless)
     entry.update(meta)
     entry.update(story)
     if ctx.get('is_radiant'):
@@ -1884,7 +2102,7 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
         if is_minor(npc) and minor_unsafe(text, feelings.get(name), story.get('arc_label'), story.get('arc_summary')):
             # a child keeps no adult wording: an own entry (never the shared one) with those sentences taken out, and
             # nothing else from the summary (no promises, feeling or story from that talk)
-            own_entry = {k: v for k, v in entry.items() if k in ('day', 'hour', 'witnesses', 'importance', 'radiant', 'reload')}
+            own_entry = {k: v for k, v in entry.items() if k in ('day', 'hour', 'witnesses', 'importance', 'radiant', 'reload', 'place')}
             own_entry['text'] = for_minor(text)
             own_reply, own_feelings = '', {}
             if saved is not None:
@@ -1892,8 +2110,8 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
             logger.log(23, f"Living World: adult wording left out of {name}'s memory of this talk (a child)")
         try:  # one NPC's file failing must not cost the others this talk
             with store.lock(name, npc.ref_id):
-                _save_talk(store, name, npc, own_entry, own_reply, own_feelings, day, dict(ctx, talk_texts=_thread_texts(params.messages),
-                                                                                           player=player), summaries, is_minor, diary_for,
+                own_ctx = dict(ctx, talk_texts=_thread_texts(params.messages), player=player, mask_word=MASK_WORDS.get(who))
+                _save_talk(store, name, npc, own_entry, own_reply, own_feelings, day, own_ctx, summaries, is_minor, diary_for,
                            parse_moods(own_reply, group) if own_reply else {}, branch)
         except Exception as e:
             logger.warning(f"Living World: this talk could not be saved for {name} ({e}); the others are kept")
@@ -1955,6 +2173,9 @@ def _save_talk(store: MemoryStore, name: str, npc, entry: dict, reply: str, feel
         _link_promises(added, memory, reply, day, stamp, branch, refused_goods(ctx.get('talk_texts')))
         if not is_minor(npc):
             add_profile(memory, reply, name)
+    if not ctx.get('is_radiant') and ctx.get('talk_texts'):  # gold or goods really handed over keep a promise that named them
+        for text in settle_by_trade(memory, ctx['talk_texts'], name, ctx.get('player') or '', day, stamp):
+            logger.log(23, f"Living World: a trade in this talk kept a promise of {name}'s: {text}")
     thin_flag(memory, 'gift', keep_last=2, total_key='gift_gold')
     if feelings.get(name):
         _set_feeling(memory, feelings[name], day, stamp)
@@ -1964,6 +2185,10 @@ def _save_talk(store: MemoryStore, name: str, npc, entry: dict, reply: str, feel
     if diary_for(npc):
         write_diary(store, name, npc.ref_id, memory, summaries, day, ctx.get('language', 'English'), stamp)
     _fold_and_save(store, name, npc.ref_id, memory, summaries, branch)
+    try:  # the memory is saved: a character sheet that cannot be written must not undo that
+        save_lasting(name, npc, reply, ctx, store)
+    except Exception as e:
+        logger.warning(f"Living World: what this talk changed for good about {name} could not be kept ({e})")
 
 
 def memory_text(text: str, ctx: dict, store: MemoryStore, budget_tokens: int = DEFAULT_BUDGET, budget_for=None) -> str:
@@ -1984,6 +2209,8 @@ def memory_text(text: str, ctx: dict, store: MemoryStore, budget_tokens: int = D
     # memories made after the loaded save are left out (None: older game side); game_days, when the caller has it, lets
     # a counter still holding a newer save be told apart
     branch = timeline.current(store, ctx.get('game_days'))
+    talked_often = annoyances.allowed('talked_often')
+    debts = annoyances.allowed('debt_lines')
     for character in characters:
         try:
             memory = store.load(character.name, character.ref_id)
@@ -1999,7 +2226,8 @@ def memory_text(text: str, ctx: dict, store: MemoryStore, budget_tokens: int = D
         if profile and ctx.get('profile_seen'):
             ctx['profile_seen'](character, profile)
         known = facts_text(memory, facts_for(character), today, player, character.name, max(FACT_TOKENS // share, MIN_GROUP_FACT_TOKENS), profile,
-                           branch)
+                           branch, companion=bool(ctx.get('companion') and ctx['companion'](character)), talked_often=talked_often,
+                           debts=debts)
         if ctx.get('log_facts'):
             ctx['log_facts'](character, known)  # the debug log: what of the facts went into this prompt
         recalled = []
@@ -2007,7 +2235,7 @@ def memory_text(text: str, ctx: dict, store: MemoryStore, budget_tokens: int = D
             extra = ctx['recall_query'](character) if ctx.get('recall_query') else ''
             others = [c.name for c in characters if c is not character] + [player]
             recalled = recall(store, character.name, character.ref_id, memory, recall_query(memory, others, extra, store, branch), today,
-                              branch=branch)
+                              branch=branch, here=ctx.get('place') or '')
         extra = ctx['extra_for'](character) if ctx.get('extra_for') else ''  # menu dialogue since her last talk, as said
         body = '\n'.join(part for part in (known, render(memory, budget // share, store, today, recalled, branch), extra) if part)
         if body and ctx.get('knows_player') and ctx['knows_player'](character):  # the hooded stranger was the player
@@ -2030,7 +2258,7 @@ def recall_query(memory: dict, people: list[str], extra: str = '', store: Memory
 
 
 def recall(store: MemoryStore, name: str, ref_id: str, memory: dict, query: str, today: int | None = None,
-           limit: int = RECALL_COUNT, branch=None) -> list[dict]:
+           limit: int = RECALL_COUNT, branch=None, here: str = '') -> list[dict]:
     """Older memories (in the archive, no longer in recent) that fit the query, by meaning when the model is ready,
     else by shared words, times how strongly each is still remembered (archive.rank). Hidden ones, ones from a later
     day and ones from talks after the loaded save (branch, timeline.py) never come back. Of several that belong to one
@@ -2047,7 +2275,7 @@ def recall(store: MemoryStore, name: str, ref_id: str, memory: dict, query: str,
         rows = [r for r in store_db.rows() if r['id'] not in in_recent and not later(r.get('day', -1)) and r.get('text')
                 and timeline.usable(branch, r)]
         rows = archive.search_rows(rows)  # on the request thread: a huge archive must not hold up the reply
-        ranked = archive.rank(query, rows, today, open_promises(memory), embed.current(), limit * 3)
+        ranked = archive.rank(query, rows, today, open_promises(memory), embed.current(), limit * 3, here=here)
         store_db.store_vectors(rows)
         lines = arcs.lines_for(store_db, [row for _, row in ranked], lambda r: timeline.usable(branch, r)) if any(
             row.get('arc') for _, row in ranked) else {}

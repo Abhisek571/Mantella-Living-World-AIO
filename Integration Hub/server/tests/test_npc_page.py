@@ -1,7 +1,7 @@
 """Offline tests for the NPCs page (server/living_world/npc_page_ui.py): every section's view and action with a
 temporary save, the mismatch lines, the delete confirm step, and that the page builds with optional parts absent.
 Run with a Python 3.11: test_npc_page.py <repo server dir>"""
-import json, os, sys, tempfile
+import html, json, os, sys, tempfile
 from pathlib import Path
 
 SERVER = Path(sys.argv[1])
@@ -147,6 +147,146 @@ with tempfile.TemporaryDirectory() as tmp:
           and P.background_view(ctx)['flag_never_intimate'] is True)
     check('reset background keeps flags', 'back to' in P.reset_background(ctx) and C.entry_for('Lydia', 'Nord') == dict(
         C.clean({'flags': {'never_intimate': True}}), name='Lydia', race='Nord'), C.entry_for('Lydia', 'Nord'))
+
+    # --- 3a. character sheet rows -----------------------------------------------------------------------------------------
+    def save_bg(view, sheet=None, **changed):
+        fields = {k: view['b_' + k] for k in ('race', 'sex', 'role', 'role_pin', 'religion', 'values', 'stances', 'custom')}
+        fields.update(changed)
+        flag_values = [view['flag_' + k] for k in C.FLAG_KEYS]
+        return P.save_background(ctx, *fields.values(), flag_values, sheet=sheet)
+
+    bg = P.background_view(ctx)
+    check('sheet: age, rows, boxes and locks in the view', all(k in bg for k in ('b_age', 'sh_rows', 'sh_met', 'sh_lock_met',
+                                                                                 'sh_lock_religion')), sorted(bg))
+    check('sheet: rows show every group the prompt has', 'Identity' in bg.get('sh_rows', '') and 'Life' in bg.get('sh_rows', ''),
+          bg.get('sh_rows'))
+    said = save_bg(bg, {'age_group': 'old', 'slots': {'met': 'Inga came to <b>Dragonsreach</b>', 'likes': 'sweetrolls'},
+                        'locks': {'met': True}})
+    entry = C.entry_for('Lydia', 'Nord')
+    check('sheet: saved as yours through set_slot, locked, with the age', 'Saved' in said
+          and entry.get('met') == 'Inga came to <b>Dragonsreach</b>' and entry['source'].get('met') == 'you'
+          and entry['source'].get('likes') == 'you' and entry.get('locks') == ['met']
+          and entry['locked'].get('age_group') == 'old', (said, entry))
+    bg = P.background_view(ctx)
+    check('sheet: the view reads them back', bg['b_age'] == 'old' and bg['sh_met'] == 'Inga came to <b>Dragonsreach</b>'
+          and bg['sh_lock_met'] is True and bg['sh_lock_likes'] is False, bg)
+    check('sheet: page text is escaped', '<b>Dragonsreach' not in bg['sh_rows'] and '&lt;b&gt;Dragonsreach' in bg['sh_rows'],
+          bg['sh_rows'])
+    save_bg(bg, religion='follows Kynareth')  # the Fill everything path: no sheet fields at all
+    entry = C.entry_for('Lydia', 'Nord')
+    check('sheet: a save without the sheet keeps age, slots and locks', entry['locked'].get('age_group') == 'old'
+          and entry.get('met') == 'Inga came to <b>Dragonsreach</b>' and entry.get('locks') == ['met']
+          and entry.get('religion') == 'follows Kynareth', entry)
+    bg = P.background_view(ctx)
+    save_bg(bg, {'age_group': bg['b_age'], 'slots': {'met': 'Inga came to Dragonsreach at night'}, 'locks': {'met': True}})
+    entry = C.entry_for('Lydia', 'Nord')
+    check('sheet: you can change a slot you locked; the old value is kept as was',
+          entry.get('met') == 'Inga came to Dragonsreach at night' and entry['was'].get('met') == 'Inga came to <b>Dragonsreach</b>'
+          and entry['locked'].get('age_group') == 'old' and entry.get('locks') == ['met'], entry)
+    save_bg(P.background_view(ctx), {'age_group': 'old', 'slots': {}, 'locks': {'met': False}})
+    check('sheet: unticking Lock unlocks', 'locks' not in C.entry_for('Lydia', 'Nord'), C.entry_for('Lydia', 'Nord'))
+    save = ctx.save_store  # the picked save: talks keep what they change there
+    check('sheet: the page knows the picked save', save is not None and save.root == ctx.store.root)
+    check('sheet: a talk now may not change met (set once), but may set wrong', C.apply_lasting(
+        'Lydia', 'Nord', {'met': 'elsewhere', 'wrong': 'Inga stole her shield'}, {}, save) == ['wrong'])
+    bg = P.background_view(ctx)
+    check("sheet: the talk row says it is this save's", html.escape(P.THIS_SAVE) in bg['sh_rows']
+          and bg['sh_wrong'] == 'Inga stole her shield' and 'No save picked' not in bg['sh_rows'], bg['sh_rows'])
+    check('sheet: the talk row is not in the shared sheet', 'wrong' not in C.entry_for('Lydia', 'Nord'))
+    save_bg(bg, {'age_group': 'old', 'slots': {'wrong': bg['sh_wrong']}, 'locks': {}})
+    check("sheet: an unchanged talk value stays the save's talk row", 'wrong' not in C.entry_for('Lydia', 'Nord')
+          and C.entry_for_save('Lydia', 'Nord', save)['source'].get('wrong') == 'talk', C.entry_for('Lydia', 'Nord'))
+    stale = P.background_view(ctx)  # the page is loaded, then a talk writes a new value before Save
+    check('sheet: the view keeps what each box showed', stale['sh_shown'].get('wrong') == 'Inga stole her shield'
+          and 'religion' in stale['sh_shown'], stale.get('sh_shown'))
+    C.apply_lasting('Lydia', 'Nord', {'wrong': 'Inga burned her house'}, {}, save)
+    save_bg(stale, {'age_group': 'old', 'slots': {'wrong': stale['sh_wrong'], 'likes': 'honey cake'}, 'locks': {},
+                    'shown': stale['sh_shown']})
+    entry, seen = C.entry_for('Lydia', 'Nord'), C.entry_for_save('Lydia', 'Nord', save)
+    check("sheet: Save after a talk wrote a slot keeps the talk's new value (the box was left as loaded)",
+          seen.get('wrong') == 'Inga burned her house' and seen['source'].get('wrong') == 'talk' and 'wrong' not in entry
+          and entry.get('likes') == 'honey cake' and entry['source'].get('likes') == 'you' and entry['at'].get('likes'), entry)
+    bg = P.background_view(ctx)
+    save_bg(bg, {'age_group': 'old', 'slots': {'wrong': 'Inga lied to her'}, 'locks': {}, 'shown': bg['sh_shown']})
+    entry, seen = C.entry_for('Lydia', 'Nord'), C.entry_for_save('Lydia', 'Nord', save)
+    check('sheet: a typed value goes to the shared sheet with its time and beats the older talk row',
+          entry.get('wrong') == 'Inga lied to her' and entry['source'].get('wrong') == 'you' and entry['at'].get('wrong')
+          and seen['wrong'] == 'Inga lied to her' and 'wrong' not in seen.get('save_talk', []), (entry, seen))
+    C.apply_lasting('Lydia', 'Nord', {'dislikes': 'the cold'}, {}, save, now='2026-12-01T09:00:00+00:00')
+    bg = P.background_view(ctx)
+    save_bg(bg, {'age_group': 'old', 'slots': {}, 'locks': {'dislikes': True}, 'shown': bg['sh_shown']})
+    entry = C.entry_for('Lydia', 'Nord')
+    check("sheet: locking a talk row keeps its value in the shared sheet as the user's choice", entry.get('dislikes') == 'the cold'
+          and 'dislikes' in entry.get('locks', []) and entry['source'].get('dislikes') == 'you' and entry['at'].get('dislikes')
+          and P.background_view(ctx)['sh_dislikes'] == 'the cold', entry)
+    # locking over an older typed value: the talk row shown wins the copy, typed now
+    C.apply_lasting('Lydia', 'Nord', {'likes': 'apples'}, {}, save, now='2099-01-01T00:00:00+00:00')
+    bg = P.background_view(ctx)
+    check('sheet: a newer talk taste joins an older typed one', bg['sh_likes'] == 'apples, honey cake', bg['sh_likes'])
+    save_bg(bg, {'age_group': 'old', 'slots': {}, 'locks': {'likes': True, 'dislikes': True}, 'shown': bg['sh_shown']})
+    entry = C.entry_for('Lydia', 'Nord')
+    check('sheet: locking it copies the joined value over the older typed one, as yours', entry.get('likes') == 'apples, honey cake'
+          and entry['source'].get('likes') == 'you' and entry.get('was', {}).get('likes') == 'honey cake'
+          and 'likes' in entry.get('locks', []) and C.entry_for_save('Lydia', 'Nord', save)['likes'] == 'apples, honey cake', entry)
+    # blanking a box clears the save's talk row too
+    C.apply_lasting('Lydia', 'Nord', {'war_side': 'sides with no one'}, {}, save)
+    bg = P.background_view(ctx)
+    check('sheet: talk row shown before blanking', bg['sh_war_side'] == 'sides with no one', bg['sh_war_side'])
+    save_bg(bg, {'age_group': 'old', 'slots': {'war_side': ''}, 'locks': {'likes': True, 'dislikes': True},
+                 'shown': bg['sh_shown']})
+    check('sheet: a blanked box clears the talk row in the picked save', not C.entry_for_save('Lydia', 'Nord', save).get('war_side')
+          and 'war_side' not in C.sheet_talk.load(save)['npcs']['lydia|nord']['slots']
+          and not C.entry_for('Lydia', 'Nord').get('war_side') and P.background_view(ctx)['sh_war_side'] == '')
+    C.clear_talk_slots('Lydia', 'Nord', save, ['likes', 'dislikes'])  # the defaults checks below read the shared sheet
+    # the page opens on the last talk's save
+    check('save pick: the last talk save wins', P.default_save(str(conv), ['A0', 'P1'], 'P1') == 'P1')
+    check('save pick: else the save whose memory folder changed last', P.default_save(str(conv), ['A0', 'P1'], None) == 'P1')
+    check('save pick: else the first one', P.default_save(str(conv), ['A0', 'B0'], 'Z9') == 'A0'
+          and P.default_save(str(conv), [], None) is None)
+    save_bg(P.background_view(ctx), {'age_group': 'old', 'slots': {}, 'locks': {}})
+    nosave = P.Ctx(str(conv), None, {'name': 'Lydia', 'ref_id': ''})
+    shared_view = P.background_view(nosave)
+    check('sheet: no save picked: the shared sheet only, with one line saying so', 'No save picked' in shared_view['sh_rows']
+          and html.escape(P.THIS_SAVE) not in shared_view['sh_rows'] and shared_view['sh_wrong'] == 'Inga lied to her', shared_view['sh_rows'])
+    fields = P.sheet_fields(['old'] + [''] * len(P.SHEET_BOXES) + [False] * len(C.SHEET_SLOTS) + [{'met': 'x'}])
+    check('sheet: the page inputs carry what the boxes showed', fields['shown'] == {'met': 'x'}
+          and P.sheet_fields(['old'])['shown'] is None, fields)
+
+    # talk-set stances stay the talk's when saved unchanged; a changed one becomes yours
+    check('sheet: a talk sets a stance', C.apply_lasting('Lydia', 'Nord', {'supports': {'Thalmor': 'hates'}}, {}, save) == ['supports'])
+    bg = P.background_view(ctx)
+    save_bg(bg, {'age_group': 'old', 'slots': {}, 'locks': {}})
+    check("sheet: saving keeps a talk stance the save's", C.entry_for_save('Lydia', 'Nord', save).get('talk_stances') == ['Thalmor']
+          and 'Thalmor' not in C.entry_for('Lydia', 'Nord').get('stances', {}), C.entry_for('Lydia', 'Nord'))
+    table = [[f, 'dislikes' if f == 'Thalmor' else s, keep] for f, s, keep in P._rows(bg['b_stances'])]
+    save_bg(bg, {'age_group': 'old', 'slots': {}, 'locks': {}}, stances=table)
+    entry = C.entry_for('Lydia', 'Nord')
+    check('sheet: a stance you changed is yours', entry['stances'].get('Thalmor') == 'dislikes'
+          and 'talk_stances' not in entry, entry)
+
+    # a shipped default shown on the page is not saved as yours unless you change it
+    P.reset_background(ctx)
+    real_defaults = C.DEFAULTS_PATH
+    C.DEFAULTS_PATH = str(tmp / 'sheet_defaults.json')
+    Path(C.DEFAULTS_PATH).write_text(json.dumps({'version': 1, 'npcs': {'lydia|nord': {
+        'religion': 'follows Dibella', 'likes': 'mead', 'values': 'duty'}}}), encoding='utf-8')
+    try:
+        bg = P.background_view(ctx)
+        check('defaults: shown on the page', bg['b_religion'] == 'follows Dibella' and bg['sh_likes'] == 'mead'
+              and bg['b_values'] == 'duty', bg)
+        save_bg(bg, {'age_group': bg['b_age'], 'slots': {'likes': bg['sh_likes']}, 'locks': {}})
+        saved = C._find_entry('Lydia', 'Nord')
+        check('defaults: unchanged ones are not saved as yours', saved is None or not any(
+            saved.get(k) for k in ('religion', 'likes', 'values')), saved)
+        save_bg(bg, {'age_group': bg['b_age'], 'slots': {'likes': 'honey cake'}, 'locks': {}})
+        saved = C._find_entry('Lydia', 'Nord') or {}
+        check('defaults: a changed one is yours, the others stay defaults', saved.get('likes') == 'honey cake'
+              and saved.get('source', {}).get('likes') == 'you' and not saved.get('religion') and not saved.get('values'),
+              saved)
+        check("defaults: the rows say a default is the mod's", 'mod default' in P.background_view(ctx)['sh_rows'])
+    finally:
+        C.DEFAULTS_PATH = real_defaults
+    P.reset_background(ctx)
 
     # --- 4. now and its mismatch line -----------------------------------------------------------------------------------
     said = P.save_now(ctx, 'Lydia is married to the player and lives in Breezehome.', True, 'She looks tired.')
@@ -331,6 +471,31 @@ with tempfile.TemporaryDirectory() as tmp:
     _, who_fn, _, _ = buttons['Who else knows'].fns[0]
     check('knows: who button answers', 'Hulda' in who_fn('P1', 'Lydia', 'x #ev-drunk'))
     check('warning on Now, Facts history and Memories', sum(1 for c in gr.made if c.kind == 'HTML' and c.args and 'This changes what they believe, not the game' in str(c.args[0])) == 4)  # and on Knows about
+    age_drop = [c for c in gr.made if c.kind == 'Dropdown' and c.kwargs.get('label') == 'Age']
+    check('sheet: an Age dropdown of the age groups', len(age_drop) == 1
+          and list(age_drop[0].kwargs['choices']) == [''] + list(C.AGE_GROUPS), age_drop and age_drop[0].kwargs)
+    lock_ticks = [c for c in gr.made if c.kind == 'Checkbox' and c.kwargs.get('label') == 'Lock']
+    check('sheet: a Lock tick per sheet slot', len(lock_ticks) == len(C.SHEET_SLOTS), len(lock_ticks))
+    sheet_boxes = [c for c in gr.made if c.kind == 'Textbox' and c.kwargs.get('elem_classes') == ['lw-sheet-box']]
+    check('sheet: an edit box per sheet slot the Background has no box for', len(sheet_boxes) == len(C.SHEET_SLOTS) - 2,
+          len(sheet_boxes))
+    check('sheet: rows shown as page HTML', any(c.kind == 'HTML' and c.kwargs.get('elem_classes') == ['lw-sheet-rows']
+                                                for c in gr.made))
+    _, save_bg_fn, bg_inputs, bg_outputs = buttons['Save background'].fns[0]
+    check('sheet: Save background takes the sheet fields', bool(age_drop) and age_drop[0] in bg_inputs
+          and all(t in bg_inputs for t in lock_ticks) and all(b in bg_inputs for b in sheet_boxes))
+    if age_drop:
+        view = P.background_view(P.context(str(conv), 'P1', 'Lydia'))
+        out = save_bg_fn('P1', 'Lydia', view['b_race'], view['b_sex'], view['b_role'], view['b_role_pin'],
+                         view['b_religion'], view['b_values'], view['b_stances'], view['b_custom'],
+                         *[view['flag_' + k] for k in C.FLAG_KEYS], 'young',
+                         *[('Riverwood' if slot == 'met' else view['sh_' + slot]) for slot, _ in P.SHEET_BOXES],
+                         *[slot == 'met' for slot in C.SHEET_SLOTS])
+        entry = C.entry_for('Lydia', 'Nord')
+        check('sheet: the page button saves age, a slot and its lock', 'Saved' in str(out[0]) and len(out) == len(bg_outputs)
+              and entry.get('met') == 'Riverwood' and entry.get('locks') == ['met']
+              and entry['locked'].get('age_group') == 'young', (out[:1], entry))
+        P.reset_background(P.context(str(conv), 'P1', 'Lydia'))
     pick_drop = next(c for c in gr.made if c.kind == 'Dropdown' and c.kwargs.get('label') == 'NPC (type to search)')
     check('NPC list filled at start', 'Lydia' in pick_drop.kwargs['choices'])
     _, save_now_fn, inputs, outputs = buttons['Save'].fns[0]
@@ -352,6 +517,28 @@ with tempfile.TemporaryDirectory() as tmp:
     check('a failing save says so and leaves the typed text alone', 'did not work' in out[0] and all(o == {} for o in out[1:]), out[:2])
     P.save_now = old
 
+# the Save pick is worked out on every page load (the last talk's save then), and Refresh list reads the saves again
+with tempfile.TemporaryDirectory() as tmp:
+    conv = Path(tmp) / 'conversations'
+    (conv / 'A0' / 'living_world').mkdir(parents=True)
+    lw_state.DATA_DIR = str(Path(tmp) / 'channel')
+    last = {'world': None}
+    gr = Gr()
+    P.build(gr, None, lambda: None, str(conv), lambda: last['world'])
+    world = next(c for c in gr.made if c.kind == 'Dropdown' and c.kwargs.get('label') == 'Save (your character)')
+    value = world.kwargs['value']
+    check('save pick: drawn when the page loads, not fixed at start', callable(value) and value() == 'A0', value)
+    (conv / 'B1' / 'living_world').mkdir(parents=True)
+    last['world'] = 'B1'
+    check('save pick: a page load after a talk in another save opens on that save', value() == 'B1')
+    refresh = next(c for c in gr.made if c.kind == 'Button' and c.args and c.args[0] == 'Refresh list')
+    fn, inputs, outputs = refresh.fns[0][1], refresh.fns[0][2], refresh.fns[0][3]
+    picked, _, said = fn('A0', False, None)
+    check('Refresh list: the saves are read again, the picked save kept', world in outputs and picked['choices'] == ['A0', 'B1']
+          and picked['value'] == 'A0' and said == 'List read again.', picked)
+    picked, _, _ = fn('Gone', False, None)
+    check('Refresh list: a picked save that is gone falls back to the last talk save', picked['value'] == 'B1', picked)
+
 # no save at all and no optional modules (no Relationships, no World, no Knowledge): the page and the tab still build
 with tempfile.TemporaryDirectory() as tmp:
     lw_state.DATA_DIR = str(Path(tmp) / 'channel')
@@ -365,7 +552,7 @@ with tempfile.TemporaryDirectory() as tmp:
     gr = Gr()
     ui_tab.build_pages(gr, Api(), None, lambda: None)
     check('tab builds without optional modules', [c.args[0] for c in gr.made if c.kind == 'Tab'] ==
-          ['Living World', 'Status', 'NPCs', 'Player', 'Events', 'Settings'])
+          ['Living World', 'Status', 'NPCs', 'Player', 'Annoyances', 'Events', 'Settings', 'Help'])
 
 print(f"\n{len(FAILS)} failed" if FAILS else "\nall passed")
 sys.exit(1 if FAILS else 0)

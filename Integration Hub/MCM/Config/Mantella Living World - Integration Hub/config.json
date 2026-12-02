@@ -349,7 +349,155 @@
       "cursorFillMode": "topToBottom"
     },
     {
-      "pageDisplayName": "World",
+      "pageDisplayName": "Annoyances settings",
+      "content": [
+        {
+          "text": "One switch per kind of nuisance",
+          "type": "header"
+        },
+        {
+          "text": "On: allowed. Off: stopped",
+          "type": "text",
+          "help": "Each switch sets every matching setting of the installed modules at once. Single settings stay on their own pages (OStim's MCM, Mantella's Living World Settings) and can be changed afterwards. Modules installed later pick the state up after a load. Never changed here: the Yes/No before a scene or a quest line, the child check, and the Yes/No before paying or borrowing. The same switches are on the Annoyances page in Mantella's Living World tab; the last change wins."
+        },
+        {
+          "text": "NPCs start talking to you",
+          "type": "toggle",
+          "help": "NPCs walk up or speak first: with a reason, on waking beside you, after a scene, when a follower is in real trouble.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|811"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Follower remarks and party banter",
+          "type": "toggle",
+          "help": "Followers talk among themselves, bring up waiting, your habits, your open jobs and the night watch, and complain about food and sleep.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|812"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Reminders and repeated remarks",
+          "type": "toggle",
+          "help": "NPCs remark on how you are dressed, the hour of your visit, powers you used in town, your nights at the inn, goods you carry, your hunger, cold, wounds or illness, what changed since you last met, and how often you were intimate.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|816"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Gossip and reputation",
+          "type": "toggle",
+          "help": "Off stops news of your deeds reaching people who were not there, NPCs knowing your reputation, witnesses knowing you are a vampire or werewolf, and friends noticing someone you command.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|819"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Grudges",
+          "type": "toggle",
+          "help": "Off stops NPCs bringing up the worst thing you did to them, a promise you broke, a recent death or a hit in their family, or that you struck them, stole from them, woke them or slept in their bed.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|81A"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Losing favour",
+          "type": "toggle",
+          "help": "NPCs can think less of you: lower regard, lost affection, counted offences, a jealous partner, a resentful ex, a follower walking out or refusing to join. Off by default: a follower then leaves only when you tell them to.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|814"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Money and bounties",
+          "type": "toggle",
+          "help": "Lenders come to collect and bring up the debt in every talk, and guards add a bounty on a witness's word.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|815"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Scene interruptions",
+          "type": "toggle",
+          "help": "Onlookers are noticed, your partner sets the pace or picks the place, and an NPC can be in no mood.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|813"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Talk limits",
+          "type": "toggle",
+          "help": "NPCs out of earshot do not hear you, guild business waits for privacy, replies are cut short in a fight, and NPCs who never learned your name do not use it. Off: strangers use your real name too.",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Integration Hub.esp|817"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ApplyAnnoyances"
+          }
+        },
+        {
+          "text": "Where the groups stand",
+          "type": "header"
+        },
+        {
+          "text": "What the groups set now",
+          "type": "text",
+          "help": "Shows each group as on, off or mixed (a single setting was changed on its own page since), and how many of its settings belong to modules that are not installed.",
+          "valueOptions": {
+            "value": "Show"
+          },
+          "action": {
+            "type": "CallFunction",
+            "function": "ShowAnnoyances"
+          }
+        }
+      ],
+      "cursorFillMode": "topToBottom"
+    },
+    {
+      "pageDisplayName": "World settings",
       "content": [
         {
           "text": "Needs Mantella Living World - World",
@@ -435,22 +583,23 @@
           "type": "header"
         },
         {
-          "text": "Ambient lines per hour",
-          "type": "slider",
-          "help": "Most banter and walk-up talks per real hour, all together.",
+          "text": "Chattiness",
+          "type": "enum",
+          "help": "How often NPCs start a talk on their own (banter, walk-ups, after a scene). Quiet: 5-10 min after such a talk ends, 4 an hour, the same NPC every 30 min. Normal: 2.5-5 min, 8 an hour, 15 min. Chatty: 1-2.5 min, 16 an hour, 5 min. Shorter in an inn, your house or a camp, longer in the wild and in dungeons; never in combat, sneaking, sprinting, riding or a menu. Talks you walk away from quickly make them wait longer. Urgent warnings always get through.",
           "valueOptions": {
             "sourceType": "GlobalValue",
-            "sourceForm": "Mantella Living World - Integration Hub.esp|80A",
-            "min": 1,
-            "max": 20,
-            "step": 1,
-            "formatString": "{0}"
+            "sourceForm": "Mantella Living World - Integration Hub.esp|818",
+            "options": [
+              "Quiet",
+              "Normal",
+              "Chatty"
+            ]
           }
         },
         {
           "text": "Reset pacing",
           "type": "text",
-          "help": "Forget the cooldowns and the count for this hour.",
+          "help": "Forget the waits, cooldowns and the count for this hour.",
           "valueOptions": {
             "value": "Click"
           },
@@ -458,6 +607,108 @@
             "type": "CallFunction",
             "function": "ResetPace"
           }
+        }
+      ],
+      "cursorFillMode": "topToBottom"
+    },
+    {
+      "pageDisplayName": "Relationships settings",
+      "content": [
+        {
+          "text": "Needs Mantella Living World - Relationships",
+          "type": "text",
+          "help": "This setting does nothing without Mantella Living World - Relationships.esp."
+        },
+        {
+          "text": "Standing",
+          "type": "header"
+        },
+        {
+          "text": "NPCs may also lower their regard",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Relationships.esp|808"
+          },
+          "help": "Off: an NPC's game rank toward you only ever goes up from talks. On: an NPC you treat badly can also lower it (the LowerStanding action)."
+        }
+      ],
+      "cursorFillMode": "topToBottom"
+    },
+    {
+      "pageDisplayName": "Quests settings",
+      "content": [
+        {
+          "text": "Needs Mantella Living World - Quests",
+          "type": "text",
+          "help": "These settings do nothing without Mantella Living World - Quests.esp."
+        },
+        {
+          "text": "Quests",
+          "type": "header"
+        },
+        {
+          "text": "Quests module on",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Quests.esp|810"
+          },
+          "help": "Off: NPCs get no quest lines or quest facts from this module."
+        },
+        {
+          "text": "Ask before a quest line is used",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Quests.esp|811"
+          },
+          "help": "You are asked before an NPC's quest dialogue line is used in a talk."
+        },
+        {
+          "text": "Service lines too",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Quests.esp|812"
+          },
+          "help": "Also trade, rooms, training and goodbye lines, not only quest lines. Off by default."
+        },
+        {
+          "text": "Journal facts",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Quests.esp|813"
+          },
+          "help": "NPCs know journal objectives that point at them, and followers know the plan."
+        },
+        {
+          "text": "Followers know the tracked objective",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Quests.esp|816"
+          },
+          "help": "Followers know the shown objective of the quest you track. Needs Journal facts on."
+        },
+        {
+          "text": "Keep guild secrets near outsiders",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Quests.esp|814"
+          },
+          "help": "Thieves Guild and Dark Brotherhood lines are held back while outsiders are near."
+        },
+        {
+          "text": "Quest greeting follow-up",
+          "type": "toggle",
+          "valueOptions": {
+            "sourceType": "GlobalValue",
+            "sourceForm": "Mantella Living World - Quests.esp|815"
+          },
+          "help": "The quest greeting the game would open with is used to start the talk."
         }
       ],
       "cursorFillMode": "topToBottom"

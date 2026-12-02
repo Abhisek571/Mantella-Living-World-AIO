@@ -112,7 +112,7 @@ if world_actions.is_dir():
     check('one Trade action, none of the six separate ones', 'Trade' in files and not {'GiveGold', 'AskGold', 'GiveItem', 'AskItem', 'OfferTrade', 'TakeGift'} & set(files), sorted(files))
     check('Trade has no gate', not gates.get('Trade'), gates)
     kinds = files['Trade']['parameters']['kind']['enum']
-    check('Trade carries all six kinds', kinds == ['give_gold', 'ask_gold', 'give_item', 'ask_item', 'offer_trade', 'take_gift'], kinds)
+    check('Trade carries all seven kinds', kinds == ['give_gold', 'ask_gold', 'give_item', 'ask_item', 'offer_trade', 'take_gift', 'more_time'], kinds)
     tools = [{'function': {'name': 'Trade'}}]
     names = lambda speakers: [t['function']['name'] for t in action_filter.filter_actions(tools, speakers, gates)]
     check('merchant and non-merchant both get Trade', names([{'merchant': 1}]) == ['Trade'] and names([{'merchant': 0}]) == ['Trade'] and names([{}]) == ['Trade'])
@@ -123,7 +123,7 @@ if world_actions.is_dir():
     check('shortened Trade tells offer_trade (named item, talked price) from Barter (shop menu)',
           'offer_trade' in first and 'Barter' in first and 'price' in first, first)
     check('Trade stays about the same size (description under 260 characters; live test 15 added the shop-price sale)', len(files['Trade']['description']) < 260, len(files['Trade']['description']))
-    check('the trade kinds are the ones the Hub blocks after a custom event', set(kinds) <= set(events.ITEM_ACTIONS) | set(events.GOLD_ACTIONS)
+    check('the trade kinds are the ones the Hub blocks after a custom event', set(kinds) - {'more_time'} <= set(events.ITEM_ACTIONS) | set(events.GOLD_ACTIONS)
           and {'give_gold', 'ask_gold'} <= set(events.GOLD_ACTIONS), kinds)
 else:
     print('SKIP World is not checked out next to the Hub')

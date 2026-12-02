@@ -5,8 +5,8 @@ JSON under SKSE/Plugins/StorageUtilData/MantellaLivingWorld/ for the Living Worl
 npc/<base id>.json: name, ref_id, close (see CloseStanding), intimate (see IntimateStanding), minor (1 for a child),
 follower, guard, rated (OStim Expansion positions), and for the world note and the basic bio: hold (where they belong, see NpcHold),
 location (where they are now), here_hold (the hold they are in now), race, sex, class, work (their vanilla job faction) and groups (the guilds and sides
-World's quest outcomes are told to), and for the Characters page: rank, spouse, housecarl, allow_intimacy (Always willing), home and
-factions (readable names). conversation.json: the player's name and the base ids of everyone in the current conversation. On its own quest:
+World's quest outcomes are told to), and for the Characters page: rank, spouse, housecarl, allow_intimacy (Always willing), home,
+factions (readable names) and visited (places been with the player, from Knowledge; see WriteVisited). conversation.json: the player's name and the base ids of everyone in the current conversation. On its own quest:
 SKSE keeps one mod event registration per object.
 
 Modules send "MLW_RefreshNpc" (one Form) after they change what the file holds (Arousal after it works out how
@@ -152,6 +152,7 @@ Function WriteNpcChanging(Actor akNpc, string asId)
 	JsonUtil.SetIntValue(path, "follower", IsFollower(akNpc) as int)
 	JsonUtil.SetIntValue(path, "rated", StorageUtil.GetIntValue(akNpc, "MAE_PosesRated", 0))
 	JsonUtil.SetIntValue(path, "rank", akNpc.GetRelationshipRank(PlayerRef))
+	JsonUtil.SetIntValue(path, "dead", akNpc.IsDead() as int)  ; "child" never changes: only WriteNpc writes it
 	JsonUtil.SetIntValue(path, "spouse", InFaction(akNpc, 0x0C6472, "Skyrim.esm") as int)  ; PlayerMarriedFaction
 	JsonUtil.SetIntValue(path, "housecarl", InFaction(akNpc, 0x0A2C8D, "Skyrim.esm") as int)  ; PlayerHousecarlFaction
 	JsonUtil.SetIntValue(path, "allow_intimacy", StorageUtil.GetIntValue(akNpc, "MLW_Intimate", 0))
@@ -384,6 +385,8 @@ Function WriteNpc(Actor akNpc, string asId)
 	; for the Characters page facts: rank with the player, the vanilla marriage, the player's housecarl, the hotkey's
 	; Always willing, where they live now
 	JsonUtil.SetIntValue(path, "rank", akNpc.GetRelationshipRank(PlayerRef))
+	JsonUtil.SetIntValue(path, "dead", akNpc.IsDead() as int)
+	JsonUtil.SetIntValue(path, "child", akNpc.IsChild() as int)
 	JsonUtil.SetIntValue(path, "spouse", InFaction(akNpc, 0x0C6472, "Skyrim.esm") as int)  ; PlayerMarriedFaction
 	JsonUtil.SetIntValue(path, "housecarl", InFaction(akNpc, 0x0A2C8D, "Skyrim.esm") as int)  ; PlayerHousecarlFaction
 	JsonUtil.SetIntValue(path, "allow_intimacy", StorageUtil.GetIntValue(akNpc, "MLW_Intimate", 0))
@@ -398,9 +401,29 @@ Function WriteNpc(Actor akNpc, string asId)
 	EndIf
 	JsonUtil.SetStringValue(path, "player", PlayerRef.GetDisplayName())  ; whose standing this is (every save shares the file)
 	WriteWho(akNpc, path)
+	WriteVisited(akNpc, path)
 	MLW_WorldFacts.WriteNpc(akNpc, path)  ; Illusion skill, magic training, town and home town (world news)
 	; the mod facts (modfacts/ files) are written by WriteMinorFirst at every join, once
 	JsonUtil.Save(path)
+EndFunction
+
+; Places been with the player, for the Characters page: Knowledge keeps them on each teammate (StorageUtil string list
+; on the actor, oldest first, written on its own location-change hook). Only read here: without Knowledge the list is
+; empty and the file gets no places. The newest MAX_VISITED, oldest first.
+string Property KNOWLEDGE_VISITED = "MLWK_Visited" AutoReadOnly
+int Property MAX_VISITED = 40 AutoReadOnly
+
+Function WriteVisited(Actor akNpc, string asPath)
+	JsonUtil.StringListClear(asPath, "visited")
+	int n = StorageUtil.StringListCount(akNpc, KNOWLEDGE_VISITED)
+	int i = n - MAX_VISITED
+	If i < 0
+		i = 0
+	EndIf
+	While i < n
+		JsonUtil.StringListAdd(asPath, "visited", StorageUtil.StringListGet(akNpc, KNOWLEDGE_VISITED, i), false)
+		i += 1
+	EndWhile
 EndFunction
 
 ; ---------------------------------------------------------------------------
@@ -419,7 +442,7 @@ Function WriteWho(Actor akNpc, string asPath)
 	SetupWho()
 	ActorBase base = akNpc.GetActorBase()
 	JsonUtil.SetStringValue(asPath, "hold", NpcHold(akNpc))
-	Location here = akNpc.GetCurrentLocation()
+	Location here = WhereNow(akNpc)
 	string place = ""
 	If here
 		place = here.GetName()
@@ -631,6 +654,16 @@ int Function IntimacyMode()
 		Return 0
 	EndIf
 	Return 1
+EndFunction
+
+; Where an NPC is now: in the player's cell the player's own place, since the game can keep the old one for an NPC that was
+; just moved here by a script (live test: Lydia stood in Breezehome and was still "in Dragonsreach").
+Location Function WhereNow(Actor akNpc)
+	Cell room = akNpc.GetParentCell()
+	If room && room == PlayerRef.GetParentCell()
+		Return PlayerRef.GetCurrentLocation()
+	EndIf
+	Return akNpc.GetCurrentLocation()
 EndFunction
 
 ; The hold an NPC belongs to: their editor location's hold, else their crime faction's (as World works it out),

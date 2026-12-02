@@ -1,6 +1,6 @@
 """The Custom events section of the Events page and its settings on the Settings page (each NPC's Now paragraph is on
 the NPCs page). The logic is in events.py; this only shows it."""
-from . import events, memory, memory_ui, settings, ui_help, ui_overrides
+from . import effects, events, memory, memory_ui, settings, ui_help, ui_overrides
 
 ALL = 'Everyone'
 MODES = {'Narrated (NPCs react)': events.NARRATED, 'Silent (known, no reply)': events.SILENT}
@@ -11,6 +11,22 @@ EVENTS_HELP = ("Custom events are what you type with Mantella's Add Custom Game 
                "next reply and goes into the memory. If a memory was already written from it, that memory is hidden "
                "(Unhide in Memories on the NPCs page brings it back) and your model rewrites it without the event, or with your edit: "
                "one short request per NPC. Nothing is deleted.")
+
+
+# hover text of the Custom events buttons and of their settings' Save button (ui_help.button_tips), by elem_id
+BUTTON_TIPS = {
+    'lw-b-events-refresh': "Reads the custom events of the picked save again. Changes nothing.",
+    'lw-b-event-save': "Saves your edit of the picked event (text and mode). In a talk still going on it applies from "
+                       "the next reply; a memory already written from it is hidden and rewritten with your edit.",
+    'lw-b-event-restore': "Brings back a taken-back event: memories hidden for it come back, and the ones rewritten "
+                          "without it are hidden.",
+    'lw-b-event-take-back': "Takes the picked event back at once, without asking. Memories written from it are hidden "
+                            "and rewritten without it; nothing is deleted, and Restore undoes it.",
+}
+SETTINGS_BUTTON_TIPS = {
+    'lw-b-save-event-settings': "Saves only the Custom events and Now paragraphs settings. Used from the next custom "
+                                "event and the next talk.",
+}
 
 
 def _label(row: dict) -> str:
@@ -31,12 +47,13 @@ def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, config=None) ->
     model = (lambda system, text: ask(system, text)) if ask is not None else None
     store_for = lambda w: memory.MemoryStore(conversations_dir, w) if w else None
 
+    gr.HTML(ui_help.button_tips(BUTTON_TIPS))
     with gr.Accordion('Custom events', open=False):
         gr.HTML(ui_help.about('Events you added in the game, newest first. Pick one to edit or take it back.', EVENTS_HELP))
         with gr.Row():
             ev_world = gr.Dropdown(choices=worlds, value=worlds[0] if worlds else None, label='Save (your character)', scale=1)
             ev_npc = gr.Dropdown(choices=[ALL], value=ALL, label='NPC', scale=2, filterable=True)
-            ev_refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120)
+            ev_refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120, elem_id='lw-b-events-refresh')
         first = events.listing(store_for(worlds[0])) if worlds else []
         ev_table = gr.Dataframe(value=events.table(first), headers=['When', 'Who was there', 'Mode', 'Status', 'Event'], type='array',
                                 interactive=False, wrap=True, column_widths=['18%', '18%', '10%', '12%', '42%'])
@@ -44,9 +61,9 @@ def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, config=None) ->
         ev_text = gr.Textbox(label='Event', lines=2)
         ev_mode = gr.Radio(choices=list(MODES), value=next(iter(MODES)), label='Mode')
         with gr.Row():
-            ev_save = gr.Button('Save edit', variant='primary', scale=0, min_width=140)
-            ev_restore = gr.Button('Restore', scale=0, min_width=140)
-            ev_remove = gr.Button('Take back', scale=0, min_width=140, elem_classes=['lw-danger'])
+            ev_save = gr.Button('Save edit', variant='primary', scale=0, min_width=140, elem_id='lw-b-event-save')
+            ev_restore = gr.Button('Restore', scale=0, min_width=140, elem_id='lw-b-event-restore')
+            ev_remove = gr.Button('Take back', scale=0, min_width=140, elem_classes=['lw-danger'], elem_id='lw-b-event-take-back')
         ev_said = gr.Markdown('')
 
     def ev_list(w, npc):
@@ -60,7 +77,7 @@ def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, config=None) ->
         row = events.find(store_for(w), _id(label)) if w and label else None
         if row is None:
             return '', gr.update(value=next(iter(MODES)))
-        return row['text'], gr.update(value=_mode_label(row.get('mode', events.NARRATED)))
+        return effects.prefixes(row.get('effects')) + row['text'], gr.update(value=_mode_label(row.get('mode', events.NARRATED)))
 
     def ev_change(w, npc, label, text, mode, remove=False):
         if not w or not label:
@@ -97,6 +114,7 @@ SETTING_HELP = {
 def build_settings(gr, settings_path: str = settings.PATH) -> None:
     """Its own small section with its own Save button, so it never writes the other settings."""
     now = lambda: settings.load(settings_path)
+    gr.HTML(ui_help.button_tips(SETTINGS_BUTTON_TIPS))
     with gr.Accordion('Custom events and Now paragraphs', open=False):
         silent = gr.Checkbox(value=lambda: now()['custom_events_silent'], label=SETTING_HELP['custom_events_silent'][0],
                              info=SETTING_HELP['custom_events_silent'][1])
@@ -111,4 +129,4 @@ def build_settings(gr, settings_path: str = settings.PATH) -> None:
                        bio_changes_talks=max(1, int(e or settings.DEFAULTS['bio_changes_talks'])))
             settings.save(settings_path, new)
             return ui_overrides._notify(gr, 'Saved. Applies from the next custom event and the next talk.')
-        gr.Button('Save these', scale=0, min_width=140).click(save, inputs=[silent, changes, every], outputs=[said])
+        gr.Button('Save these', scale=0, min_width=140, elem_id='lw-b-save-event-settings').click(save, inputs=[silent, changes, every], outputs=[said])

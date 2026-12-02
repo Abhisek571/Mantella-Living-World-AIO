@@ -36,9 +36,24 @@ def known_text(talks: int, first_day: int | None, today: int | None, player: str
     return text
 
 
-def facts(npc: dict, player: str, known: str = '', entry: dict | None = None) -> list[str]:
+def together_text(raw, today: int | None = None) -> str:
+    """OStim Expansion's fact_affection_together ("day|expires|priority|text", e.g. "Intimate with the player 6 times in
+    all, the last time") as one fact, with how long ago that last time was when the day and today are known; '' when
+    absent or malformed."""
+    parts = raw.split('|', 3) if isinstance(raw, str) else []
+    if len(parts) != 4 or not parts[3].strip():
+        return ''
+    text, day = ' '.join(parts[3].split()).rstrip('.'), _int(parts[0].split('.')[0].strip())
+    if day is None or day < 0 or today is None or today < day:
+        return text
+    days = today - day
+    return f"{text} {'today' if days == 0 else ('yesterday' if days == 1 else f'{days} days ago')}"
+
+
+def facts(npc: dict, player: str, known: str = '', entry: dict | None = None, today: int | None = None) -> list[str]:
     """What exists about this NPC and the player: game standing, partner (the Characters page's pinned one first),
-    travelling together, Arousal's open nature, how long they have known each other, an absolute command."""
+    travelling together, Arousal's open nature, how long they have known each other, how often they were intimate
+    before (OStim Expansion), an absolute command. today: game days, for how long ago the last time was."""
     out = []
     rank = _int(npc.get('rank'))
     if rank in RANKS:
@@ -53,13 +68,16 @@ def facts(npc: dict, player: str, known: str = '', entry: dict | None = None) ->
         out.append('open about desire by nature')
     if known:
         out.append(known)
+    together = together_text(npc.get('fact_affection_together'), today)
+    if together:
+        out.append(together)
     if _int(npc.get('commanded'), 0) > 0:
         out.append(f"an absolute command from {player} is in force on them (see the command)")
     return out
 
 
-def line(speakers: list[dict], gates: dict, player: str, mode: str, known_for=None, data=None) -> str:
-    """The newest-message line for every adult NPC here. known_for(npc) -> known_text or ''."""
+def line(speakers: list[dict], gates: dict, player: str, mode: str, known_for=None, data=None, today: int | None = None) -> str:
+    """The newest-message line for every adult NPC here. known_for(npc) -> known_text or ''. today: game days."""
     gate = gates.get(SCENE_ACTION)
     if not gate or not speakers or any(not action_filter.adult(s) for s in speakers):
         return ''
@@ -87,7 +105,7 @@ def line(speakers: list[dict], gates: dict, player: str, mode: str, known_for=No
                 known = known_for(s) or ''
             except Exception:
                 known = ''
-        what = facts(s, player, known, entry)
+        what = facts(s, player, known, entry, today)
         lines.append(f"(Whether to be intimate with {player} is {name}'s own choice: {name} decides as the person they "
                      f"are and may refuse. " + (f"What {name} has to go on: {'; '.join(what)}. " if what else '') +
                      f"If {player} asks for it, use the scene action with decision accept or decline and a short "

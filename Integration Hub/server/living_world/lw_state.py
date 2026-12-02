@@ -401,7 +401,8 @@ def load_today() -> int | None:
 FACT_OWNERS = (('fact_surv_', 'Survival'), ('fact_maras_', 'Relationships'), ('fact_affection', 'OStim Expansion'),
                ('fact_saved', 'World'), ('fact_fought', 'World'), ('fact_customer', 'World'), ('fact_defended', 'World'),
                ('fact_dungeons', 'World'), ('fact_friendly_fire', 'World'), ('fact_healed', 'World'),
-               ('fact_kills', 'World'), ('fact_strongest', 'World'))
+               ('fact_kills', 'World'), ('fact_strongest', 'World'), ('fact_loan', 'World'), ('fact_lender', 'World'), ('fact_mlwf_', 'Followers'),
+               ('fact_mlwt_', 'Touch'), ('fact_mae_', 'OStim Expansion'))
 
 
 def fact_owner(key: str) -> str | None:
@@ -414,7 +415,7 @@ def game_facts(npc: dict, today: int | None, installed=None, prefix: str = 'fact
     fact_<anything> holding "day|expires_day|priority|text": day and expires_day are game days (-1 = no date, never
     expires), priority 1 to 3 (3 first). Expired or malformed ones are left out; newest first within a priority.
     installed: the module names present; facts of a module not in it are left out (None = no check). prefix: only the
-    keys starting with it (one module's facts)."""
+    keys starting with it (one module's facts). Each row: day, expires, priority, text and key (lowercase)."""
     rows = []
     for key, value in (npc or {}).items():
         if not str(key).lower().startswith('fact_') or not str(key).lower().startswith(prefix) or not isinstance(value, str):
@@ -431,7 +432,7 @@ def game_facts(npc: dict, today: int | None, installed=None, prefix: str = 'fact
             continue
         if expires >= 0 and today is not None and today > expires:
             continue
-        rows.append({'day': day, 'priority': priority, 'text': parts[3].strip()})
+        rows.append({'day': day, 'expires': expires, 'priority': priority, 'text': parts[3].strip(), 'key': str(key).lower()})
     # an undated fact describes right now, so it sorts as newest within its priority
     return sorted(rows, key=lambda r: (-r['priority'], -(r['day'] if r['day'] >= 0 else 1 << 30)))
 
@@ -487,8 +488,9 @@ def load_conversation() -> list[dict]:
 
 
 def jobs_text(speakers: list[dict], installed=None) -> str:
-    """Missives board jobs the speakers posted ("job" in their file, written by Mantella Living World - Missives);
-    nothing when installed is given and Missives is not in it."""
+    """Missives board jobs the speakers know about ("job" in their file, written by Mantella Living World - Missives:
+    the giver, a courier's recipient, a bounty target, the giver's household, a follower); nothing when installed is
+    given and Missives is not in it."""
     if installed is not None and 'Missives' not in installed:
         return ''
     blocks = []
@@ -496,5 +498,5 @@ def jobs_text(speakers: list[dict], installed=None) -> str:
         job = s.get('job')
         if isinstance(job, str) and job.strip():
             name = s.get('name', '?')
-            blocks.append(f"Job board notices {name} posted ({name} knows this):\n- {job.strip()}")
+            blocks.append(f"Job board work {name} knows about:\n- {job.strip()}")
     return '\n\n'.join(blocks)

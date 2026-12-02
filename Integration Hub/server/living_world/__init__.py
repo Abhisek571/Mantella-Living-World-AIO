@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from . import action_filter, asked_before, basic_bio, battle, embed, layout, lw_state, memory, nearby, preview, prompt_rules, server_status, settings, stage_timing, ui_overrides, ui_tab, update_check, world_note
 from . import bio_evolve, bio_optimise, events as custom_events
-from . import command
+from . import annoyances, command
 from . import console
 from . import characters
 from . import memory_ui
@@ -19,6 +19,11 @@ from . import news, reputation, strangeness, timeline
 from . import action_args
 from . import silent_requests
 from . import menu_dialogue
+from . import cache_watch
+from . import worldlog
+from . import memory_inbox
+from . import claims
+from . import voices
 
 @contextmanager
 def _logged(what: str, after: str = ''):
@@ -66,16 +71,9 @@ def child_line(speakers: list[dict]) -> str:
 
 
 def _survival_now_rows(npc: dict, today, installed) -> list[dict]:
-    """Survival's right-now facts in this NPC's file (priority 3, undated)."""
-    return [r for r in lw_state.game_facts(npc, today, installed, prefix='fact_surv_') if r['priority'] >= 3 and r['day'] < 0]
-
-
-def lasting_facts(npc: dict, today, installed) -> list[dict]:
-    """The NPC's facts for the memory block, made once per talk before Survival writes this talk's state: without
-    Survival's right-now facts, which would be the last talk's ("Player is freezing" hours after warming up);
-    now_facts_line sends those fresh with each reply."""
-    now = {r['text'] for r in _survival_now_rows(npc, today, installed)}
-    return [r for r in lw_state.game_facts(npc, today, installed) if r['text'] not in now]
+    """Survival's right-now facts in this NPC's file (priority 3, undated). Every other fact a module writes is on the
+    character sheet (characters.module_facts), not in the memory block."""
+    return [r for r in lw_state.game_facts(npc, today, installed, prefix='fact_surv_') if characters.right_now_fact(r)]
 
 
 def _today_at_start(game_days) -> int | None:
@@ -226,7 +224,8 @@ def _intimacy(ctx) -> str:
     if locked is not None and intimacy.SCENE_ACTION not in locked and             action_filter.filter_actions([{'function': {'name': intimacy.SCENE_ACTION}}], speakers, gates):
         # allowed now but locked out until the next talk (_locked_actions): no line inviting a choice it cannot make
         gates = {k: v for k, v in gates.items() if k != intimacy.SCENE_ACTION}
-    return intimacy.line(speakers, gates, player, characters.intimacy_mode(settings.load()), _known_for(player))
+    return intimacy.line(speakers, gates, player, characters.intimacy_mode(settings.load()), _known_for(player),
+                         today=lw_state.load_today())
 
 
 def _server_actions(tools, ctx):
@@ -256,7 +255,26 @@ def _await_npc_files(ctx) -> None:
         time.sleep(0.05)
 
 
+_player_line: dict = {'text': ''}  # the player's newest words, taken with the actions offered (_check_actions reads them)
+_talk_language: dict = {'name': 'English'}  # Mantella's language, noted at talk start (_memory_text)
+
+
+def _english_talk() -> bool:
+    """The talk is in English: the leave check's phrases are English, so another language skips it."""
+    name = str(_talk_language['name'] or 'English').strip().lower()
+    return name in ('english', 'en') or name.startswith('en-') or name.startswith('en_')
+
+
+def _own_leave_allowed() -> bool:
+    """Followers' own_leave (the Annoyances group "Losing favour"): may a follower leave the party on their own?"""
+    return annoyances.allowed('own_leave', file=annoyances.FOLLOWERS_FILE)
+
+
 def _filter_tools(tools, ctx):
+    try:
+        _player_line['text'] = trade.player_line((ctx or {}).get('messages') or [])
+    except Exception:
+        _player_line['text'] = ''
     tools, console_tools = console.split(tools, ctx, _last_store['store'])  # the Console action: only on its one turn
     # a command given or released just now changes the actions on this same request, with the prompt (one cache miss)
     with _logged("absolute commands could not be read before the actions"):
@@ -270,9 +288,12 @@ def _filter_tools(tools, ctx):
         gates = _gates()
         if values['action_filter']:
             tools = action_filter.filter_actions(tools, _action_speakers(), gates)
+            tools = action_filter.without_basic_follow(tools, _action_speakers(), gates)
         if values['short_actions']:
             tools = action_filter.shorten(tools, gates)
         tools = _locked_actions(tools)
+        if not _own_leave_allowed():
+            tools = action_filter.without_own_choice(tools)
         # the reply right after a custom event: nothing is handed over again for what already happened
         tools = custom_events.filter_tools(tools, (ctx or {}).get('messages'))
         if not (ctx or {}).get('keyword_actions'):  # Direct AI Connect also asks which "Name:" keywords may fire
@@ -285,6 +306,52 @@ def _filter_tools(tools, ctx):
             return action_filter.filter_actions(tools, [], action_filter.with_settings(action_filter.load_gates(), settings.DEFAULTS['action_gates']))
         except Exception:
             return []
+
+
+def _check_actions(actions, ctx):
+    """Direct AI Connect's check_actions hook, on every action about to go to the game: drops a follower's leave the
+    player did not ask for while own_leave is off (_drop_unasked_leave), then, in group talks, a gated action the NPC
+    doing it may not use. The actions offered are the union of what every speaker may use, so without this check one
+    could land on another NPC (action_filter.refused_for_speaker). Fails closed: on an error no gated action is sent."""
+    actions = action_filter.without_double_follow(_drop_unasked_leave(actions))
+    try:
+        if not settings.load()['action_filter']:
+            return actions
+        refused = action_filter.refused_for_speaker(actions, _action_speakers(), _gates(), action_filter.action_names(),
+                                                    (ctx or {}).get('default_speaker'))
+    except Exception as e:
+        logging.getLogger('Mantella').warning(f"Living World: the action check failed ({e}); no gated action is sent")
+        return _ungated_actions(actions)
+    for action in refused:
+        logging.getLogger('Mantella').warning(f"Living World: {action.get('identifier')} not sent: "
+                                              f"{action.get('speaker') or (ctx or {}).get('default_speaker')} may not use it")
+    return [a for a in actions if not any(a is r for r in refused)]
+
+
+def _drop_unasked_leave(actions: list) -> list:
+    """With own_leave off, a follower's leave order runs only when the player's newest words send them away."""
+    try:
+        if _own_leave_allowed() or not _english_talk():
+            return actions
+        kept = [a for a in actions if not action_filter.unasked_leave(a, _player_line['text'])]
+    except Exception as e:  # never send a walk-out the player turned off
+        logging.getLogger('Mantella').warning(f"Living World: the leave check failed ({e}); leave orders not sent")
+        return [a for a in actions if not (isinstance(a, dict) and a.get('identifier') == action_filter.ORDER_ACTION
+                                           and (a.get('arguments') or {}).get('order') == 'leave')]
+    if len(kept) < len(actions):
+        logging.getLogger('Mantella').warning("Living World: a follower's leave not sent: the player did not ask "
+                                              "(Annoyances, Losing favour is off)")
+    return kept
+
+
+def _ungated_actions(actions: list) -> list:
+    """The actions with no gate (settings defaults for stock actions), for when the check itself failed."""
+    try:
+        gates = action_filter.with_settings(action_filter.load_gates(), settings.DEFAULTS['action_gates'])
+        names = action_filter.action_names()
+        return [a for a in actions if not gates.get(names.get(str(a.get('identifier') or ''), ''))]
+    except Exception:
+        return []
 
 
 _action_lock: dict = {'key': None, 'names': None}  # the actions offered at this talk's first request
@@ -403,6 +470,9 @@ def _extra_text(ctx):
         lambda: _commands(newest=True),
         lambda: console.newest_text(messages),  # the Console wish, on the turn its action is offered
         lambda: _recognition(messages) if 'World' in _installed() else '',  # hood or not, already for the greeting
+        lambda: _strangers_line(messages) if 'World' in _installed() else '',  # never learned the name: not used
+        lambda: claims.note(trade.player_line(messages), lw_state.load_world())
+        if 'World' in _installed() and settings.load()['claim_check'] else '',  # a title the game says they lack
         lambda: news.fresh_text([n for n, _ in _last_store['people']]),  # a killing they saw a short while ago
         lambda: npc_block.marriage_text(messages, lw_state.load_conversation()),  # Relationships' note, on marriage talk only
         lambda: silent_requests.note(lw_state.load_player_name()),  # a rating asked for: a note for the actions, not an event
@@ -414,10 +484,10 @@ def _extra_text(ctx):
     return '\n'.join(line for line in lines if line)
 
 
-def _knows_player(name: str, ref, speaker: dict | None = None) -> bool:
+def _knows_player(name: str, ref, speaker: dict | None = None, store=None) -> bool:
     """Knows the player personally, hood or not (npc_block.knows_player): their file, an absolute command in force on
-    them, or several remembered talks with the player."""
-    store = _last_store['store']
+    them, or several remembered talks with the player. store: the memory store to read (default: the current talk's)."""
+    store = store if store is not None else _last_store['store']
     speaker = speaker if speaker is not None else next((s for s in lw_state.load_conversation() if s.get('name') == name), {})
     commanded, talks = False, 0
     if store is not None and name:
@@ -471,21 +541,112 @@ def _recognition(messages) -> str:
 
 
 _hooded_talk: set = set()  # names told at this talk's greeting that they do not recognise the hooded player
+_nameless_talk: set = set()  # names found at this talk's greeting to have never learned the player's name
+
+
+def _find_nameless(player: str) -> set:
+    """At the greeting: the NPCs here who never learned the player's name (npc_block.nameless). None while a hood
+    hides the player's face where that counts: the hood lines (_recognition) cover that talk."""
+    store, world = _last_store['store'], lw_state.load_world()
+    if store is None or (npc_block.face_hidden() and npc_block.hood_hides(world)):
+        return set()
+    speakers = lw_state.load_conversation()
+    found = set()
+    for name, ref in _last_store.get('people') or []:
+        speaker = next((s for s in speakers if s.get('name') == name), {})
+        if npc_block.nameless(memory._peek(store, name, ref), world, player, _knows_player(name, ref, speaker)):
+            found.add(name)
+    return found
+
+
+def _strangers_line(messages) -> str:
+    """Every reply of a talk with someone who never learned the player's name: they do not use it, until the player
+    gives it in this talk (then the memory of this talk keeps it, and they know it from then on). Found once, at the
+    greeting; with the setting off, nothing."""
+    player = lw_state.load_player_name() or 'the player'
+    if not _stranger_names_on():
+        _nameless_talk.clear()
+        return ''
+    if not _has_reply(messages):
+        _nameless_talk.clear()
+        _nameless_talk.update(_find_nameless(player))
+    here = [name for name, _ in _last_store.get('people') or [] if name in _nameless_talk]
+    if not here or memory.told_name(trade._user_texts(messages), player):
+        return ''
+    return npc_block.nameless_line(here, player)
+
+
+def _stranger_names_on() -> bool:
+    """The "strangers do not know your name" setting, unless the MCM's Annoyances page turned it off."""
+    return bool(settings.load()['stranger_names']) and annoyances.allowed('stranger_names')
+
+
+def _event_lines(message) -> list[str]:
+    """A player message's in-game events and the lines of its text (a talk saved after a crash keeps its events only
+    as "*event*" lines in the text); [] for any other message."""
+    events = getattr(message, '_UserMessage__ingame_events', None)
+    if not isinstance(events, list):
+        return []
+    text = message.get_formatted_content() if hasattr(message, 'get_formatted_content') else getattr(message, 'text', '')
+    return [str(e) for e in events if isinstance(e, str)] + str(text or '').splitlines()
 
 
 def _hooded_in_thread(thread) -> set:
     """The names World's event in this talk says do not recognise the player under a hood (lines not turned into
-    "knows ... well" for someone who knows them)."""
+    "knows ... well" for someone who knows them), from the events or the text of the player's messages."""
     names = set()
     try:
         for i in range(len(thread)):
-            for event in getattr(thread[i], '_UserMessage__ingame_events', None) or []:
-                found = npc_block.UNRECOGNISED.match(str(event).strip()) if isinstance(event, str) else None
+            for line in _event_lines(thread[i]):
+                found = npc_block.UNRECOGNISED.match(line.strip().strip('*'))
                 if found:
                     names.add(found.group(1).strip())
     except Exception:
         pass
     return names
+
+
+CUT_OFF_EVENT = 'The conversation was cut off.'  # Direct AI Connect's last line of a talk it saves after a crash
+
+
+def _recovered_talk(ctx) -> bool:
+    """A talk Direct AI Connect saved after the game or server stopped (an NPC's last save, departed, ending on its
+    cut-off line): another talk may be going on now, so nothing of that talk's state applies to it."""
+    if not ctx.get('departed'):
+        return False
+    try:
+        thread = ctx.get('messages')
+        last = thread[len(thread) - 1]
+    except Exception:
+        return False
+    return any(CUT_OFF_EVENT in line for line in _event_lines(last))
+
+
+def _recovered_who(store, ctx) -> dict:
+    """unrecognised and nameless for a talk saved after a crash: the hood from the talk's own lines, the name from each
+    NPC's memory and npc file, never from the talk going on now."""
+    try:
+        player = ctx['npcs_in_conversation'].get_player_name() or lw_state.load_player_name() or ''
+    except Exception:
+        player = lw_state.load_player_name() or ''
+    hooded, world, names_on = _hooded_in_thread(ctx.get('messages')), lw_state.load_world(), _stranger_names_on()
+
+    def knows(character):
+        return _knows_player(character.name, character.ref_id, _npc_state(character) or {}, store)
+
+    def unrecognised(character):
+        try:
+            return character.name in hooded and not knows(character)
+        except Exception:
+            return False
+
+    def nameless(character):
+        try:
+            return names_on and npc_block.nameless(memory._peek(store, character.name, character.ref_id), world, player,
+                                                   knows(character))
+        except Exception:
+            return False
+    return {'unrecognised': unrecognised, 'nameless': nameless}
 
 
 def _unrecognised_for(messages):
@@ -499,6 +660,32 @@ def _unrecognised_for(messages):
         except Exception:
             return False
     return unrecognised
+
+
+def _mask_word_for(events):
+    """mask_for(name, ref) -> how a custom event's proof or deal names the player for this NPC of the talk going on:
+    the hooded stranger when they did not recognise the hooded player in this talk (its greeting or these events), the
+    stranger when they never learned the name (npc_block.nameless), '' when they know it."""
+    hooded = set(_hooded_talk)
+    for event in events or []:
+        found = npc_block.UNRECOGNISED.match(str(event).strip().strip('*')) if isinstance(event, str) else None
+        if found:
+            hooded.add(found.group(1).strip())
+
+    def mask_for(name, ref) -> str:
+        try:
+            if _knows_player(name, ref):
+                return ''
+            if name in hooded:
+                return npc_block.HOODED_WORD
+            store, player = _last_store['store'], lw_state.load_player_name() or ''
+            if store is None or not _stranger_names_on():
+                return ''
+            nameless = npc_block.nameless(memory._peek(store, name, ref), lw_state.load_world(), player, False)
+            return memory.MASK_WORDS[memory.STRANGER] if nameless else ''
+        except Exception:
+            return ''
+    return mask_for
 
 
 def _recognises_now(name, ref) -> bool:
@@ -570,6 +757,7 @@ def _knowledge_on(values) -> bool:
 
 def _system_parts(parts, ctx):
     bio_evolve.talk_going_on()
+    cache_watch.check()  # the reply before this request: did it throw the prompt cache away?
     values = settings.load()
     rules = prompt_rules.load_rules(player_name=lw_state.load_player_name(), disabled=settings.disabled_rules(values))
     if rules != _logged_rules['text']:
@@ -624,6 +812,7 @@ def _system_parts(parts, ctx):
     with _logged("the prompt's sizes could not be recorded"):
         _record_sizes(ordered, values)
     preview.record_system(ordered, _speaker_names())
+    cache_watch.note_request(ordered, _offered['names'], time.time())
     return ordered
 
 
@@ -677,7 +866,7 @@ def _characters():
 def _reputation(speakers) -> str:
     """What the hold believes about the player, for the NPCs in this talk: the same text all talk (npc_block.frozen)."""
     store = _last_store['store']
-    if store is None or not _last_store['people']:
+    if store is None or not _last_store['people'] or not annoyances.allowed('reputation_line'):
         return ''
     # who the game has confirmed as an adult is part of the key: an NPC whose file arrives after the greeting gets their
     # line on the next request (built once more), not left out for the whole talk
@@ -689,11 +878,23 @@ def _reputation(speakers) -> str:
 
 def _strangeness(store) -> str:
     """Strangeness lines for the newest message (they follow the commands in force, which can change mid-talk)."""
-    if store is None:
+    if store is None or not annoyances.allowed('strangeness'):
         return ''
     return strangeness.text(store, lw_state.load_conversation(), lw_state.load_player_name(),
                             _characters() or None, command.current_time(lw_state.load_today()),
                             knows=lambda o: _recognises_now(o.get('name'), o.get('ref')))
+
+
+def _talk_day():
+    """The day the talk started (_today_at_start, noted by the memory hook, which runs before the system prompt is
+    split), else the game's day file."""
+    day = _last_store.get('talk_day')
+    return day if day is not None else lw_state.load_today()
+
+
+def _forget_talk_day() -> None:
+    """The talk ended: the next one notes its own start day (_talk_day falls back to the day file until then)."""
+    _last_store['talk_day'] = None
 
 
 def _npc_block(speakers, values) -> str:
@@ -702,7 +903,7 @@ def _npc_block(speakers, values) -> str:
     speakers = speakers or [{'name': n, 'ref_id': r} for n, r in _last_store['people']]
     _last_store['npc_text'] = ''
     _last_store['npc_text'] = npc_block.text(store, speakers, _last_store['people'], lw_state.load_player_name() or 'the player',
-                          lw_state.load_world() if 'World' in _installed() else None, lw_state.load_today(), commands,
+                          lw_state.load_world() if 'World' in _installed() else None, _talk_day(), commands,
                           values['bio_changes'], knows=lambda s: _recognises_now(s.get('name'), _ref(s.get('ref_id'))))
     return _last_store['npc_text']
 
@@ -714,15 +915,19 @@ def _now_context(store, speakers):
 
     def context(npc):
         speaker = next((s for s in speakers if _ref(s.get('ref_id')) is not None and _ref(s.get('ref_id')) == _ref(getattr(npc, 'ref_id', None))),
-                       None) or next((s for s in speakers if s.get('name') == npc.name), {'name': npc.name, 'ref_id': npc.ref_id})
-        entry = characters.entry_for(npc.name, speaker.get('race', ''))
+                       None) or next((s for s in speakers if s.get('name') == npc.name), None) \
+            or dict(_npc_state(npc) or {}, name=npc.name, ref_id=npc.ref_id)  # not in the talk going on: their npc file
+        entry = characters.entry_for_save(npc.name, speaker.get('race', ''), store)  # with this save's talk rows
         state = bio_evolve.load(store, npc.name, npc.ref_id)
-        facts = facts_history.background_lines(store, speaker, player, entry, None, values=state['values'])
-        commands = '\n'.join(command._line(r, names, player) for r, names in command.in_force(store, [speaker], _ref))
         remembered = memory._peek(store, npc.name, npc.ref_id)
         # never learned who the player is: only talks with a hooded stranger, no tie, no command
         hooded = (any(e.get('unrecognised') for e in remembered.get('recent', [])) and not memory._player_talks(remembered)
-                  and not _knows_player(npc.name, npc.ref_id))
+                  and not _knows_player(npc.name, npc.ref_id, speaker, store))
+        # the Now writer never gets the name of a player the NPC knows only as a (hooded) stranger
+        known_as = npc_block.player_word(speaker, remembered, lw_state.load_world(), player, hooded)
+        facts = facts_history.background_lines(store, speaker, player, entry, None, values=state['values'],
+                                               memory_dict=remembered, known_as=known_as)
+        commands = '\n'.join(command._line(r, names, player) for r, names in command.in_force(store, [speaker], _ref))
         return {'facts': '\n'.join(facts), 'commands': commands, 'player': player, 'hooded': hooded,
                 'values_given': bool((entry or {}).get('values')), 'labels': command.memory_labels(store, player),
                 'events': custom_events.established_text(store, npc.name)}  # custom events: true, never contradicted
@@ -757,45 +962,72 @@ def _custom_event_reasons(store, characters_, speakers) -> None:
                                                 lw_state.load_today())
 
 
-def _store(ctx):
-    """Memories sit next to Mantella's own summaries: <conversations folder>/<world id>/living_world/."""
+def _store(ctx, keep: bool = True):
+    """Memories sit next to Mantella's own summaries: <conversations folder>/<world id>/living_world/. keep=False: the
+    store of a talk that is not the one going on (saved after a crash), never kept as the current talk's."""
     game = getattr(ctx.get('summaries'), '_Summaries__game', None)
-    if game is not None:
+    if game is not None and keep:
         _last_store['game'] = game
     folder = getattr(game, 'conversation_folder_path', None)
     if not (folder and ctx.get('world_id')):
         return None
-    _last_store['store'] = memory.MemoryStore(folder, ctx['world_id'])
-    return _last_store['store']
+    store = memory.MemoryStore(folder, ctx['world_id'])
+    if keep:
+        _last_store['store'] = store
+        _last_store['world_id'] = ctx['world_id']  # the NPCs page opens on this save
+    return store
+
+
+def _talk_location(speakers) -> str:
+    """Where the talk is (the first speaker's current location), for place memories; '' when unknown. Never raises."""
+    try:
+        return worldlog.talk_place(speakers).get('location') or ''
+    except Exception:
+        return ''
+
+
+def _talk_who(store, ctx, recovered: bool) -> dict:
+    """unrecognised and nameless for memory.summarize: this talk's greeting and events, or for a talk saved after a
+    crash, worked out from its own lines and each NPC's memory (_recovered_who)."""
+    if recovered:
+        return _recovered_who(store, ctx)
+    return {'unrecognised': _unrecognised_for(ctx.get('messages')), 'nameless': lambda character: character.name in _nameless_talk}
 
 
 def _summarize(ctx):
-    try:
-        lw_state.note_live_player(ctx['npcs_in_conversation'].get_player_name())
-    except Exception:
-        pass
-    store = _store(ctx)
+    cache_watch.check()  # the talk's last reply
+    recovered = _recovered_talk(ctx)  # saved after a crash: the talk going on now keeps its own state
+    if not recovered:
+        try:
+            lw_state.note_live_player(ctx['npcs_in_conversation'].get_player_name())
+        except Exception:
+            pass
+    store = _store(ctx, keep=False) if recovered else _store(ctx)
     if store is None:
         return False  # Mantella saves its own summaries
-    speakers = lw_state.load_conversation()
+    speakers = [] if recovered else lw_state.load_conversation()  # none: each NPC's state comes from their npc file
     _remember_battles(store, ctx.get('npcs_to_summarize'), at_end=True)
     values = settings.load()
-    command.note_time(ctx.get('end_timestamp'))
+    if not recovered:
+        command.note_time(ctx.get('end_timestamp'))
     ctx = dict(ctx, language=getattr(ctx['summaries'], '_Summaries__language_name', 'English'),
                is_minor=lambda character: _is_minor(character, speakers), share_adult=_share_adult,
                chatter_filter=values['chatter_filter'],
                diary_for=lambda character: values['follower_diary'] and bool(_npc_state(character, speakers).get('follower')),
                purse_for=lambda character: _npc_state(character, speakers).get('carry_gold'),
-               command_for=_command_for(store), unrecognised=_unrecognised_for(ctx.get('messages')))
-    custom_events.fix_thread(ctx.get('messages'), store)
+               npc_for=lambda character: _npc_state(character, speakers),
+               command_for=_command_for(store), place=_talk_location(speakers), **_talk_who(store, ctx, recovered))
+    if not recovered:
+        custom_events.fix_thread(ctx.get('messages'), store)
     try:
-        _save_talk_memories(ctx, store, speakers, values)
+        _save_talk_memories(ctx, store, speakers, values, recovered)
     finally:  # whatever failed while saving, the next talk starts clean (in the same order as before)
         if not ctx.get('is_reload') and not ctx.get('departed'):
             bio_evolve.talk_over()  # the talk is over: notes waiting on it may be written now
             news.talk_over()  # the next talk, even with the same people a minute later, gets its news
             timeline.note_time(None)
             npc_block.talk_over()  # the next talk builds each NPC's background and Now anew
+            _forget_talk_day()
             console.talk_ended()  # a Console wish never carries into another talk
             silent_requests.clear()  # a rating request no reply took: the game asks again in the next talk
             menu_dialogue.talk_over()
@@ -811,19 +1043,21 @@ def _summarize(ctx):
     return True
 
 
-def _save_talk_memories(ctx, store, speakers, values) -> None:
+def _save_talk_memories(ctx, store, speakers, values, recovered: bool = False) -> None:
     """_summarize's saving part: the memories, then what the talk changed for commands, releases and custom events; each
-    step logs its own failure and the others still run."""
+    step logs its own failure and the others still run. recovered: a talk saved after a crash, whose custom events
+    (those of the talk going on now) are not its own."""
     with _logged("this talk's memories could not be saved"):
         memory.summarize(ctx, store)
     summaries = ctx.get('summaries')
     ask = (lambda prompt, text: summaries.summarize_conversation(text, prompt)) if summaries is not None else None
-    for step, run in (
-            ('what the talk said about a forgotten thing', lambda: command.after_summary(
-                store, ctx.get('npcs_to_summarize'), _ref, values, ask, memory.day_hour(ctx.get('end_timestamp')))),
-            ('releases during the talk', lambda: release.after_talk(store, ctx.get('npcs_to_summarize'), final=not ctx.get('is_reload'))),
-            ('custom events for the Now paragraph', lambda: _custom_event_reasons(store, ctx.get('npcs_to_summarize'), speakers)),
-            ('custom events of the talk', lambda: custom_events.after_summary(ctx, store))):
+    steps = [('what the talk said about a forgotten thing', lambda: command.after_summary(
+                 store, ctx.get('npcs_to_summarize'), _ref, values, ask, memory.day_hour(ctx.get('end_timestamp')))),
+             ('releases during the talk', lambda: release.after_talk(store, ctx.get('npcs_to_summarize'), final=not ctx.get('is_reload')))]
+    if not recovered:
+        steps += [('custom events for the Now paragraph', lambda: _custom_event_reasons(store, ctx.get('npcs_to_summarize'), speakers)),
+                  ('custom events of the talk', lambda: custom_events.after_summary(ctx, store))]
+    for step, run in steps:
         with _logged(f"{step} could not be handled"):
             run()
 
@@ -855,7 +1089,8 @@ def _dialogue_events(events, ctx):
         ref_of = dict(_last_store['people'])
         events = npc_block.fix_recognition_events(events, lambda name: _knows_player(name, ref_of.get(name)),
                                                   lw_state.load_player_name() or 'the player')
-    events = custom_events.process(events, ctx, store, settings.load()['custom_events_silent'], ask)
+    events = custom_events.process(events, dict(ctx, mask_for=_mask_word_for(events)), store,
+                                   settings.load()['custom_events_silent'], ask)
     if not store:
         return events
     ctx = dict(ctx, language=getattr(ctx['summaries'], '_Summaries__language_name', 'English'),
@@ -924,6 +1159,9 @@ def _ref(value):
 def _memory_text(text, ctx):
     bio_evolve.talk_going_on()
     stage_timing.apply(settings.load()['stage_timing'])  # speed testing (off by default)
+    # noted first, even without a store, so this talk's Background never uses an older talk's day
+    _last_store['talk_day'] = _today_at_start(ctx.get('game_days'))
+    _talk_language['name'] = getattr(ctx.get('summaries'), '_Summaries__language_name', 'English')  # for the leave check
     store = _store(ctx)
     if not store:
         return text
@@ -937,11 +1175,13 @@ def _memory_text(text, ctx):
     _remember_battles(store, ctx.get('characters'), at_end=False)
     values = settings.load()
     speakers = lw_state.load_conversation()
-    today = _today_at_start(ctx.get('game_days'))
+    today = _last_store['talk_day']  # the Background's module facts are dated and expired by this day too
     # world news (news.py): once per talk, what has reached each NPC by now becomes a memory before they are shown
     with _logged("world news failed"):
+        # Gossip and reputation off (annoyances): only what each NPC saw themselves, so a witness still reacts
         news.talk_start(store, ctx.get('characters') or [], today, {'speakers': speakers, 'game_days': ctx.get('game_days'),
-                                                                    'knows': _knows_player})  # under a hood: named only to them
+                                                                    'knows': _knows_player,  # under a hood: named only to them
+                                                                    'seen_only': not annoyances.allowed('gossip_news')})
     if 'World' in _installed():
         _menu_before_prompt(store, ctx, speakers)
     by_name = {s.get('name'): s for s in speakers}
@@ -950,11 +1190,17 @@ def _memory_text(text, ctx):
     by_ref = {_ref(s.get('ref_id')): s for s in speakers if _ref(s.get('ref_id')) is not None and refs[_ref(s.get('ref_id'))] == 1}
     # Mantella numbers same-named NPCs ("Whiterun Guard 2"), so match on the reference first, the name second
     speaker = lambda c: by_ref.get(_ref(getattr(c, 'ref_id', None))) or by_name.get(c.name, {})
-    installed = _installed()
-    facts_for = lambda c: lasting_facts(speaker(c), today, installed)
+    with _logged("memories other modules left in the NPC files could not be added"):
+        for character in ctx.get('characters') or []:  # memory_add_ entries (memory_inbox.py), once each
+            memory_inbox.take(store, character.name, character.ref_id, speaker(character))
+    # the modules' facts are on each NPC's character sheet (characters.module_facts): the memory block keeps when you
+    # last talked, how often lately, promises and what wins them over
     debug = lw_state.debug_log()
+    player_name = lw_state.load_player_name() or 'the player'
+    module_lines = lambda c: '; '.join(characters.module_fact_lines(speaker(c), player_name, today, _installed())) or '(none)'
     log_facts = (lambda c, text: logging.getLogger('Mantella').info(
-        f"Living World debug: facts in {c.name}'s prompt: {text or '(none)'}")) if debug else None
+        f"Living World debug: facts in {c.name}'s prompt: {text or '(none)'}; the modules' facts on the sheet: "
+        f"{module_lines(c)}")) if debug else None
     # the same speaker as for facts: a stranger who shares a follower's name is still a stranger
     budget_for = lambda c: values['memory_budget'] if speaker(c).get('close') or speaker(c).get('follower') else values['memory_budget_stranger']
     def profile_seen(character, profile):
@@ -963,8 +1209,9 @@ def _memory_text(text, ctx):
         except OSError as e:
             logging.getLogger('Mantella').warning(f"Living World: could not write {character.name}'s profile for the game ({e})")
     _start_memory_model(values)
-    ctx = dict(ctx, today=today, player=lw_state.load_player_name() or 'the player', facts_for=facts_for,
+    ctx = dict(ctx, today=today, player=lw_state.load_player_name() or 'the player', place=_talk_location(speakers),
                recall=values['memory_recall'], recall_query=_recall_extra, log_facts=log_facts,
+               companion=lambda c: bool(speaker(c).get('follower')),
                profile_seen=profile_seen, profile_overrides=settings.load_profile_overrides(),
                is_minor=lambda character: not action_filter.adult(speaker(character)),
                knows_player=lambda character: _recognises_now(character.name, character.ref_id),
@@ -975,11 +1222,12 @@ def _memory_text(text, ctx):
 
 def _pages(gr, api, config, game_fn):
     bio_optimise.helper['config'] = config  # the page's short-bio buttons can use the model Optimize with AI uses
-    return ui_tab.build_pages(gr, api, config, game_fn)
+    return ui_tab.build_pages(gr, api, config, game_fn, lambda: _last_store.get('world_id'))
 
 
 def register(api):
     action_args.install()  # action arguments reach the game in their declared type (a wrong type crashes it)
+    cache_watch.use(getattr(api, 'usage_log', None))  # a mid-talk cache rewrite is logged with what changed
     api.on('system_parts', _system_parts)
     api.on('filter_tools', _filter_tools)
     api.on('extra_user_text', _extra_text)
@@ -994,9 +1242,14 @@ def register(api):
         console.use_server()  # the Console action is built by the server, never chosen by the NPC model
     except ValueError:  # an older Direct AI Connect: the Console action is offered to the model on its turn, as before
         pass
+    try:
+        api.on('check_actions', _check_actions)
+    except ValueError:  # an older Direct AI Connect: actions go to the game unchecked, as before
+        pass
     api.on('conversation_limit', lambda tokens: settings.load()['trim_after_tokens'] or tokens)
     update_check.check_in_background(settings.load()['update_check_days'])
     characters.write_game_flags()  # the game reads the Characters page flags from its channel folder
+    voices.sync(settings.load())  # Direct AI Connect's backend reads the clear voices setting from its channel folder
     _start_memory_model(settings.load())  # in the background, so it is ready by the first talk
     server_status.start()
     menu_dialogue.start_overflow_watch(lambda: _last_store.get('store'), lambda: _last_store.get('summaries'),
@@ -1006,4 +1259,4 @@ def register(api):
         # four tabs of our own: Main Status, Player and NPC Data, Memory, Prompt Rules and Settings
         api.on('ui_page', lambda gr, config: _pages(gr, api, config, game_fn))
     except ValueError:  # an older Mantella exe without tabs of their own: everything inside its one Living World tab
-        api.on('ui_tab', lambda gr: ui_tab.build(gr, api, game_fn=game_fn))
+        api.on('ui_tab', lambda gr: ui_tab.build(gr, api, game_fn=game_fn, last_world_fn=lambda: _last_store.get('world_id')))
