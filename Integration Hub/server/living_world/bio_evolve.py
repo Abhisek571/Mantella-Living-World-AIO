@@ -553,7 +553,7 @@ def _all_others(store) -> list[tuple[str, str, str]]:
     for name, ref in people_with(store):
         path = _path(store, name, ref)
         try:
-            stamp = os.path.getmtime(path)
+            stamp = lw_state.file_stamp(path)
         except OSError:
             continue
         cached = _others_cache.get(path)

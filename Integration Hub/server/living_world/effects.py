@@ -466,8 +466,7 @@ def _active_covers(store) -> list[tuple[str, dict]]:
     from . import events  # not at the top: events.py imports this module
     path = events.journal_path(store)
     try:
-        st = os.stat(path)
-        stamp = (st.st_mtime_ns, st.st_size)
+        stamp = lw_state.file_stamp(path)
     except OSError:
         return []
     hit = _covers_cache.get(path)

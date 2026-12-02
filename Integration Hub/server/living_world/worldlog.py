@@ -226,6 +226,7 @@ def _path(store, name) -> str:
 
 
 def _stamp(path):
+    """Has the game written this file since? (the same until its time or size changes)"""
     try:
         st = os.stat(path)
         return (st.st_mtime_ns, st.st_size)
@@ -233,9 +234,17 @@ def _stamp(path):
         return None
 
 
+def _read_stamp(path):
+    """For the log kept in memory: a file changed a moment ago is always read again (lw_state.file_stamp)."""
+    try:
+        return lw_state.file_stamp(path)
+    except OSError:
+        return None
+
+
 def _read(path, empty):
     """The parsed file, shared with other readers until it changes: callers must not change it (use _fresh)."""
-    stamp = _stamp(path)
+    stamp = _read_stamp(path)
     if stamp is None:
         return empty()
     hit = _cache.get(path)
@@ -277,7 +286,7 @@ def _write(path, data) -> bool:
                 if attempt == 49:
                     raise
                 time.sleep(0.02)
-        _cache[path] = (_stamp(path), copy.deepcopy(data))
+        _cache[path] = (_read_stamp(path), copy.deepcopy(data))
         return True
     except OSError as e:
         logger.warning(f"Living World: could not save the world log ({e})")
