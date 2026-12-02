@@ -128,7 +128,7 @@ def load(path=None) -> dict:
     path = path or PATH
     with _lock:
         try:
-            stamp = os.path.getmtime(path)
+            stamp = lw_state.file_stamp(path)
         except OSError:
             return _empty()
         if _cache['path'] == path and _cache['stamp'] == stamp:
@@ -294,7 +294,7 @@ def load_defaults(path=None) -> dict:
     Never raises."""
     path = path or DEFAULTS_PATH
     try:
-        stamp = os.path.getmtime(path)
+        stamp = lw_state.file_stamp(path)
     except OSError:
         return {}
     with _lock:

@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('failing flowgen: its message shown', 'No usable two-person OStim scenes found.' in out, out)
     check('failing flowgen: warning names Build Flows.cmd and its folder',
           'Warning: the OStim flows were not built (see the message above). The backend is built and ready. Run Build Flows.cmd in ' in out
-          and str(Path(tmp) / 'instance/mods/OStim Mod' / TOOL) in out, out)
+          and str(Path(tmp).resolve() / 'instance/mods/OStim Mod' / TOOL) in out, out)
 
 # (c) a flow build that runs too long is stopped with the same warning
 with tempfile.TemporaryDirectory() as tmp:

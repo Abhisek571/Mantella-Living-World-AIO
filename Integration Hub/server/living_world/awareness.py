@@ -184,7 +184,7 @@ def _load(path: str) -> dict:
     aside by lw_state.read_store_json and reads as empty."""
     with _lock:
         try:
-            stamp = os.path.getmtime(path)
+            stamp = lw_state.file_stamp(path)
         except OSError:
             return _empty()
         if _cache['path'] == path and _cache['stamp'] == stamp:

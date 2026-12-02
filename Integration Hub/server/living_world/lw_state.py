@@ -27,6 +27,18 @@ def decode(raw: bytes) -> str:
         return raw.decode('cp1252', errors='replace')
 
 
+FRESH_NS = 50_000_000  # a file changed this recently can change again without its time moving (Windows may keep it to 16 ms)
+
+
+def file_stamp(path: str) -> tuple:
+    """What a cached read of a file is compared with: its time and size on disk. Just after a change it also holds the
+    moment of asking, so no two are equal and the file is read again. Raises OSError when there is no file."""
+    st = os.stat(path)
+    if abs(time.time_ns() - st.st_mtime_ns) < FRESH_NS:
+        return st.st_mtime_ns, st.st_size, time.perf_counter_ns()
+    return st.st_mtime_ns, st.st_size
+
+
 READ_MEMO_SECONDS = 1.0  # one reply reads the same channel files many times: kept this long while unchanged on disk
 _memo: dict = {}  # full path -> (monotonic time read, (mtime_ns, size), parsed data)
 _memo_lock = threading.Lock()
@@ -37,8 +49,7 @@ def _read(name: str, retry: bool = True) -> dict:
     disk are unchanged is not read again (a copy is returned, so callers may change it)."""
     path = os.path.join(DATA_DIR, name)
     try:
-        st = os.stat(path)
-        stamp = (st.st_mtime_ns, st.st_size)
+        stamp = file_stamp(path)
     except OSError:
         stamp = None
     now = time.monotonic()
