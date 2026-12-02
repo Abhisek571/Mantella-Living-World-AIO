@@ -1,0 +1,1 @@
+Touch events say what the player physically did to someone (a head pat, a cheek poke, a kiss, a hug) and how that person felt at the end; that person's words stay true to that feeling.

@@ -1,0 +1,10 @@
+ModKey: Mantella Living World - Touch.esp
+GameRelease: SkyrimSE
+ModHeader:
+  Flags:
+  - Small
+  Author: itsPigeon2000
+  Description: Mantella Living World - Touch. NPCs know when you pat, poke, kiss or hug them.
+  MasterReferences:
+  - Master: Skyrim.esm
+    FileSize: 0

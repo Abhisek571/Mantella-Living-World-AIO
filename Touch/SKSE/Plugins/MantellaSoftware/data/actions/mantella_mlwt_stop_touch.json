@@ -1,0 +1,19 @@
+{
+    "identifier": "mantella_mlwt_stop_touch",
+    "name": "StopTouch",
+    "description": "Make the player stop touching you right now (head pats, pokes, kisses, a hug, lying in their lap): use it only when you want the touching to end.",
+    "note": "Needs Mantella Living World - Touch and Awwww - Interactive Touch 2.2.1 or later. Offered only while the player is touching that NPC. Ends the touch at once and no touch starts again for two minutes.",
+    "key": "StopTouch",
+    "enabled": true,
+    "lw_gate": "awww=1",
+    "prompt": "If you want the player to stop touching you now, begin your response with '{key}:'",
+    "allowed_games": [
+        "skyrim"
+    ],
+    "requires_response": true,
+    "is-interrupting": false,
+    "allow_repeat": false,
+    "one-on-one": true,
+    "multi-npc": true,
+    "radiant": false
+}
