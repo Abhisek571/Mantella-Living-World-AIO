@@ -8,7 +8,9 @@ G = [('000800', 'MAE_LiveSceneLines', 'GlobalShort', 1), ('000801', 'MAE_LiveSce
      ('000804', 'MAE_BystanderArousalChance', 'GlobalFloat', 0.25), ('000805', 'MAE_FlowsEnabled', 'GlobalShort', 1),
      ('000806', 'MAE_FlowFinishExcitement', 'GlobalFloat', 90), ('000807', 'MAE_TalkBandChance', 'GlobalFloat', 0.5),
      ('000808', 'MAE_TalkGap', 'GlobalFloat', 40), ('000809', 'MAE_DirtyTalk', 'GlobalShort', 1),
-     ('00080B', 'MAE_NotifyScene', 'GlobalShort', 0), ('000811', 'MAE_TestMode', 'GlobalShort', 0), ('000812', 'MAE_AskBeforeScene', 'GlobalShort', 1)]
+     ('00080B', 'MAE_NotifyScene', 'GlobalShort', 0), ('000811', 'MAE_TestMode', 'GlobalShort', 0), ('000812', 'MAE_AskBeforeScene', 'GlobalShort', 1),
+     ('000813', 'MAE_PartnerPace', 'GlobalShort', 1), ('000814', 'MAE_Onlookers', 'GlobalShort', 1),
+     ('000815', 'MAE_PartnerPlace', 'GlobalShort', 1)]
 # Temperament, hotkey and setup live in the Integration Hub (MLW_*); 0x80A, 0x80C-0x810 stay unused.
 gid = {n: f for f, n, _, _ in G}
 Q = {'000820': ('MAE_QuestLive', 'MAE_Live', 'Mantella Living World - OStim live lines'),
@@ -65,6 +67,9 @@ S = [
     {'name': 'Talk chance per excitement band', 'tooltip': 'Chance she speaks when she warms up, gets into it, or gets close; also the climax coin flip.', 'type': 'slider', 'defaultValue': 0.5, 'valueStep': 0.05, 'minValue': 0, 'maxValue': 1, 'variable': g('MAE_TalkBandChance')},
     {'name': 'Seconds between spoken reactions', 'tooltip': 'At most one spoken scene reaction per this many seconds.', 'type': 'slider', 'defaultValue': 40, 'valueStep': 5, 'minValue': 10, 'maxValue': 180, 'variable': g('MAE_TalkGap')},
     {'name': 'Dirty talk for forward NPCs', 'tooltip': 'Forward NPCs may talk dirty during scenes.', 'type': 'toggle', 'defaultValue': True, 'variable': g('MAE_DirtyTalk')},
+    {'name': 'Partner sets the pace', 'tooltip': "When your partner clearly asks for it (slower, faster), the scene's speed really changes, one step at most every 15 seconds. Off: only you set the speed.", 'type': 'toggle', 'defaultValue': True, 'variable': g('MAE_PartnerPace')},
+    {'name': 'Onlookers noticed', 'tooltip': 'Someone who walks in and can see your scene is told to Mantella once per scene, and your partner may react. A child coming close always ends the scene.', 'type': 'toggle', 'defaultValue': True, 'variable': g('MAE_Onlookers')},
+    {'name': 'Partner picks the place', 'tooltip': 'When your partner asks for a bed or a chair, the scene starts on the nearest free one she may use (up to about 20 m away). Off: scenes start where you stand.', 'type': 'toggle', 'defaultValue': True, 'variable': g('MAE_PartnerPlace')},
     {'name': 'Bystander comments', 'tooltip': 'Conversation members watching the scene comment now and then.', 'type': 'toggle', 'defaultValue': True, 'variable': g('MAE_BystanderComments')},
     {'name': 'Bystander chance when calm', 'tooltip': 'Chance per climax at arousal 0.', 'type': 'slider', 'defaultValue': 0.25, 'valueStep': 0.05, 'minValue': 0, 'maxValue': 1, 'variable': g('MAE_BystanderChance')},
     {'name': 'Bystander extra chance at peak', 'tooltip': 'Added to the chance at arousal 100.', 'type': 'slider', 'defaultValue': 0.25, 'valueStep': 0.05, 'minValue': 0, 'maxValue': 1, 'variable': g('MAE_BystanderArousalChance')},

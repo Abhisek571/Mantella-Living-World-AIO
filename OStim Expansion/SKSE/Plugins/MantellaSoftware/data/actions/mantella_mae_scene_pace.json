@@ -1,0 +1,42 @@
+{
+    "identifier": "mantella_mae_scene_pace",
+    "name": "ScenePace",
+    "description": "During sex with the player: the pace she asks for, and whether the player's words truly excite or cool her.",
+    "note": "Needs OStim and Mantella Living World - OStim Expansion, with Mantella's Advanced Actions on. Only the player's partner in the scene. The pace changes one step at most every 15 seconds (MCM: Partner sets the pace); her excitement moves a little at most every 20 seconds and never pushes her into a climax. Nothing changes while anyone in the scene climaxes. Offered only to NPCs intimate with you, and only while they are in an OStim scene (decided by the Hub).",
+    "key": "ScenePace",
+    "parameters": {
+        "pace": {
+            "type": "string",
+            "enum": [
+                "slower",
+                "faster",
+                "same"
+            ],
+            "description": "Pace."
+        },
+        "excitement": {
+            "type": "string",
+            "enum": [
+                "up",
+                "down",
+                "same"
+            ],
+            "description": "Her excitement."
+        }
+    },
+    "required": [
+        "pace",
+        "excitement"
+    ],
+    "prompt": "If you ask for a different pace, or the player's words clearly excite or cool you, begin your response with '{key}:'",
+    "allowed_games": [
+        "skyrim"
+    ],
+    "requires_response": false,
+    "is-interrupting": false,
+    "allow_repeat": true,
+    "one-on-one": true,
+    "multi-npc": true,
+    "radiant": false,
+    "lw_gate": "intimate+scene"
+}

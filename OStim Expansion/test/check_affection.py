@@ -332,6 +332,8 @@ def check_events(mo2, profile):
     # Our own MLW_ScoreEvent against its receivers.
     ours = senders(strip_comments(read(OURS[0])), constants(read(OURS[0]))).get('MLW_ScoreEvent', [])
     receivers = 0
+    physical_taken = False
+    physical_dropped = []
     for p in modules:
         src = strip_comments(read(p))
         for name, handler in registrations(src, constants(src)):
@@ -342,11 +344,17 @@ def check_events(mo2, profile):
                     if pushes != got:
                         fail(f'MLW_ScoreEvent: MAE_Affection pushes {pushes}, {os.path.basename(p)}.{handler} takes {got}')
                 kinds = re.findall(r'asKind\s*!=\s*"(\w+)"', src)
-                if kinds and 'physical' not in kinds:
-                    fail(f'MLW_ScoreEvent: {os.path.basename(p)} drops the kind "physical"')
+                # A receiver may keep only some kinds on purpose (Relationships' standing counts deeds, care and
+                # gifts); the scene's "physical" score is lost only when no receiver at all takes it.
+                if not kinds or 'physical' in kinds:
+                    physical_taken = True
+                else:
+                    physical_dropped.append(os.path.basename(p))
                 print(f'  ok   MLW_ScoreEvent -> {os.path.basename(p)}.{handler}({", ".join(got or [])})')
     if ours and not receivers:
         fail('MLW_ScoreEvent: nothing receives it')
+    if receivers and not physical_taken:
+        fail(f'MLW_ScoreEvent: every receiver drops the kind "physical" ({", ".join(physical_dropped)})')
 
 
 def check_storageutil():

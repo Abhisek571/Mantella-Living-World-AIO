@@ -91,6 +91,36 @@
    }
   },
   {
+   "name": "Partner sets the pace",
+   "tooltip": "When your partner clearly asks for it (slower, faster), the scene's speed really changes, one step at most every 15 seconds. Off: only you set the speed.",
+   "type": "toggle",
+   "defaultValue": true,
+   "variable": {
+    "mod": "Mantella Living World - OStim Expansion.esp",
+    "formid": "0x813"
+   }
+  },
+  {
+   "name": "Onlookers noticed",
+   "tooltip": "Someone who walks in and can see your scene is told to Mantella once per scene, and your partner may react. A child coming close always ends the scene.",
+   "type": "toggle",
+   "defaultValue": true,
+   "variable": {
+    "mod": "Mantella Living World - OStim Expansion.esp",
+    "formid": "0x814"
+   }
+  },
+  {
+   "name": "Partner picks the place",
+   "tooltip": "When your partner asks for a bed or a chair, the scene starts on the nearest free one she may use (up to about 20 m away). Off: scenes start where you stand.",
+   "type": "toggle",
+   "defaultValue": true,
+   "variable": {
+    "mod": "Mantella Living World - OStim Expansion.esp",
+    "formid": "0x815"
+   }
+  },
+  {
    "name": "Bystander comments",
    "tooltip": "Conversation members watching the scene comment now and then.",
    "type": "toggle",

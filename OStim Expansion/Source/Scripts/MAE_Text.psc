@@ -345,6 +345,37 @@ Function GuardLog(string asText) Global
 	EndIf
 EndFunction
 
+; "less than an hour ago", "about 3 hours ago", "2 days ago" for a span of game days.
+string Function AgoText(float afDays) Global
+	If afDays < 0.0
+		afDays = 0.0
+	EndIf
+	int hours = Math.Floor(afDays * 24.0 + 0.5)
+	If hours < 1
+		Return "less than an hour ago"
+	ElseIf hours < 24
+		If hours == 1
+			Return "about an hour ago"
+		EndIf
+		Return "about " + hours + " hours ago"
+	EndIf
+	int days = Math.Floor(afDays + 0.5)
+	If days <= 1
+		Return "a day ago"
+	EndIf
+	Return days + " days ago"
+EndFunction
+
+; Seconds since a real-time stamp. Real time restarts at 0 on every launch, so a stamp from an earlier launch is ahead
+; of now: it counts as long ago.
+float Function RealSecondsSince(float afStamp) Global
+	float now = Utility.GetCurrentRealTime()
+	If afStamp > now
+		Return 100000.0
+	EndIf
+	Return now - afStamp
+EndFunction
+
 ; "a", "a, b", then " and c" for the last of several.
 string Function ListAdd(string asList, string asItem, bool abLast) Global
 	If asList == ""

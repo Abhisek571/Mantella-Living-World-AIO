@@ -53,6 +53,35 @@ string lastSpeedScene = ""
 float lastSpeedLineTime = -1000.0
 ; The pace word last told to Mantella: a speed change inside the same band (slow, steady, fast) is not news.
 string lastPaceWord = ""
+; How each partner is holding up (STATE_FRESH, STATE_WARM, STATE_SPENT), as last told; it only moves up in a scene.
+int[] stateSaid
+int Property STATE_FRESH = 0 AutoReadOnly
+int Property STATE_WARM = 1 AutoReadOnly
+int Property STATE_SPENT = 2 AutoReadOnly
+; Real minutes of scene before a partner with no climax yet is told as warm (flushed, breathing hard), and after one
+; climax as spent; two climaxes are spent at once.
+float Property WARM_MINUTES = 4.0 AutoReadOnly
+float Property SPENT_MINUTES = 6.0 AutoReadOnly
+; The player's own "close to climax" line: at most one roll per scene.
+bool playerCloseSaid = false
+; The furniture the scene is on (OStim's furniture type, "" for none), for where it happened in the summary.
+ObjectReference sceneFurniture
+string sceneFurnitureType = ""
+; Furniture types and where they put the scene, same order; beds go by who owns them (BedPhrase).
+string Property PLACE_TYPES = "bedroll,chair,bench,table,tableleanmarker,tableleanmarkerBBLS,wall,shelf,wardrobe,wardrobethick,wardrobethin,cookingpot,alchemytable,enchantingtable" AutoReadOnly
+string Property PLACE_WORDS = "on a bedroll,on a chair,on a bench,on a table,against a table,against a table,against a wall,against a shelf,against a wardrobe,against a wardrobe,against a wardrobe,by a cooking pot,at an alchemy table,at an enchanting table" AutoReadOnly
+; How often the aftercare windows (MAE_Aftercare) are checked while no scene runs.
+float Property AFTERCARE_POLL = 10.0 AutoReadOnly
+; Someone walking in: the cell around the player is scanned this often (real seconds) within this radius (game units,
+; about 11 m). Each adult who can see the player is told once per scene (MCM "Onlookers noticed"); while the player is
+; invisible or sneaking, only an adult who also detects the player counts (CanNoticePlayer). A child in range ends the
+; scene at once, with no line about it, whatever the setting, seen or not, also under a cover.
+; A cover from the Integration Hub (a custom event typed "unseen:") hides the player from everyone walking in while
+; it lasts and the player is still in its place (UnderCover); leaving the place ends it.
+float Property ONLOOKER_POLL = 10.0 AutoReadOnly
+float Property ONLOOKER_RADIUS = 800.0 AutoReadOnly
+Actor[] onlookersSeen
+float lastOnlookerScan = -1000.0
 ; Excitement bands (OStim 0-100): warming up, into it, close. Nothing in a scene's first seconds.
 float Property BAND_WARM = 30.0 AutoReadOnly
 float Property BAND_INTO = 50.0 AutoReadOnly
@@ -74,6 +103,9 @@ int Property MAX_PENDING = 3 AutoReadOnly
 ; (it lists "<name>|<scene time>" here); a talk that ends early no longer loses it (live test 16). Without the Hub it is
 ; sent once, as before.
 string Property ACK_PATH = "MantellaLivingWorld/scene_ack.json" AutoReadOnly
+; The Hub's cover: string id / location (the place as the game names it; "" outdoors), int hold_form (a Skyrim.esm hold
+; location, set when there is no location), float from / until (game days).
+string Property COVER_PATH = "MantellaLivingWorld/cover.json" AutoReadOnly
 
 Event OnInit()
 	Register()
@@ -156,23 +188,7 @@ EndFunction
 
 ; "less than an hour ago", "about 3 hours ago", "2 days ago" for a span of game days.
 string Function AgoText(float afDays)
-	If afDays < 0.0
-		afDays = 0.0
-	EndIf
-	int hours = Math.Floor(afDays * 24.0 + 0.5)
-	If hours < 1
-		Return "less than an hour ago"
-	ElseIf hours < 24
-		If hours == 1
-			Return "about an hour ago"
-		EndIf
-		Return "about " + hours + " hours ago"
-	EndIf
-	int days = Math.Floor(afDays + 0.5)
-	If days <= 1
-		Return "a day ago"
-	EndIf
-	Return days + " days ago"
+	Return MAE_Text.AgoText(afDays)
 EndFunction
 
 ; The summary of a scene that ended with no talk running, kept on each partner for her next talk.
@@ -210,6 +226,9 @@ Event OnMenuClose(string asMenuName)
 	EndIf
 	If OActor.IsInOStim(PlayerRef)
 		Return
+	EndIf
+	If MAE_Aftercare.OpenCount() > 0
+		RegisterForSingleUpdate(1.0)  ; windows from before the load are closed and their files rewritten
 	EndIf
 	; A scene saved mid-way never sends its end event: forget it, or a new scene with the same thread id is not seen as new.
 	sceneThread = -1
@@ -304,6 +323,7 @@ Event OnSceneChanged(string asEventName, string asArg, float afThreadID, Form ak
 	If threadID != sceneThread
 		BeginScene(threadID, partners)
 	EndIf
+	NoteFurniture(threadID)
 	string sceneID = OThread.GetScene(threadID)
 	If sceneID == "" || OMetadata.IsTransition(sceneID)
 		Return
@@ -323,7 +343,7 @@ Event OnSceneChanged(string asEventName, string asArg, float afThreadID, Form ak
 	lastActs = acts
 	string line
 	If first
-		line = WithPlayer(partners) + " have started: " + acts + "."
+		line = WithPlayer(partners) + " have started: " + acts + "." + TogetherNotes()
 	Else
 		line = WithPlayer(partners) + " have moved on to " + acts + "."
 	EndIf
@@ -407,6 +427,12 @@ Function BeginScene(int aiThreadID, string asPartners)
 	sceneActors = new Actor[6]
 	climaxCounts = new int[6]
 	bandSaid = new int[6]
+	stateSaid = new int[6]
+	onlookersSeen = new Actor[16]
+	lastOnlookerScan = Utility.GetCurrentRealTime()
+	playerCloseSaid = false
+	sceneFurniture = None
+	sceneFurnitureType = ""
 	lastSpeed = -1
 	lastSpeedScene = ""
 	lastPaceWord = ""
@@ -416,9 +442,11 @@ Function BeginScene(int aiThreadID, string asPartners)
 		sceneActors[i] = actors[i]
 		If actors[i] != PlayerRef
 			RequestTier(actors[i])
+			MAE_Aftercare.Close(actors[i])  ; a new scene ends the minutes after the last one
 		EndIf
 		i += 1
 	EndWhile
+	NoteFurniture(aiThreadID)
 	RegisterForSingleUpdate(EXCITEMENT_POLL)
 EndFunction
 
@@ -502,28 +530,357 @@ string Function PaceWord(int aiSpeed, int aiMaxSpeed)
 	Return "fast"
 EndFunction
 
-; Polls the partners' OStim excitement while the player's scene runs.
+; Polls the partners' OStim excitement while the player's scene runs; with no scene, closes the aftercare windows that
+; ran out (checked every AFTERCARE_POLL seconds while any is open).
 Event OnUpdate()
+	CloseAftercare()
 	If sceneThread < 0 || !OThread.IsRunning(sceneThread)
+		If MAE_Aftercare.OpenCount() > 0
+			RegisterForSingleUpdate(AFTERCARE_POLL)
+		EndIf
 		Return
 	EndIf
 	int i = 0
 	While i < sceneActors.Length
 		Actor partner = sceneActors[i]
 		If partner && partner != PlayerRef
-			int band = Band(OActor.GetExcitement(partner))
-			If band > bandSaid[i]
-				bandSaid[i] = band
-				; Each new band gets one roll; quiet at the very start of the scene.
-				If Utility.GetCurrentRealTime() - sceneStart >= QUIET_START && Utility.RandomFloat(0.0, 1.0) < MAE_TalkBandChance.GetValue()
-					SendLine(BandLine(partner, band), MAE_TalkGap.GetValue())
-				EndIf
+			PollBand(i, partner)
+			PollState(i, partner)
+		EndIf
+		i += 1
+	EndWhile
+	PollPlayerClose()
+	If PollOnlookers()
+		Return  ; a child came near: the scene is ending
+	EndIf
+	RegisterForSingleUpdate(EXCITEMENT_POLL)
+EndEvent
+
+; ---------------------------------------------------------------------------
+; Someone walks in
+; ---------------------------------------------------------------------------
+
+; Every ONLOOKER_POLL seconds: a child in range ends the scene (true); an adult who is awake, not in the scene or the
+; talk and could notice the player (CanNoticePlayer) is named once per scene, and the partner may react.
+bool Function PollOnlookers()
+	If MAE_Text.RealSecondsSince(lastOnlookerScan) < ONLOOKER_POLL
+		Return false
+	EndIf
+	lastOnlookerScan = Utility.GetCurrentRealTime()
+	Actor[] near = MiscUtil.ScanCellNPCs(PlayerRef, ONLOOKER_RADIUS)
+	bool noticed = OnlookersNoticed() && !UnderCover()
+	int i = 0
+	While i < near.Length
+		Actor someone = near[i]
+		If someone && someone != PlayerRef && sceneActors.Find(someone) < 0
+			If MAE_Text.IsChildActor(someone)
+				EndForChild()
+				Return true
+			ElseIf noticed && IsNewOnlooker(someone)
+				onlookersSeen[onlookersSeen.Find(None)] = someone
+				SendLine(someone.GetDisplayName() + " has walked in and can see " + WithPlayer(scenePartners) + ".", MAE_TalkGap.GetValue())
 			EndIf
 		EndIf
 		i += 1
 	EndWhile
-	RegisterForSingleUpdate(EXCITEMENT_POLL)
-EndEvent
+	Return false
+EndFunction
+
+; Not yet named this scene (room left in the list), awake, not in any OStim scene or the talk, and able to notice the player.
+bool Function IsNewOnlooker(Actor akActor)
+	If onlookersSeen.Find(akActor) >= 0 || onlookersSeen.Find(None) < 0
+		Return false
+	EndIf
+	Return !akActor.IsDead() && akActor.GetSleepState() < 3 && !akActor.IsUnconscious() && !OActor.IsInOStim(akActor) \
+			&& !MAE_Text.InTalk(akActor) && CanNoticePlayer(akActor)
+EndFunction
+
+; Line of sight is only geometry: while the player is invisible or sneaking, the actor must also detect the player.
+bool Function CanNoticePlayer(Actor akActor)
+	If !akActor.HasLOS(PlayerRef)
+		Return false
+	EndIf
+	If !PlayerHidden()
+		Return true
+	EndIf
+	Return PlayerRef.IsDetectedBy(akActor)
+EndFunction
+
+; Sneaking, or under an invisibility effect (vanilla keyword MagicInvisibility, Skyrim.esm 0x01EA6F).
+bool Function PlayerHidden()
+	If PlayerRef.IsSneaking()
+		Return true
+	EndIf
+	Keyword invisible = Game.GetFormFromFile(0x01EA6F, "Skyrim.esm") as Keyword
+	Return invisible && PlayerRef.HasMagicEffectWithKeyword(invisible)
+EndFunction
+
+; The Hub's cover is on: its time has not run out and the player is still in its place: the named location, or with
+; none (outdoors) anywhere in the hold (the same hold test as MLW_Channel). An empty name never matches. Seen somewhere
+; else, the cover is over for good (its until is set to now, which the Hub reads too). It never touches the child check.
+bool Function UnderCover()
+	JsonUtil.Unload(COVER_PATH, false)  ; the Hub writes the file outside the game: read it fresh
+	float until = JsonUtil.GetFloatValue(COVER_PATH, "until", 0.0)
+	float now = Utility.GetCurrentGameTime()
+	If until <= now || now < JsonUtil.GetFloatValue(COVER_PATH, "from", 0.0) - 0.01
+		Return false  ; over, none, or from a later point of the game than this save
+	EndIf
+	If InCoverPlace(PlayerRef.GetCurrentLocation())
+		Return true
+	EndIf
+	JsonUtil.SetFloatValue(COVER_PATH, "until", now)
+	JsonUtil.Save(COVER_PATH)
+	Return false
+EndFunction
+
+; The cover's place: its location by name, else its hold (the hold itself or any location in it); nothing for neither.
+bool Function InCoverPlace(Location akHere)
+	string place = JsonUtil.GetStringValue(COVER_PATH, "location", "")
+	If place != ""
+		Return akHere && akHere.GetName() == place
+	EndIf
+	int holdForm = JsonUtil.GetIntValue(COVER_PATH, "hold_form", 0)
+	Location hold = None
+	If holdForm > 0
+		hold = Game.GetFormFromFile(holdForm, "Skyrim.esm") as Location
+	EndIf
+	Return hold && akHere && (akHere == hold || hold.IsChild(akHere))
+EndFunction
+
+; The MCM toggle; on when the setting can't be read.
+bool Function OnlookersNoticed()
+	GlobalVariable setting = Game.GetFormFromFile(0x000814, "Mantella Living World - OStim Expansion.esp") as GlobalVariable
+	Return !setting || setting.GetValueInt() == 1
+EndFunction
+
+; A child came close: the scene is forgotten (no pace, excitement or end line follows) and stopped through the climax
+; guard (MAE_Affection.StopThread).
+Function EndForChild()
+	int thread = sceneThread
+	TestLog("CHILD|near the scene " + thread + ", ended")
+	sceneThread = -1
+	scenePartners = ""
+	lastActs = ""
+	MAE_Affection affection = Game.GetFormFromFile(0x000826, "Mantella Living World - OStim Expansion.esp") as MAE_Affection
+	If affection
+		affection.StopThread(thread)
+	EndIf
+	If thread >= 0  ; for the player only, never a line to the talk: an ending with no word reads as a bug
+		Debug.Notification("A child came near, so the scene ended.")
+	EndIf
+EndFunction
+
+Function PollBand(int aiSlot, Actor akPartner)
+	int band = Band(OActor.GetExcitement(akPartner))
+	If band <= bandSaid[aiSlot]
+		Return
+	EndIf
+	bandSaid[aiSlot] = band
+	; Each new band gets one roll; quiet at the very start of the scene.
+	If Utility.GetCurrentRealTime() - sceneStart >= QUIET_START && Utility.RandomFloat(0.0, 1.0) < MAE_TalkBandChance.GetValue()
+		SendLine(BandLine(akPartner, band), MAE_TalkGap.GetValue())
+	EndIf
+EndFunction
+
+; How she is holding up, told once per change (fresh, then warm, then spent) and only to a talk with the player. It
+; rides along with the next turn and never asks for one; not in the seconds around a climax, which has its own line.
+Function PollState(int aiSlot, Actor akPartner)
+	int holdingUp = StateClass(aiSlot)
+	If holdingUp <= stateSaid[aiSlot] || MAE_Text.ClimaxBusy(sceneThread) || !ConversationRunning()
+		Return
+	EndIf
+	stateSaid[aiSlot] = holdingUp
+	AddEvent(StateLine(akPartner, holdingUp, climaxCounts[aiSlot]))
+EndFunction
+
+int Function StateClass(int aiSlot)
+	float minutes = (Utility.GetCurrentRealTime() - sceneStart) / 60.0
+	int climaxes = climaxCounts[aiSlot]
+	If climaxes >= 2 || (climaxes >= 1 && minutes >= SPENT_MINUTES)
+		Return STATE_SPENT
+	ElseIf climaxes == 0 && minutes >= WARM_MINUTES
+		Return STATE_WARM
+	EndIf
+	Return STATE_FRESH
+EndFunction
+
+string Function StateLine(Actor akPartner, int aiState, int aiClimaxes)
+	string name = akPartner.GetDisplayName()
+	If aiState == STATE_SPENT
+		Return name + " is spent now: tired and out of breath after climaxing " + MAE_Together.TimesWord(aiClimaxes) + "."
+	EndIf
+	Return name + " is flushed and breathing hard after several minutes, and has not climaxed yet."
+EndFunction
+
+; The player is about to finish: one roll per scene, with the talk chance and gap of her own band lines.
+Function PollPlayerClose()
+	If playerCloseSaid || Utility.GetCurrentRealTime() - sceneStart < QUIET_START || OActor.GetExcitement(PlayerRef) < BAND_CLOSE
+		Return
+	EndIf
+	playerCloseSaid = true
+	Actor partner = FirstPartner()
+	If partner && Utility.RandomFloat(0.0, 1.0) < MAE_TalkBandChance.GetValue()
+		SendLine("The player is close to climax; " + partner.GetDisplayName() + " can tell and reacts out loud in a sentence or two, " + StyleHint(partner) + ".", MAE_TalkGap.GetValue())
+	EndIf
+EndFunction
+
+Actor Function FirstPartner()
+	int i = 0
+	While i < sceneActors.Length
+		If sceneActors[i] && sceneActors[i] != PlayerRef
+			Return sceneActors[i]
+		EndIf
+		i += 1
+	EndWhile
+	Return None
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Times together and the minutes after a scene
+; ---------------------------------------------------------------------------
+
+; Once, with the scene's first line: how often each partner and the player have been intimate before (MAE_Together).
+string Function TogetherNotes()
+	string notes = ""
+	int i = 0
+	While i < sceneActors.Length
+		If sceneActors[i] && sceneActors[i] != PlayerRef
+			string note = MAE_Together.StartNote(sceneActors[i])
+			If note != ""
+				notes += " " + note
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
+	Return notes
+EndFunction
+
+; A scene with sex in it is over: counted for each partner, the minutes after it open, and their files follow.
+Function AfterScene()
+	MAE_Affection affection = Game.GetFormFromFile(0x000826, "Mantella Living World - OStim Expansion.esp") as MAE_Affection
+	int i = 0
+	While i < sceneActors.Length
+		Actor partner = sceneActors[i]
+		If partner && partner != PlayerRef && !MAE_Text.IsChildActor(partner)
+			MAE_Together.Count(partner, false)
+			MAE_Aftercare.Open(partner)
+			If affection
+				affection.Refresh(partner)
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
+	WatchAftercare()
+EndFunction
+
+; Starts the aftercare check while no scene runs (a scene's own poll checks it too). Also from MAE_Ask's Skip.
+Function WatchAftercare()
+	If sceneThread < 0 && MAE_Aftercare.OpenCount() > 0
+		RegisterForSingleUpdate(AFTERCARE_POLL)
+	EndIf
+EndFunction
+
+; The aftercare line for a scene with one partner, else "" (MAE_Affection.AftercareLine).
+string Function AftercareLine()
+	MAE_Affection affection = Game.GetFormFromFile(0x000826, "Mantella Living World - OStim Expansion.esp") as MAE_Affection
+	Actor partner = FirstPartner()
+	If !affection || !partner || StringUtil.Find(scenePartners, " and ") >= 0
+		Return ""
+	EndIf
+	Return affection.AftercareLine(partner)
+EndFunction
+
+; Windows that ran out or were cut short by a fight: their files lose the kinds they opened.
+Function CloseAftercare()
+	Actor[] closed = MAE_Aftercare.TakeClosed()
+	If closed.Length == 0
+		Return
+	EndIf
+	MAE_Affection affection = Game.GetFormFromFile(0x000826, "Mantella Living World - OStim Expansion.esp") as MAE_Affection
+	int i = 0
+	While affection && i < closed.Length
+		affection.Refresh(closed[i])
+		TestLog("AFTERCARE|closed|" + closed[i].GetDisplayName())
+		i += 1
+	EndWhile
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Where it happened
+; ---------------------------------------------------------------------------
+
+Function NoteFurniture(int aiThreadID)
+	If sceneFurniture
+		Return
+	EndIf
+	sceneFurniture = OThread.GetFurniture(aiThreadID)
+	If sceneFurniture
+		sceneFurnitureType = OThread.GetFurnitureType(aiThreadID)
+	EndIf
+EndFunction
+
+; "in Mjoll's own bed", "on a chair", "out in the open"; "" for no furniture indoors or a type with no words.
+string Function PlacePhrase()
+	If !sceneFurniture || sceneFurnitureType == "" || sceneFurnitureType == "none"
+		If PlayerRef.IsInInterior()
+			Return ""
+		EndIf
+		Return "out in the open"
+	EndIf
+	int known = PapyrusUtil.StringSplit(PLACE_TYPES, ",").Find(sceneFurnitureType)
+	If known >= 0
+		Return PapyrusUtil.StringSplit(PLACE_WORDS, ",")[known]
+	ElseIf sceneFurnitureType == "bed" || OFurniture.IsChildOf("bed", sceneFurnitureType)
+		Return BedPhrase(sceneFurniture)
+	EndIf
+	Return ""
+EndFunction
+
+; Whose bed: a partner's own (or her household's), the player's (rented at an inn), an inn's, someone else's, or a bed.
+string Function BedPhrase(ObjectReference akBed)
+	ActorBase owner = akBed.GetActorOwner()
+	Faction household = akBed.GetFactionOwner()
+	Cell here = akBed.GetParentCell()
+	If !owner && !household && here
+		owner = here.GetActorOwner()
+		household = here.GetFactionOwner()
+	EndIf
+	Location area = PlayerRef.GetCurrentLocation()
+	Keyword innType = Keyword.GetKeyword("LocTypeInn")
+	bool inn = area && innType && area.HasKeyword(innType)
+	Actor partner = OwnerAmongPartners(owner, household)
+	If partner
+		If owner
+			Return "in " + partner.GetDisplayName() + "'s own bed"
+		EndIf
+		Return "in a bed in " + partner.GetDisplayName() + "'s home"
+	ElseIf owner && owner == PlayerRef.GetActorBase()
+		If inn
+			Return "in the player's rented bed"
+		EndIf
+		Return "in the player's bed"
+	ElseIf inn
+		Return "in an inn bed"
+	ElseIf owner && owner.GetName() != ""
+		Return "in " + owner.GetName() + "'s bed"
+	EndIf
+	Return "in a bed"
+EndFunction
+
+; The partner (never the player) who owns the bed, or whose household (owning faction) does; None if nobody.
+Actor Function OwnerAmongPartners(ActorBase akOwner, Faction akHousehold)
+	int i = 0
+	While i < sceneActors.Length
+		Actor partner = sceneActors[i]
+		If partner && partner != PlayerRef
+			If (akOwner && partner.GetActorBase() == akOwner) || (!akOwner && akHousehold && partner.IsInFaction(akHousehold))
+				Return partner
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
+	Return None
+EndFunction
 
 int Function Band(float afExcitement)
 	If afExcitement >= BAND_CLOSE
@@ -595,14 +952,20 @@ Function SendSummary()
 		Return
 	EndIf
 	string line = SummaryLine()
-	If sceneActs[0] == "" && NoClimax()
+	bool sexual = sceneActs[0] != "" || !NoClimax()
+	If !sexual
 		; A dance, a cuddle or a scene stopped in its intro: no sex for Mantella to remember.
 		line = WithPlayer(scenePartners) + " finished a scene together; nothing sexual happened."
+	Else
+		AfterScene()
 	EndIf
 	; no talk with the player (none, or a radiant one between NPCs), or a child in it: her next talk is told (OnNpcAdded)
 	If !ConversationRunning() || MAE_Text.MinorInTalk()
 		KeepForLater(line)
 		Return
+	EndIf
+	If sexual
+		line += AftercareLine()
 	EndIf
 	; told at once with a turn of its own when Mantella waits for the player (live test 18: it only went out with the
 	; player's next line, behind the scene's out-of-date lines, which the Hub now drops)
@@ -623,6 +986,10 @@ EndFunction
 
 string Function SummaryLine()
 	string line = WithPlayer(scenePartners) + " finished having sex"
+	string place = PlacePhrase()
+	If place != ""
+		line += " " + place
+	EndIf
 	Location here = PlayerRef.GetCurrentLocation()
 	If here && here.GetName() != ""
 		line += " in " + here.GetName()
@@ -694,6 +1061,9 @@ string Function TestSummary(Actor akPartner, int aiPartnerClimaxes, int aiPlayer
 	sceneActors = new Actor[6]
 	climaxCounts = new int[6]
 	bandSaid = new int[6]
+	stateSaid = new int[6]
+	sceneFurniture = None
+	sceneFurnitureType = ""
 	sceneActors[0] = PlayerRef
 	sceneActors[1] = akPartner
 	climaxCounts[0] = aiPlayerClimaxes

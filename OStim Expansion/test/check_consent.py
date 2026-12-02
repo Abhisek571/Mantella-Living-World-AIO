@@ -49,8 +49,17 @@ GATES = {
     'mantella_mae_change_position.json': ('mantella_mae_change_position', 'intimate+scene'),
     'mantella_mae_rate_positions.json': ('mantella_mae_rate_positions', 'intimate+unrated+scene'),
     'mantella_mlw_affection.json': ('mantella_mlw_affection', 'adult+affection=1'),  # the couple dance is open to anyone
+    'mantella_mae_scene_pace.json': ('mantella_mae_scene_pace', 'intimate+scene'),
 }
 OBEY = re.compile(r'event log|CONSECUTIVE OVERRIDE|PLAYER EVENT|CRITICAL SYSTEM COMMAND', re.I)
+# The scene start and its failure test: OStim's QuickStart, or MAE_Ask's StartAt (the place she picked, then here).
+START_FAIL = re.compile(r'(?:QuickStart\(actors\)|StartAt\(actors, akNpcs, asPlace\)) < 0')
+
+
+def start_fail_at(body):
+    """Where the scene start's failure test is in body, or -1."""
+    m = START_FAIL.search(body)
+    return m.start() if m else -1
 
 
 def check(ok, msg):
@@ -137,7 +146,7 @@ def ask_and_affection():
         i = req.find(need)
         check(0 <= i < box, f'RequestScene checks {need} before the box')
         check(req.find(need, box) > box, f'RequestScene checks {need} again after the wait')
-    check('QuickStart(actors) < 0' in req, 'a failed start is reported to Mantella')
+    check(start_fail_at(req) >= 0, 'a failed start is reported to Mantella')
     askf = function(ask, 'Ask')
     check(re.search(r'testAnswer != ""\s*If MAE_TestMode\.GetValueInt\(\) == 1\s*Return testAnswer', askf) is not None,
           'the test answer is used only in test mode')
@@ -364,7 +373,7 @@ def scene_end_turn():
     check('RequestTurn(conversation, now)' in function(live, 'SendLine'), 'in-scene lines still ask for a turn only at that moment')
     ask = code(os.path.join(SCRIPTS, 'MAE_Ask.psc'))
     skip = function(ask, 'Skip')
-    check('SendModEvent("MAE_SceneEndLine", line + ".")' in skip and 'AddMantellaEvent(line' not in skip,
+    check('SendModEvent("MAE_SceneEndLine", line)' in skip and 'AddMantellaEvent(line' not in skip,
           "Skip's end line asks for its own turn")
 
 
@@ -383,7 +392,7 @@ def start_failure_log():
           'logged to the test log in test mode and to the Hub debug log')
     for script, fn in (('MAE_Ask.psc', 'RequestScene'), ('MAE_Npc.psc', 'OnSexNpcAdvanced')):
         body = function(code(os.path.join(SCRIPTS, script)), fn)
-        fail = body.find('QuickStart(actors) < 0')
+        fail = start_fail_at(body)
         check(0 <= fail < body.find('MAE_Text.LogStartFailure(actors'), f'{fn}: a refused start is logged with its reasons')
     check('bool Function VerifyActors(Actor[] Actors) Global Native' in read(os.path.join(REPO, 'build', 'stubs', 'OActor.psc')),
           "the compile stub carries OStim's VerifyActors")
@@ -429,7 +438,7 @@ def scene_results():
     check('NothingStarts(' in function(ask, 'Request'), 'Request: a request while the box is open is told to the talk')
     check(req.count('NothingStarts(') >= 2, 'RequestScene: a request during another scene is told to the talk')
     check('If !MAE_Text.MinorInTalk()' in function(ask, 'NothingStarts'), 'NothingStarts says nothing with a child in the talk')
-    quick = req.find('QuickStart(actors) < 0')
+    quick = start_fail_at(req)
     check(quick >= 0 and req.find('MarkAccepted(akNpcs)', quick) > quick and req.find('MarkAccepted(akNpcs)') > quick,
           'the accept day is stamped only after a real start (or Skip)')
     aff = code(os.path.join(SCRIPTS, 'MAE_Affection.psc'))
