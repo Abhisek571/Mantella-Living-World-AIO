@@ -2,7 +2,7 @@
 
 Every change to Mantella - Direct AI Connect. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.6.0
 
 ### New
 - Extensions now check the actions of one-on-one talks too (the check_actions hook used to run only in group talks), so Mantella Living World can stop an action you turned off, such as a follower walking out of the party on their own.

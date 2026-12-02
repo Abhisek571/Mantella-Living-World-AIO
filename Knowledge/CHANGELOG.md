@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Knowledge. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.2.0
 
 ### New
 - Misheard names are fixed before the lore lookup: when the speech recognizer writes a near miss ("Marketh", "Twema", "on Dolma"), it is matched by sound to the lore name (Markarth, Dwemer, Ondolemar), the lore for it is found, and the NPC is told what you most likely said (about 15 tokens, only when a name was fixed). Known names and ordinary words are never changed, and an everyday first name (Marcus, Serena) is only changed into a well-known Skyrim name, never into an obscure one that sounds the same. Works with any speech recognizer, and for typos.

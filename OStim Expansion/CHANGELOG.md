@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - OStim Expansion. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.3.0
 
 ### New
 - Favourite positions go on the NPC's character sheet (Integration Hub, Preferences): "Favourite positions with <you>: ...". Written when she rates them, when she joins a talk and after each scene with you; removed when she has none.

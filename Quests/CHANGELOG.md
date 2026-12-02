@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Quests. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.0.0
 
 ### New
 - Persuade, Intimidate and Bribe lines are marked as Speech checks. The game already picks the answer by your real Speech skill, and a bribe takes the gold from you (the NPC sees how much gold you hold).

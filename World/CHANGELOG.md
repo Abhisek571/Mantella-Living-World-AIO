@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - World. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.3.0
 
 ### Fixed
 - A crash at the start of a talk or a trade: the script function that looked for a merchant's chest could crash the game. The plugin looks it up now. Update the DLL and the scripts together.

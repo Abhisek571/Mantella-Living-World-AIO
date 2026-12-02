@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Survival. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.1.0
 
 ### New
 - New switches for the Integration Hub's Annoyances page, in survival_settings.json (1 = on, 0 = off): condition_lines (off: nobody is told you are hungry, cold, tired, wounded, drunk or ill), follower_needs (off: followers stop complaining about food, the food you carry and sleep), bed_owner (off: a bed's owner does not hold it against you that you slept there) and vampire_seen (off: witnesses of a feeding or a change, the party after a werewolf change and onlookers of late vampire signs are not told; close companions still know).

@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Missives. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.2.0
 
 ### New
 - A job giver names the pay (a courier job pays on pickup and again on delivery) and how long the notice has been up.

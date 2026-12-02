@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Arousal. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.2.0
 
 ### New
 - Kisses move real arousal: with Awwww - Interactive Touch, a kissing session that ends in a warm mood raises a close NPC's arousal (more for a French kiss or a melting, blissful end; at most once a game hour), and an angry end cools it. Other mods that read OSL Aroused see the change too.

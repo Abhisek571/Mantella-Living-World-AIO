@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Relationships. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.3.0
 
 ### New
 - New switch for the Integration Hub's Annoyances page (Grudges), in MantellaLivingWorld/relationships_settings.json: family_grief (0 = a relative's recent death or a hit on them is not brought up).

@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Followers. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.3.0
 
 ### New
 - A follower no longer walks out of the party on their own: a leave order now goes through only when your own words send them away (leave the party, go home, part ways, you are dismissed and the like), and one who travelled with you before is told they may join again when you ask. This follows the Integration Hub's Annoyances switch Losing favour, which is off by default; turn it on to let followers walk out on their own again (setting own_leave in followers_settings.json; needs this Integration Hub and Direct AI Connect). Children, guards, Jarls and stewards still cannot join.

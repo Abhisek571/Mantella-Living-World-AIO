@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Integration Hub. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.3.0
 
 ### New
 - Annoyances: two new switches, both on by default. Gossip and reputation: news of what you did reaching people who were not there, NPCs knowing your reputation, witnesses knowing you are a vampire or werewolf, and friends noticing someone you hold under a command. Turned off, someone who saw a killing with their own eyes still reacts to it. Grudges: NPCs bringing up the worst thing you did to them, a promise you broke, a recent death or a hit in their family, or that you struck them, stole from them, woke them or slept in their bed; their memories stay as they are. The page now shows the switches with the consequences together.

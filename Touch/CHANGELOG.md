@@ -2,7 +2,7 @@
 
 Every change to Mantella Living World - Touch. The Nexus page lists only the main changes for each version.
 
-## 1.0.0 (unreleased)
+## 1.0.0
 
 ### New
 - Liked and disliked touches go on the NPC's character sheet (Integration Hub, Preferences), for example "Likes head pats and nose boops; dislikes cheek pinches." (at most 4 of each). Rebuilt at the end of every touch session, so a touch that fades back drops off. Never for a child.

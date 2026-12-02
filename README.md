@@ -8,18 +8,18 @@ This repository holds the source of every Living World mod in one place and repl
 
 | Folder | What it adds | Version |
 |---|---|---|
-| [Integration Hub](Integration%20Hub/) | The base every module needs: the Living World tab in Mantella's settings page, memory, action gates and the debug menu | 1.2.5 |
-| [Direct AI Connect](Direct%20AI%20Connect/) | The patched Mantella.exe that Living World runs inside, with more LLM services and Dual Input built in | 1.5.0 |
-| [Relationships](Relationships/) | Marriage, affection, family ties and shared history | 1.2.2 |
-| [World](World/) | What NPCs know about you: fame, bounty, titles, quest outcomes, what you did to them, recognition, party banter | 1.2.2 |
-| [Knowledge](Knowledge/) | Each NPC knows what fits their life: home, hold, job, quest secrets, lore lookups and map marks | 1.1.2 |
-| [Survival](Survival/) | NPCs notice hunger, cold, rest, food, beds, wounds and vampirism | 1.0.2 |
-| [Followers](Followers/) | Party orders by talking, through Nether's Follower Framework | 1.2.2 |
-| [Missives](Missives/) | Job posters who know their own jobs | 1.1.2 |
-| [Touch](Touch/) | NPCs know when you pat, poke, kiss or hug them (Awwww - Interactive Touch, I'm Glad You're Here) | unreleased |
-| [Quests](Quests/) | NPCs can use the game's own quest lines in a talk, and know your journal objectives | unreleased |
-| [Arousal](Arousal/) | Arousal, appetite and temperament from OSL Aroused (adult) | 1.1.2 |
-| [OStim Expansion](OStim%20Expansion/) | OStim scenes and affection run by conversation (adult) | 1.2.3 |
+| [Integration Hub](Integration%20Hub/) | The base every module needs: the Living World tab in Mantella's settings page, memory, action gates and the debug menu | 1.3.0 |
+| [Direct AI Connect](Direct%20AI%20Connect/) | The patched Mantella.exe that Living World runs inside, with more LLM services and Dual Input built in | 1.6.0 |
+| [Relationships](Relationships/) | Marriage, affection, family ties and shared history | 1.3.0 |
+| [World](World/) | What NPCs know about you: fame, bounty, titles, quest outcomes, what you did to them, recognition, party banter | 1.3.0 |
+| [Knowledge](Knowledge/) | Each NPC knows what fits their life: home, hold, job, quest secrets, lore lookups and map marks | 1.2.0 |
+| [Survival](Survival/) | NPCs notice hunger, cold, rest, food, beds, wounds and vampirism | 1.1.0 |
+| [Followers](Followers/) | Party orders by talking, through Nether's Follower Framework | 1.3.0 |
+| [Missives](Missives/) | Job posters who know their own jobs | 1.2.0 |
+| [Touch](Touch/) | NPCs know when you pat, poke, kiss or hug them (Awwww - Interactive Touch, I'm Glad You're Here) | 1.0.0 |
+| [Quests](Quests/) | NPCs can use the game's own quest lines in a talk, and know your journal objectives | 1.0.0 |
+| [Arousal](Arousal/) | Arousal, appetite and temperament from OSL Aroused (adult) | 1.2.0 |
+| [OStim Expansion](OStim%20Expansion/) | OStim scenes and affection run by conversation (adult) | 1.3.0 |
 
 Each folder has the mod's own README, CHANGELOG and LICENSE.
 

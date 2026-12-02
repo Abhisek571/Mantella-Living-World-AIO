@@ -39,13 +39,15 @@ MODULES = [
      'Job posters who know their own jobs. Needs Missives.', 'Missives.esp'),
     ('touch', '18 Touch', 'Mantella Living World - Touch', 'Touch',
      'NPCs know when you pat, poke, kiss or hug them, and answer it. Needs Awwww - Interactive Touch or I\'m Glad You\'re Here.', 'Awww.esp'),
+    ('quests', '19 Quests', 'Mantella Living World - Quests', 'Quests',
+     "NPCs can use the game's own quest lines in a talk when you agree, and know your journal objectives. Needs Address Library for SKSE Plugins.", None),
     ('arousal', '16 Arousal', 'Mantella Living World - Arousal', 'Arousal (adult)',
      'Arousal, appetite and temperament from OSL Aroused. Needs OSL Aroused and powerofthree\'s Papyrus Extender.', 'OSLAroused.esp'),
     ('ostim', '17 OStim Expansion', 'Mantella Living World - OStim Expansion', 'OStim Expansion (adult)',
      'OStim scenes and affection (dances, kisses, hugs) run by conversation. Needs OStim Standalone, OSL Aroused and Actions For Mantella - Expanded Sex Actions. Setup Backend.cmd builds its flows; run Build Flows.cmd only after adding or removing animation packs (see the readme).', 'OStim.esp'),
 ]
 ALWAYS_ON = {'hub'}
-DEFAULT_ON = {'dac', 'relationships', 'world', 'knowledge', 'survival'}
+DEFAULT_ON = {'dac', 'relationships', 'world', 'knowledge', 'survival', 'quests'}
 # Direct AI Connect's own docs move under Docs so they do not sit loose in the mod folder next to the Living World ones
 DAC_DOCS = ('README.md', 'LICENSE', 'CHANGELOG.md', 'SOURCE-AND-LICENSES.txt', 'Licenses')  # INSTALL.txt stays: Setup Backend.cmd points to it
 DAC_DROP = ('meta.ini',)  # MO2 writes its own meta.ini for the installed mod
@@ -67,6 +69,7 @@ def newest(folder, prefix, ext):
 # stops the build (--allow-stale builds anyway). Each module's source is its folder in this repository.
 MIRRORS = {'hub': 'Integration Hub', 'dac': 'Direct AI Connect', 'relationships': 'Relationships', 'world': 'World',
            'knowledge': 'Knowledge', 'survival': 'Survival', 'followers': 'Followers', 'missives': 'Missives', 'touch': 'Touch',
+           'quests': 'Quests',
            'arousal': 'Arousal', 'ostim': 'OStim Expansion'}
 REPOS = MIRRORS
 # Where the Hub's tools/build.py takes an archive file from: extensions/<name>/ <- server/<name>/, and an extension's

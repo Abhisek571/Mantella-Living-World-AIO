@@ -2,7 +2,7 @@
 
 Version {VERSION}
 
-Every Mantella Living World mod in one download: the Integration Hub, Mantella - Direct AI Connect and all eight modules. The installer asks which modules you want; each module works on its own, so take only the ones you need.
+Every Mantella Living World mod in one download: the Integration Hub, Mantella - Direct AI Connect and all ten modules. The installer asks which modules you want; each module works on its own, so take only the ones you need.
 
 ## What is inside
 
@@ -19,6 +19,7 @@ Every Mantella Living World mod in one download: the Integration Hub, Mantella -
 | Followers | Party orders by talking | Nether's Follower Framework |
 | Missives | Job posters who know their own jobs | Missives |
 | Touch | NPCs know when you pat, poke, kiss or hug them, and answer it | Awwww - Interactive Touch or I'm Glad You're Here |
+| Quests | NPCs can use the game's own quest lines in a talk when you agree, and know your journal objectives | Address Library for SKSE Plugins |
 | Arousal (adult) | Arousal, appetite and temperament | OSL Aroused, powerofthree's Papyrus Extender |
 | OStim Expansion (adult) | OStim scenes and affection (dances, kisses, hugs) run by conversation | OStim Standalone and an animation pack, OSL Aroused, Actions For Mantella - Expanded Sex Actions |
 
