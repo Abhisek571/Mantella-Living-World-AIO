@@ -2,6 +2,21 @@
 
 Every change to Mantella Living World - Survival. The Nexus page lists only the main changes for each version.
 
+## Unreleased
+
+### New
+- New switches for the Integration Hub's Annoyances page, in survival_settings.json (1 = on, 0 = off): condition_lines (off: nobody is told you are hungry, cold, tired, wounded, drunk or ill), follower_needs (off: followers stop complaining about food, the food you carry and sleep), bed_owner (off: a bed's owner does not hold it against you that you slept there) and vampire_seen (off: witnesses of a feeding or a change, the party after a werewolf change and onlookers of late vampire signs are not told; close companions still know).
+- Follower warnings and the waking-up line follow the Hub's new Chattiness setting: a critical warning still gets through right away, the waking-up line waits its turn like other talks.
+- A night cut short now says so: followers know you got only two hours before something woke you, and "cut short by an attack" when you wake to a fight.
+- Night watch: after a night in the open without a real bed, a follower who stayed on their feet knows they kept watch while you slept. Setting night_watch.
+- The morning after: after a heavy night of drinking your followers know where you drank and how much, and those who drank with you that you drank together. Only for the morning.
+- Slept in my bed: the owner of a bed you slept in, when nearby, knows: a lover that you stayed the night, anyone else that you took their bed without asking. The innkeeper knows of your first few nights at the inn (setting innkeeper_nights) and of any night you drank heavily there.
+- New action OfferFood: when you look hungry, an NPC outside your party (an innkeeper, a passing traveller) can hand you food from their own pack, and you eat it at once, with no Yes/No box. Only offered while your hunger shows; setting offer_food (0 = NPCs never feed you).
+- With Sleep in Bed SKSE: a spouse or follower asleep in a bed near yours remembers sleeping beside you (a spouse at home too); one still lying in your bed when you wake may say a line, once a night (setting woke_together); and while you lie in bed or just got up, NPCs see that is why you are not in armour. Without Sleep in Bed none of this happens.
+
+### Changed
+- The critical warning and the line on waking start their talk the same way (one shared helper). No change in game behaviour.
+
 ## 1.0.2 (2026-11-24)
 
 ### Fixed

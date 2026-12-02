@@ -135,6 +135,9 @@ class Actor:
     detects: bool = True             # RequestDetectionLevel(player) > 0
     bed_kind: int = 1                # KindOf(GetFurnitureReference(), GetCurrentLocation()) while in furniture
     place: str = ''                  # GetCurrentLocation().GetName()
+    furniture: bool = False          # GetFurnitureReference() is set (sitting, lying)
+    in_player_bed: bool = False      # GetFurnitureReference() == the player's bed
+    innkeeper: bool = False          # in JobInnkeeperFaction
 
 
 @dataclass
@@ -158,6 +161,9 @@ class Player:
     lord: bool = False               # in Vampire Lord form
     movement: bool = True            # Game.IsMovementControlsEnabled
     hooded: bool = False             # a slot 30/31 armor worn
+    place: str = ''                  # GetCurrentLocation().GetName()
+    body: int = 0                    # body slot: 0 light, 1 heavy armour, 2 clothing, -1 nothing
+    lying: bool = False              # GetSleepState() == 3: lying in bed (Sleep in Bed)
 
 
 PLAYER = 0x14
@@ -165,8 +171,9 @@ PLAYER = 0x14
 
 class Launch:
     """What is installed for one game launch (shared by every save loaded in it)."""
-    def __init__(self, survival=True, smi=True, hub=True, better_vampires=False, arousal=True, relationships=True):
+    def __init__(self, survival=True, smi=True, hub=True, better_vampires=False, arousal=True, relationships=True, sib=False):
         self.survival, self.smi, self.hub, self.better_vampires = survival, smi, hub, better_vampires
+        self.sib = sib               # Sleep in Bed SKSE (SKSE.GetPluginVersion("SleepInBedSKSE") >= 0)
         self.arousal, self.relationships = arousal, relationships
         self.real = 0.0              # real seconds since launch (Utility.GetCurrentRealTime)
         self.pace = {}               # MLW_Pace StorageUtil, per save in the game; kept here as the Hub's own
@@ -190,6 +197,17 @@ class World:
         self.start_kind = 0
         self.start_place = ''
         self.sharers = None
+        self.desired_end = -1.0
+        self.bed_owner = None        # ref of the NPC owning the player's bed, near it (NearByBase), or None
+        self.watchers = []
+        self.heavy_drinks = 0
+        self.drink_place = ''
+        self.last_sleepers = []
+        self.last_stop_at = -1.0
+        self.look_for_attack = False
+        self.woke_mate = None
+        self.mates = {}              # the MLWS_Mates form list: ref -> in the player's own bed
+        self.said = []               # (game time, ref, line) of every SayToPlayer that went through
         self.talk_running = False
         # truth, for the checks (rolls back with the save like everything else)
         self.witnessed = set()       # refs that saw a feeding
@@ -559,6 +577,8 @@ class Sim:
             drinks.append(now)
             while drinks and now - drinks[0] > 0.0834:
                 drinks.pop(0)
+            if ref == PLAYER:  # MLWS_Food NoteDrinkPlace
+                self.sset(PLAYER, 'MLWS_DrinkPlace', self.W.player.place)
             return  # a drink is not a meal
         self.sset(ref, 'MLWS_FoodName', name)
         self.sset(ref, 'MLWS_FoodAt', now)
@@ -646,27 +666,209 @@ class Sim:
     def sat(self, kind):  # MLWS_Beds.psc:25-28
         self.W.last_sat, self.W.last_sat_at = kind, self.now()
 
-    def sleep_start(self, bed_kind, place):  # MLWS_Beds.psc:30-43; bed_kind is KindOf(furniture in use), None = none
-        self.W.start_at = self.now()
+    def sleep_start(self, bed_kind, place, desired_hours=8.0, owner=None):  # MLWS_Beds SleepStart
+        W = self.W
+        W.start_at = self.now()
+        W.desired_end = f32(W.start_at + desired_hours / 24.0)
         bed = bed_kind
-        if bed is None and self.W.last_sat is not None and self.W.start_at - self.W.last_sat_at <= 0.02:
-            bed = self.W.last_sat
-        self.W.start_kind = 1 if bed is None else bed
-        self.W.start_place = place
-        self.W.sharers = self.party_near(4096.0)
+        if bed is None and W.last_sat is not None and W.start_at - W.last_sat_at <= 0.02:
+            bed = W.last_sat
+        W.start_kind = 1 if bed is None else bed
+        W.start_place = place
+        W.bed_owner = owner if bed is not None else None
+        W.sharers = self.party_near(4096.0)
+        W.watchers = []
+        if not W.player.interior and W.start_kind <= 2 and setting_int('night_watch', 1) == 1:
+            W.watchers = self.on_their_feet(W.sharers)
+        W.heavy_drinks = 0
+        drinks = self.drinks_before(PLAYER, W.start_at)
+        if drinks >= setting_int('drunk_drinks', 3):
+            W.heavy_drinks, W.drink_place = drinks, self.sget(PLAYER, 'MLWS_DrinkPlace', '')
+        W.mates = {}
+        if self.L.sib:
+            self.note_bedmates(bed is not None)
 
-    def sleep_stop(self):  # MLWS_Beds.psc:45-64
-        if self.W.start_at < 0.0:
+    def sleep_stop(self, interrupted=False):  # MLWS_Beds SleepStop
+        W = self.W
+        if W.start_at < 0.0:
             return
         now = self.now()
-        hours = f32((now - self.W.start_at) * 24.0)
-        self.W.start_at = -1.0
+        start = W.start_at
+        hours = f32((now - start) * 24.0)
+        W.start_at = -1.0
+        self.sset(PLAYER, 'MLWS_WokeAt', now)
         if hours < 0.25:
             return
-        self.apply(PLAYER, self.W.start_kind, self.W.start_place, hours, now)
-        for r in self.W.sharers or []:
-            self.apply(r, self.W.start_kind, self.W.start_place, hours, now)
-        self.W.sharers = None
+        cut = self.cut_kind(interrupted, now)
+        self.apply(PLAYER, W.start_kind, W.start_place, hours, now)
+        self.sset(PLAYER, 'MLWS_BedCut', cut)
+        for r in W.sharers or []:
+            self.apply(r, W.start_kind, W.start_place, hours, now)
+            self.sset(r, 'MLWS_BedCut', cut)
+        player = W.player.name
+        self.note_watch(now, hours, player)
+        self.note_drinks(start, now, player)
+        self.note_owner(now, hours, player)
+        W.woke_mate = None
+        if self.L.sib:
+            self.note_bedmates(W.start_kind != 1)
+            W.woke_mate = self.remember_bedmates(now, hours, player, cut == 0)
+        W.last_sleepers, W.last_stop_at, W.look_for_attack = list(W.sharers or []), now, cut == 1
+        W.sharers, W.watchers = None, []
+
+    def cut_kind(self, interrupted, now):  # MLWS_Beds CutKind
+        if not interrupted or self.W.desired_end <= 0.0 or now >= self.W.desired_end - 0.0105:
+            return 0
+        return 2 if self.W.player.combat else 1
+
+    def wake_look(self):  # MLWS_Beds OnUpdate, 3 real seconds after waking
+        W = self.W
+        if W.look_for_attack and W.player.combat:
+            self.mark_attack()
+        W.look_for_attack = False
+        mate, W.woke_mate = W.woke_mate, None
+        if mate is not None and not W.player.combat:
+            self.say_on_waking(mate)
+
+    def mark_attack(self):  # MLWS_Beds MarkAttack
+        if self.sget(PLAYER, 'MLWS_BedAt', -1.0) != self.W.last_stop_at:
+            return
+        self.sset(PLAYER, 'MLWS_BedCut', 2)
+        for r in self.W.last_sleepers:
+            if self.sget(r, 'MLWS_BedAt', -1.0) == self.W.last_stop_at:
+                self.sset(r, 'MLWS_BedCut', 2)
+
+    def cut_words(self, ref):  # MLWS_Beds CutWords
+        return {2: ', cut short by an attack', 1: ', cut short'}.get(self.sget(ref, 'MLWS_BedCut', 0), '')
+
+    def remember(self, ref, name, at, text):  # MLWS_Beds Remember
+        self.sset(ref, name + 'At', at)
+        self.sset(ref, name + 'Text', text)
+
+    def memory_at(self, ref, name):
+        return self.sget(ref, name + 'At', -1.0)
+
+    def recall(self, ref, path, name, fact, now, days):  # MLWS_Beds Recall
+        at = self.memory_at(ref, name)
+        if at < 0.0 or now - at > days:
+            self.clear_fact(path, fact)
+            return
+        self.set_fact(path, fact, int(at), int(f32(at + days)), 2, self.sget(ref, name + 'Text', ''))
+
+    def on_their_feet(self, refs):  # MLWS_Beds OnTheirFeet
+        return [r for r in refs or [] if not self.actor(r).asleep and not self.actor(r).furniture]
+
+    def note_watch(self, now, hours, player):  # MLWS_Beds NoteWatch
+        text = f'You kept watch while {player} slept ' + self.describe(self.W.start_kind, self.W.start_place, int(hours + 0.5), player)
+        for r in self.on_their_feet(self.W.watchers):
+            self.remember(r, 'MLWS_Watch', now, text)
+
+    def drinks_before(self, ref, at):  # MLWS_Beds DrinksBefore
+        return sum(1 for t in self.sget(ref, 'MLWS_Drinks', []) if t <= at and at - t <= 0.25)
+
+    def note_drinks(self, start, now, player):  # MLWS_Beds NoteDrinks
+        W = self.W
+        if W.heavy_drinks <= 0:
+            return
+        where = f' at {W.drink_place}' if W.drink_place else ''
+        for r in W.sharers or []:
+            if self.drinks_before(r, start) > 0:
+                self.remember(r, 'MLWS_Drank', now, f'You and {player} drank together last night{where}; {player} had {W.heavy_drinks} drinks.')
+            else:
+                self.remember(r, 'MLWS_Drank', now, f'{player} drank heavily last night{where}, {W.heavy_drinks} drinks.')
+
+    def note_owner(self, now, hours, player):  # MLWS_Beds NoteOwner
+        W = self.W
+        whole = int(hours + 0.5)
+        where = f' at {W.start_place}' if W.start_place else ''
+        host = W.bed_owner if W.start_kind not in (5, 6) else None
+        if host is not None and not self.actor(host).dead and not self.is_party(host):
+            if self.actor(host).rank >= setting_int('close_rank', 4):
+                self.remember(host, 'MLWS_MyBed', now, f'{player} stayed the night in your bed{where}, {whole} hours.')
+            else:
+                self.remember(host, 'MLWS_MyBed', now, f'{player} slept in your bed{where} without asking, {whole} hours.')
+        if W.start_kind == 5:
+            self.note_guest(now, whole, player)
+
+    def note_guest(self, now, hours, player):  # MLWS_Beds NoteGuest
+        W = self.W
+        found = [a.ref for a in W.actors.values() if a.innkeeper and not a.dead and a.distance <= 4096.0]
+        if not found or self.is_party(found[0]):
+            return
+        host = found[0]
+        nights = self.sget(host, 'MLWS_GuestNights', 0) + 1
+        self.sset(host, 'MLWS_GuestNights', nights)
+        drank = W.heavy_drinks > 0 and W.drink_place == W.start_place
+        if nights > setting_int('innkeeper_nights', 3) and not drank:
+            return
+        text = f'{player} spent the night at your inn, {hours} hours'
+        if drank:
+            text += f', after drinking heavily here ({W.heavy_drinks} drinks)'
+        self.remember(host, 'MLWS_Guest', now, text + '.')
+
+    def note_bedmates(self, has_bed):  # MLWS_Beds NoteBedmates
+        radius = setting_float('beside_radius', 1024.0)
+        for a in self.W.actors.values():
+            if a.dead or a.distance > radius or not a.asleep:
+                continue
+            if not (self.is_party(a.ref) or a.rank >= setting_int('close_rank', 4)):
+                continue
+            same = has_bed and a.in_player_bed
+            if a.ref not in self.W.mates:
+                self.W.mates[a.ref] = same
+            elif same:
+                self.W.mates[a.ref] = True
+
+    def remember_bedmates(self, now, hours, player, full_night):  # MLWS_Beds RememberBedmates
+        night = self.describe(self.W.start_kind, self.W.start_place, int(hours + 0.5), player)
+        speaker = None
+        for ref, same in self.W.mates.items():
+            a = self.actor(ref)
+            if a.dead:
+                continue
+            if same:
+                self.remember(ref, 'MLWS_Beside', now, f'You slept beside {player} in the same bed, {night}')
+                if full_night and self.W.start_kind != 1 and a.asleep and a.in_player_bed:
+                    speaker = ref
+            else:
+                self.remember(ref, 'MLWS_Beside', now, f'You slept near {player}, in another bed, {night}')
+        self.W.mates = {}
+        return speaker
+
+    def say_on_waking(self, ref):  # MLWS_Beds SayOnWaking
+        if setting_int('woke_together', 1) != 1 or self.actor(ref).dead:
+            return
+        now = self.now()
+        if now - self.sget(None, 'MLWS_WokeLineAt', -1000.0) < 0.5:
+            return
+        line = f'{self.W.player.name} wakes up beside {self.actor(ref).name}, who is still lying in the same bed.'
+        if self.say_to_player(ref, line):
+            self.sset(None, 'MLWS_WokeLineAt', now)
+
+    def say_to_player(self, ref, line):  # MLWS_Util SayToPlayer (Mantella present; the Hub pacing as in warn)
+        if self.W.talk_running:
+            self.send(line)
+        elif self.L.hub and self.L.real - self.L.pace.get('survival', -1e9) < 600.0:
+            return False
+        else:
+            if self.L.hub:
+                self.L.pace['survival'] = self.L.real
+            self.send(line)
+        self.W.said.append((self.now(), ref, line))
+        return True
+
+    def bedtime_fact(self, path, now, today, player):  # MLWS_Beds BedtimeFact
+        body = self.W.player.body
+        if not self.L.sib or body in (0, 1):
+            self.clear_fact(path, 'fact_surv_bedtime')
+            return
+        dress = ', undressed' if body == -1 else ', out of armour'
+        if self.W.player.lying:
+            self.set_now_fact(path, 'fact_surv_bedtime', today, 3, f'{player} is lying in bed for the night{dress}.')
+        elif now - self.sget(PLAYER, 'MLWS_WokeAt', -1000.0) <= setting_float('dressed_for_bed_hours', 2.0) / 24.0:
+            self.set_now_fact(path, 'fact_surv_bedtime', today, 3, f'{player} has just got out of bed{dress}.')
+        else:
+            self.clear_fact(path, 'fact_surv_bedtime')
 
     def party_rest(self):  # MLWS_Beds.psc CheckPartyRest: every game hour, party members asleep on their own
         now = self.now()
@@ -704,6 +906,7 @@ class Sim:
         self.sset(ref, 'MLWS_BedPlace', place)
         self.sset(ref, 'MLWS_BedAt', now)
         self.sset(ref, 'MLWS_BedHours', whole)
+        self.sset(ref, 'MLWS_BedCut', 0)
         if kind >= 3:
             self.sset(ref, 'MLWS_RealBedAt', now)
         score = self.score(kind, place, hours)
@@ -724,21 +927,39 @@ class Sim:
                f'in a bed{where}' if kind >= 3 else f'in a bedroll{where}' if kind == 2 else f'without a bed{where}')
         return f'{out}, {hours} hours'
 
-    def beds_facts(self, ref, path, party, now):  # MLWS_Beds.psc:143-193
-        if not party:
-            for n in ('fact_surv_bed', 'fact_surv_best_bed', 'fact_surv_road', 'fact_surv_rest'):
-                self.clear_fact(path, n)
-            return
+    def beds_facts(self, ref, path, party, now):  # MLWS_Beds WriteFacts
         player, today = self.W.player.name, int(now)
+        self.bedtime_fact(path, now, today, player)
+        if not party:
+            for n in ('fact_surv_bed', 'fact_surv_best_bed', 'fact_surv_road', 'fact_surv_rest', 'fact_surv_drank'):
+                self.clear_fact(path, n)
+            self.recall(ref, path, 'MLWS_Beside', 'fact_surv_beside', now, 2.0)
+            self.recall(ref, path, 'MLWS_MyBed', 'fact_surv_my_bed', now, 2.0)
+            self.recall(ref, path, 'MLWS_Guest', 'fact_surv_guest', now, 2.0)
+            return
+        self.clear_fact(path, 'fact_surv_my_bed')
+        self.clear_fact(path, 'fact_surv_guest')
+        self.recall(ref, path, 'MLWS_Drank', 'fact_surv_drank', now, 0.25)
         mine, theirs = self.sget(ref, 'MLWS_BedAt', -1.0), self.sget(PLAYER, 'MLWS_BedAt', -1.0)
         g = lambda r, k, d=0: self.sget(r, k, d)
+        beside_told = False
         if mine >= 0.0 and mine >= theirs:
-            text = f'You and {player} slept ' if mine == theirs else 'You slept '
-            self.set_fact(path, 'fact_surv_bed', int(mine), int(mine) + 1, 2, text + self.describe(g(ref, 'MLWS_BedKind'), g(ref, 'MLWS_BedPlace', ''), g(ref, 'MLWS_BedHours'), player))
+            if self.memory_at(ref, 'MLWS_Beside') == mine:
+                text = g(ref, 'MLWS_BesideText', '') + self.cut_words(ref)
+                beside_told = True
+            elif self.memory_at(ref, 'MLWS_Watch') == mine:
+                text = g(ref, 'MLWS_WatchText', '') + self.cut_words(ref)
+            else:
+                text = (f'You and {player} slept ' if mine == theirs else 'You slept ') + self.describe(g(ref, 'MLWS_BedKind'), g(ref, 'MLWS_BedPlace', ''), g(ref, 'MLWS_BedHours'), player) + self.cut_words(ref)
+            self.set_fact(path, 'fact_surv_bed', int(mine), int(mine) + 1, 2, text)
         elif theirs >= 0.0:
-            self.set_fact(path, 'fact_surv_bed', int(theirs), int(theirs) + 1, 2, f'{player} slept ' + self.describe(g(PLAYER, 'MLWS_BedKind'), g(PLAYER, 'MLWS_BedPlace', ''), g(PLAYER, 'MLWS_BedHours'), player))
+            self.set_fact(path, 'fact_surv_bed', int(theirs), int(theirs) + 1, 2, f'{player} slept ' + self.describe(g(PLAYER, 'MLWS_BedKind'), g(PLAYER, 'MLWS_BedPlace', ''), g(PLAYER, 'MLWS_BedHours'), player) + self.cut_words(PLAYER))
         else:
             self.clear_fact(path, 'fact_surv_bed')
+        if beside_told:
+            self.clear_fact(path, 'fact_surv_beside')
+        else:
+            self.recall(ref, path, 'MLWS_Beside', 'fact_surv_beside', now, 2.0)
         if g(ref, 'MLWS_BestScore') > 0:
             self.set_fact(path, 'fact_surv_best_bed', -1, -1, 1, f'The best bed you have had with {player}: ' + self.describe(g(ref, 'MLWS_BestKind'), g(ref, 'MLWS_BestPlace', ''), g(ref, 'MLWS_BestHours'), player) + '.')
         else:
@@ -1035,10 +1256,12 @@ class Sim:
 
     NOW = {'fact_surv_hunger', 'fact_surv_cold', 'fact_surv_tired', 'fact_surv_warming', 'fact_surv_weather',
            'fact_surv_hungry', 'fact_surv_supplies', 'fact_surv_road', 'fact_surv_rest', 'fact_surv_v_self_sun',
-           'fact_surv_v_self_hunger', 'fact_surv_v_hunger', 'fact_surv_v_sun', 'fact_surv_v_signs'}
+           'fact_surv_v_self_hunger', 'fact_surv_v_hunger', 'fact_surv_v_sun', 'fact_surv_v_signs', 'fact_surv_bedtime'}
     LASTING = {'fact_surv_fav_player', 'fact_surv_fav_self', 'fact_surv_best_bed', 'fact_surv_v_self', 'fact_surv_v_player'}
     DATED = {'fact_surv_v_saw', 'fact_surv_v_saw_lord', 'fact_surv_v_fed'}
-    DATED_FOR = {'fact_surv_meal': 2, 'fact_surv_food_player': 2, 'fact_surv_food_self': 2, 'fact_surv_bed': 1, 'fact_surv_wolf': 1}
+    DATED_FOR = {'fact_surv_meal': 2, 'fact_surv_food_player': 2, 'fact_surv_food_self': 2, 'fact_surv_bed': 1, 'fact_surv_wolf': 1,
+                 'fact_surv_beside': 2, 'fact_surv_my_bed': 2, 'fact_surv_guest': 2}
+    DATED_WITHIN = {'fact_surv_drank': 1}  # a morning: the expiry day is the waking day or the next
 
     def check_expiry(self, name, value):
         day, exp, _, _ = value.split('|', 3)
@@ -1054,6 +1277,8 @@ class Sim:
             ok = 0 <= day <= today and exp == -1
         elif name in self.DATED_FOR:
             ok = 0 <= day <= today and exp == day + self.DATED_FOR[name]
+        elif name in self.DATED_WITHIN:
+            ok = 0 <= day <= today and day <= exp <= day + self.DATED_WITHIN[name]
         else:
             ok = False
         self.rep.count('facts checked for expiry')
@@ -1309,7 +1534,13 @@ def sleep(s, rng):
         s.sat(rng.choice([2, 4]))   # sat on a bed just before sleeping
         W.time += 0.005
     hours = rng.choice([0.1, 1, 2, 3, 5, 8, 10])
-    s.sleep_start(kind, rng.choice(PLACES))
+    W.player.interior = rng.random() < 0.5
+    before = {a.ref: (a.asleep, a.in_player_bed, a.furniture) for a in W.actors.values()}
+    for a in W.actors.values():  # some lie down for the night (Sleep in Bed sends them to bed), some stand
+        a.asleep = rng.random() < 0.2
+        a.in_player_bed = a.asleep and rng.random() < 0.5
+        a.furniture = a.asleep or rng.random() < 0.2
+    s.sleep_start(kind, rng.choice(PLACES), desired_hours=rng.choice([hours, 8.0]))
     W.time += hours / 24.0
     s.L.real += 5
     if hours >= 0.25:
@@ -1317,7 +1548,12 @@ def sleep(s, rng):
             W.sleep_truth[r] = hours
         W.sleep_truth[PLAYER] = hours
     W.player.needs[2] = 0.0
-    s.sleep_stop()
+    W.player.combat = rng.random() < 0.1
+    s.sleep_stop(interrupted=rng.random() < 0.3)
+    s.wake_look()
+    W.player.combat = False
+    for a in W.actors.values():  # back as they were before the night
+        a.asleep, a.in_player_bed, a.furniture = before.get(a.ref, (False, False, False))
     progress_vampire(s)
     s.check()
 
@@ -1778,6 +2014,147 @@ def rest_cases(rep):
     case('a summon is not party: no own sleep stamped', not s.shas(0x100, 'MLWS_BedAt'))
 
 
+def night_cases(rep):
+    """The night (MLWS_Beds): cut short, night watch, a heavy night, a bed's owner, the innkeeper, and Sleep in Bed's
+    bedmates, line on waking and bedtime reason, which do nothing without it."""
+    def setup(sib=True):
+        W = World('Inga', [])
+        W.time = 30.9  # about ten at night
+        s = Sim(Launch(sib=sib), W, {}, set(FIXED), rep)
+        lydia = Actor(0x100, 0x500, 'Lydia', teammate=True, follower_rank=0, rank=3, distance=300.0)
+        ysolda = Actor(0x200, 0x600, 'Ysolda', rank=4, distance=400.0)          # a spouse, not following
+        hulda = Actor(0x300, 0x700, 'Hulda', innkeeper=True, distance=800.0)
+        heimskr = Actor(0x400, 0x800, 'Heimskr', distance=900.0)
+        for a in (lydia, ysolda, hulda, heimskr):
+            W.actors[a.ref] = a
+        return s, W
+
+    def facts(s, ref):
+        s.write(ref)
+        return {k: v.split('|', 3)[3] for k, v in s.file(s.npc_file(ref))['string'].items()}
+
+    def night(s, W, kind, place, hours, desired=8.0, interrupted=False, owner=None, combat_on_wake=False, combat_later=False):
+        s.sleep_start(kind, place, desired_hours=desired, owner=owner)
+        W.time += hours / 24.0
+        W.player.combat = combat_on_wake
+        s.sleep_stop(interrupted=interrupted)
+        W.player.combat = combat_later or combat_on_wake
+        s.wake_look()
+        W.player.combat = False
+
+    def case(name, ok, detail=''):
+        rep.count('single cases')
+        if not ok:
+            rep.fail('case: ' + name, detail)
+
+    # N1 cut short: interrupted before the hour asked for, then combat at the look after waking
+    s, W = setup(sib=False)
+    night(s, W, 3, 'Whiterun', 2, interrupted=True, combat_later=True)
+    bed = facts(s, 0x100).get('fact_surv_bed', '')
+    case('N1 a night cut short by an attack says so', bed.endswith('2 hours, cut short by an attack'), bed)
+    s, W = setup(sib=False)
+    night(s, W, 3, 'Whiterun', 2, interrupted=True)
+    case('N1 cut short without combat', facts(s, 0x100).get('fact_surv_bed', '').endswith('2 hours, cut short'))
+    s, W = setup(sib=False)
+    night(s, W, 3, 'Whiterun', 8, desired=8.0, interrupted=True)
+    case('N1 interrupted at the hour asked for is no cut', facts(s, 0x100).get('fact_surv_bed', '').endswith('8 hours'))
+    night(s, W, 3, 'Whiterun', 8)
+    case('N1 the next full night clears the cut', 'cut short' not in facts(s, 0x100).get('fact_surv_bed', ''))
+
+    # N2 night watch: outdoors in a bedroll, Lydia standing all night
+    s, W = setup(sib=False)
+    night(s, W, 2, 'Pale', 7)
+    bed = facts(s, 0x100).get('fact_surv_bed', '')
+    case('N2 a follower on her feet outdoors kept watch', bed == 'You kept watch while Inga slept in a bedroll at Pale, 7 hours', bed)
+    s, W = setup(sib=False)
+    W.player.interior = True
+    night(s, W, 2, 'Pale', 7)
+    case('N2 no watch indoors', facts(s, 0x100).get('fact_surv_bed', '').startswith('You and Inga slept'))
+    s, W = setup(sib=False)
+    W.actors[0x100].asleep = W.actors[0x100].furniture = True
+    night(s, W, 2, 'Pale', 7)
+    case('N2 no watch for a follower asleep in a bedroll', facts(s, 0x100).get('fact_surv_bed', '').startswith('You and Inga slept'))
+
+    # N3 a heavy night at the inn: the party for the morning, the innkeeper
+    s, W = setup(sib=False)
+    W.player.place = 'The Bannered Mare'
+    for _ in range(4):
+        s.record(PLAYER, 'Nord Mead', 2)
+        W.time += 0.01
+    s.record(0x100, 'Ale', 2)
+    night(s, W, 5, 'The Bannered Mare', 8)
+    drank = facts(s, 0x100).get('fact_surv_drank', '')
+    case('N3 drank together, for the morning', drank == 'You and Inga drank together last night at The Bannered Mare; Inga had 4 drinks.', drank)
+    guest = facts(s, 0x300).get('fact_surv_guest', '')
+    case('N3 the innkeeper knows of the night and the drinking', guest.endswith('after drinking heavily here (4 drinks).'), guest)
+    W.time += 0.3
+    case('N3 the morning is over: no drinking fact', 'fact_surv_drank' not in facts(s, 0x100))
+
+    # N4 routine inn nights: the innkeeper hears of the first three only
+    s, W = setup(sib=False)
+    for _ in range(4):
+        night(s, W, 5, 'The Bannered Mare', 8)
+        W.time += 0.6
+    case('N4 the fourth routine night is no news', s.sget(0x300, 'MLWS_GuestNights') == 4
+         and s.memory_at(0x300, 'MLWS_Guest') < s.sget(PLAYER, 'MLWS_BedAt'))
+
+    # N5 a bed's owner: a stranger's bed taken, a lover's bed shared, never the player's home or a party owner
+    s, W = setup(sib=False)
+    night(s, W, 4, 'Heimskr\'s House', 6, owner=0x400)
+    case('N5 a bed taken without asking', facts(s, 0x400).get('fact_surv_my_bed', '') == "Inga slept in your bed at Heimskr's House without asking, 6 hours.")
+    s, W = setup(sib=False)
+    night(s, W, 4, 'Ysolda\'s House', 6, owner=0x200)
+    case('N5 a lover\'s bed', facts(s, 0x200).get('fact_surv_my_bed', '').startswith('Inga stayed the night in your bed'))
+    s, W = setup(sib=False)
+    night(s, W, 6, 'Breezehome', 6, owner=0x400)
+    case('N5 the player\'s home is no one else\'s bed', 'fact_surv_my_bed' not in facts(s, 0x400))
+
+    # N6 Sleep in Bed: a spouse at home in the same bed remembers it and says one line, once a night
+    s, W = setup()
+    ysolda = W.actors[0x200]
+    ysolda.asleep = ysolda.in_player_bed = ysolda.furniture = True
+    night(s, W, 6, 'Breezehome', 8)
+    beside = facts(s, 0x200).get('fact_surv_beside', '')
+    case('N6 a spouse remembers sleeping beside the player', beside == "You slept beside Inga in the same bed, in Inga's home at Breezehome, 8 hours", beside)
+    case('N6 one line on waking', len(W.said) == 1 and W.said[0][1] == 0x200, W.said)
+    night(s, W, 6, 'Breezehome', 1)
+    case('N6 no second line the same night', len(W.said) == 1, W.said)
+    W.time += 3.0
+    case('N6 the memory is gone after two days', 'fact_surv_beside' not in facts(s, 0x200))
+
+    # N7 Sleep in Bed: a follower in the player's bed gets one bed fact, not two
+    s, W = setup()
+    lydia = W.actors[0x100]
+    lydia.asleep = lydia.in_player_bed = lydia.furniture = True
+    night(s, W, 5, 'The Bannered Mare', 8, interrupted=True, desired=10.0)
+    f = facts(s, 0x100)
+    case('N7 beside folded into the bed fact, with the cut', f.get('fact_surv_bed', '') == 'You slept beside Inga in the same bed, at an inn at The Bannered Mare, 8 hours, cut short'
+         and 'fact_surv_beside' not in f, f)
+    case('N7 no line after a night cut short', not W.said, W.said)
+
+    # N8 bedtime reason: lying in bed or just up without armour, for anyone, only with Sleep in Bed
+    s, W = setup()
+    W.player.body, W.player.lying = -1, True
+    case('N8 lying in bed, undressed', facts(s, 0x400).get('fact_surv_bedtime', '') == 'Inga is lying in bed for the night, undressed.')
+    W.player.body = 1
+    case('N8 in armour: no reason needed', 'fact_surv_bedtime' not in facts(s, 0x400))
+    s, W = setup()
+    night(s, W, 6, 'Breezehome', 8)
+    W.player.body = 2
+    case('N8 just up, in clothes', facts(s, 0x400).get('fact_surv_bedtime', '') == 'Inga has just got out of bed, out of armour.')
+    W.time += 0.1
+    case('N8 hours later: no reason', 'fact_surv_bedtime' not in facts(s, 0x400))
+
+    # N9 without Sleep in Bed: no bedmates, no line, no bedtime reason
+    s, W = setup(sib=False)
+    ysolda = W.actors[0x200]
+    ysolda.asleep = ysolda.in_player_bed = ysolda.furniture = True
+    W.player.body, W.player.lying = -1, True
+    night(s, W, 6, 'Breezehome', 8)
+    case('N9 nothing from Sleep in Bed without it', not W.said and 'fact_surv_beside' not in facts(s, 0x200)
+         and 'fact_surv_bedtime' not in facts(s, 0x200))
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # Worst-case tokens for one NPC
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1835,6 +2212,7 @@ def main():
     if not args.before:
         vampire_cases(rep)
         rest_cases(rep)
+        night_cases(rep)
     for k in sorted(rep.counts):
         print(f'  {k}: {rep.counts[k]}')
     checks = ['cap', 'priority order', 'no foreign facts after a write', 'a fact both set and cleared',

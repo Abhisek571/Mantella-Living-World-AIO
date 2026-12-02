@@ -173,28 +173,8 @@ bool Function Warn(int aiNeed, float afNow)
 	EndIf
 	Actor follower = near[0]
 	string line = MLWS_Util.PlayerName() + " " + NeedWords(aiNeed, 5) + ". " + follower.GetDisplayName() + " can see it."
-	MantellaConversation talk = Game.GetFormFromFile(0x03D41A, "Mantella.esp") as MantellaConversation
-	If !talk
-		Return false
-	EndIf
-	If talk.IsRunning()
-		If !talk.IsPlayerInConversation()
-			Return false  ; a radiant talk between NPCs: not for the player's ears; tried again on the next check
-		EndIf
-		MLWS_Util.Send(line)
-	Else
-		; The Hub's pacing keeps this from stepping on other ambient lines; without the Hub the cooldown above is enough.
-		If MLWS_Util.HubLoaded() && !MLW_Pace.TryClaim("survival", PACE_COOLDOWN)
-			Return false
-		EndIf
-		; Mantella sends its waiting events with the first request, so the line goes first.
-		MLWS_Util.Send(line)
-		Utility.Wait(0.2)
-		Actor[] actors = new Actor[2]
-		actors[0] = PlayerRef
-		actors[1] = follower
-		talk.Start()
-		talk.StartConversation(actors)
+	If !MLWS_Util.SayToPlayer(follower, line, PACE_COOLDOWN, 3)
+		Return false  ; tried again on the next check
 	EndIf
 	StorageUtil.SetFloatValue(None, warnKey, afNow)
 	Return true
@@ -207,29 +187,41 @@ EndFunction
 Function WriteFacts(Actor akNpc, string asPath, bool abParty, float afNow, bool abSurvivalOn, bool abPlayerVampire, string asPlayer)
 	int today = afNow as int
 	string player = asPlayer
-	NeedFact(asPath, "fact_surv_hunger", 0, today, player, abPlayerVampire, abSurvivalOn)
-	NeedFact(asPath, "fact_surv_cold", 1, today, player, false, abSurvivalOn)
-	NeedFact(asPath, "fact_surv_tired", 2, today, player, false, abSurvivalOn)
+	; Annoyances, "Reminders" off (condition_lines): nobody is told the player's hunger, cold, tiredness, wounds,
+	; drink or illness; the NPC's own state below stays.
+	bool remarks = MLWS_Util.SettingInt("condition_lines", 1) != 0
+	NeedFact(asPath, "fact_surv_hunger", 0, today, player, abPlayerVampire || !remarks, abSurvivalOn)
+	NeedFact(asPath, "fact_surv_cold", 1, today, player, !remarks, abSurvivalOn)
+	NeedFact(asPath, "fact_surv_tired", 2, today, player, !remarks, abSurvivalOn)
 
 	float warmAt = StorageUtil.GetFloatValue(PlayerRef, KEY_WARM_AT, -1.0)
-	If abParty && warmAt >= 0.0 && afNow - warmAt <= WARM_DAYS && StageOn(1, abSurvivalOn) < 3  ; not while still very cold
+	If remarks && abParty && warmAt >= 0.0 && afNow - warmAt <= WARM_DAYS && StageOn(1, abSurvivalOn) < 3  ; not while still very cold
 		MLWS_Util.SetNowFact(asPath, "fact_surv_warming", today, 2, player + " has warmed up since the cold got to them.")
 	Else
 		MLWS_Util.ClearFact(asPath, "fact_surv_warming")
 	EndIf
 
-	Visible(PlayerRef, asPath, "fact_surv_player_", player + " ", today, afNow)
+	If remarks
+		Visible(PlayerRef, asPath, "fact_surv_player_", player + " ", today, afNow)
+	Else
+		ClearVisible(asPath, "fact_surv_player_")
+	EndIf
 	; The NPC's own state only for unique NPCs: generic NPCs of one base share this file, so one guard's wound would
 	; reach the next guard of that base (World's Facts.Sync skips them for the same reason).
 	ActorBase base = akNpc.GetActorBase()
 	If base && base.IsUnique()
 		Visible(akNpc, asPath, "fact_surv_self_", "You ", today, afNow)
 	Else
-		MLWS_Util.ClearFact(asPath, "fact_surv_self_wounded")
-		MLWS_Util.ClearFact(asPath, "fact_surv_self_drunk")
-		MLWS_Util.ClearFact(asPath, "fact_surv_self_disease")
+		ClearVisible(asPath, "fact_surv_self_")
 	EndIf
 	Weather(akNpc, asPath, abParty, today)
+EndFunction
+
+; Removes the three facts Visible writes under asPrefix.
+Function ClearVisible(string asPath, string asPrefix)
+	MLWS_Util.ClearFact(asPath, asPrefix + "wounded")
+	MLWS_Util.ClearFact(asPath, asPrefix + "drunk")
+	MLWS_Util.ClearFact(asPath, asPrefix + "disease")
 EndFunction
 
 Function NeedFact(string asPath, string asFact, int aiNeed, int aiToday, string asPlayer, bool abSkip, bool abSurvivalOn)

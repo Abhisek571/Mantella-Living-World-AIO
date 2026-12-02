@@ -70,6 +70,39 @@ Function Send(string asLine) global
 	Log(asLine)
 EndFunction
 
+; akSpeaker says something to the player: asLine goes into the player's running talk, or starts a talk between the two
+; with asLine first. False when not now: no Mantella, a radiant talk between NPCs runs (not for the player's ears), or
+; the Hub's pacing refused (without the Hub the caller's own cooldown is enough). aiPriority is the Hub's: 3 urgent (a
+; critical warning gets past the Chattiness waits), 2 owed (waking up together).
+bool Function SayToPlayer(Actor akSpeaker, string asLine, float afPaceCooldown, int aiPriority) global
+	If !PluginLoaded("Mantella.esp")
+		Return false
+	EndIf
+	MantellaConversation talk = Game.GetFormFromFile(0x03D41A, "Mantella.esp") as MantellaConversation
+	If !talk
+		Return false
+	EndIf
+	If talk.IsRunning()
+		If !talk.IsPlayerInConversation()
+			Return false
+		EndIf
+		Send(asLine)
+		Return true
+	EndIf
+	If HubLoaded() && !MLW_Pace.TrySpeak("survival", aiPriority, akSpeaker, afPaceCooldown)
+		Return false
+	EndIf
+	; Mantella sends its waiting events with the first request, so the line goes first.
+	Send(asLine)
+	Utility.Wait(0.2)
+	Actor[] actors = new Actor[2]
+	actors[0] = Game.GetPlayer()
+	actors[1] = akSpeaker
+	talk.Start()
+	talk.StartConversation(actors)
+	Return true
+EndFunction
+
 ; Tells Mantella an action that requires a response has finished. Sent on every path.
 Function ActionDone(string asIdentifier) global
 	int handle = ModEvent.Create("Mantella_ActionResponseCompleted")

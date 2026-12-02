@@ -1,6 +1,8 @@
 Scriptname MLWS_Actions extends MLWS_Job
-{Mantella Living World - Survival: the three actions.
+{Mantella Living World - Survival: the four actions.
   ShareFood: party members only; one real item moves between the NPC and the player and the one who received it eats it.
+  OfferFood: anyone outside the party, offered only while the player looks hungry (gate surv_offer, setting offer_food):
+           the NPC hands over one food item of their own and the player eats it, as with ShareFood.
   EatThis: the player eats something the NPC gave them or from their own pack (ShareFood with direction player_eats;
            the separate EatThis action of the previous version is still handled for one version). Hunger is restored through SMI's API when
            SMI is on, otherwise the item is simply eaten.
@@ -15,10 +17,12 @@ MLWS_Facts Property Facts Auto  ; rewrites the NPC's facts after an action, so t
 string Property ACTION_SHARE = "mantella_mlws_share_food" AutoReadOnly
 string Property ACTION_EAT = "mantella_mlws_eat_this" AutoReadOnly
 string Property ACTION_WARM = "mantella_mlws_warm_you" AutoReadOnly
+string Property ACTION_OFFER = "mantella_mlws_offer_food" AutoReadOnly
 string Property ADVANCED = "MantellaConversation_Advanced_Action_" AutoReadOnly
 string Property LEGACY = "MantellaConversation_Action_" AutoReadOnly
 float Property FOOD_COOLDOWN = 0.02 AutoReadOnly   ; half an hour of game time
 float Property WARM_COOLDOWN = 0.1 AutoReadOnly
+int Property HUNGER_SEEN = 3 AutoReadOnly          ; the hunger stage anyone sees (MLWS_Condition NeedFact)
 
 Function Register()
 	RegisterForModEvent(ADVANCED + ACTION_SHARE, "OnShareAdvanced")
@@ -29,6 +33,8 @@ Function Register()
 	RegisterForModEvent(LEGACY + ACTION_EAT, "OnEatLegacy")
 	RegisterForModEvent(ADVANCED + ACTION_WARM, "OnWarmAdvanced")
 	RegisterForModEvent(LEGACY + ACTION_WARM, "OnWarmLegacy")
+	RegisterForModEvent(ADVANCED + ACTION_OFFER, "OnOfferAdvanced")
+	RegisterForModEvent(LEGACY + ACTION_OFFER, "OnOfferLegacy")
 EndFunction
 
 Event OnShareAdvanced(Form akSpeaker, Form akConversation, int aiArguments)
@@ -81,6 +87,18 @@ Event OnWarmLegacy(Form akSpeaker)
 	WriteFactsAfter(akSpeaker as Actor)
 EndEvent
 
+Event OnOfferAdvanced(Form akSpeaker, Form akConversation, int aiArguments)
+	MLWS_Util.Send(OfferFood(akSpeaker as Actor))
+	MLWS_Util.ActionDone(ACTION_OFFER)
+	WriteFactsAfter(akSpeaker as Actor)
+EndEvent
+
+Event OnOfferLegacy(Form akSpeaker)
+	MLWS_Util.Send(OfferFood(akSpeaker as Actor))
+	MLWS_Util.ActionDone(ACTION_OFFER)
+	WriteFactsAfter(akSpeaker as Actor)
+EndEvent
+
 ; ---------------------------------------------------------------------------
 ; The actions: each returns the event line
 ; ---------------------------------------------------------------------------
@@ -94,8 +112,7 @@ string Function ShareFood(Actor akNpc, string asDirection)
 	If !MLWS_Util.IsParty(akNpc)
 		Return name + " is not travelling with " + player + "."
 	EndIf
-	float now = Utility.GetCurrentGameTime()
-	If now - StorageUtil.GetFloatValue(akNpc, "MLWS_SharedAt", -1000.0) < FOOD_COOLDOWN
+	If SharedJustNow(akNpc)
 		Return name + " shared food moments ago; nothing more changed hands."
 	EndIf
 	Actor giver = akNpc
@@ -115,12 +132,46 @@ string Function ShareFood(Actor akNpc, string asDirection)
 		EndIf
 		Return giver.GetDisplayName() + " has no food to give."
 	EndIf
-	string itemName = item.GetName()
-	giver.RemoveItem(item, 1, true, taker)
-	(Food as MLWS_Food).Record(taker, itemName, MLWS_Native.FoodFlags(item), true)  ; before the equip, so its event is known
-	taker.EquipItem(item, false, true)
-	StorageUtil.SetFloatValue(akNpc, "MLWS_SharedAt", now)
-	Return giver.GetDisplayName() + " gave " + itemName + " to " + taker.GetDisplayName() + ", who ate it."
+	Return GiveFood(giver, taker, akNpc, item)
+EndFunction
+
+; One food item of the NPC's own to the hungry player, who eats it. The gate offers it only while the player looks hungry
+; (WriteFacts); called anyway, it still checks.
+string Function OfferFood(Actor akNpc)
+	string player = MLWS_Util.PlayerName()
+	If !Usable(akNpc)
+		Return "Nobody could offer food just now."
+	EndIf
+	string name = akNpc.GetDisplayName()
+	If MLWS_Util.IsVampire(PlayerRef) && KnowsPlayerVampire(akNpc)
+		Return player + " has no need of food."  ; otherwise a hidden vampire eats like anyone
+	EndIf
+	If SharedJustNow(akNpc)
+		Return name + " offered food moments ago; nothing more changed hands."
+	EndIf
+	int hunger = (Condition as MLWS_Condition).Stage(0)
+	If hunger >= 0 && hunger < 2
+		Return player + " is not hungry and took no food from " + name + "."
+	EndIf
+	Form item = MLWS_Native.PickFood(akNpc, false)
+	If !item
+		Return name + " has no food to give."
+	EndIf
+	Return GiveFood(akNpc, PlayerRef, akNpc, item)
+EndFunction
+
+bool Function SharedJustNow(Actor akNpc)
+	Return Utility.GetCurrentGameTime() - StorageUtil.GetFloatValue(akNpc, "MLWS_SharedAt", -1000.0) < FOOD_COOLDOWN
+EndFunction
+
+; The item moves from giver to taker, who eats it; the NPC's cooldown starts. Returns the event line.
+string Function GiveFood(Actor akGiver, Actor akTaker, Actor akNpc, Form akItem)
+	string itemName = akItem.GetName()
+	akGiver.RemoveItem(akItem, 1, true, akTaker)
+	(Food as MLWS_Food).Record(akTaker, itemName, MLWS_Native.FoodFlags(akItem), true)  ; before the equip, so its event is known
+	akTaker.EquipItem(akItem, false, true)
+	StorageUtil.SetFloatValue(akNpc, "MLWS_SharedAt", Utility.GetCurrentGameTime())
+	Return akGiver.GetDisplayName() + " gave " + itemName + " to " + akTaker.GetDisplayName() + ", who ate it."
 EndFunction
 
 string Function EatThis(Actor akNpc)
@@ -136,7 +187,7 @@ string Function EatThis(Actor akNpc)
 	EndIf
 	string name = akNpc.GetDisplayName()
 	float now = Utility.GetCurrentGameTime()
-	If now - StorageUtil.GetFloatValue(akNpc, "MLWS_SharedAt", -1000.0) < FOOD_COOLDOWN
+	If SharedJustNow(akNpc)
 		Return name + " shared food moments ago; " + player + " did not eat again."
 	EndIf
 	bool smi = MLWS_Util.SmiLoaded() && MLWS_Util.SurvivalOn()
@@ -236,7 +287,11 @@ EndFunction
 ; ---------------------------------------------------------------------------
 
 ; surv_warm opens WarmYou only for an NPC with a fire spell while SMI's cold need is running.
+; surv_offer opens OfferFood for an NPC outside the party while anyone can see the player is hungry (the hunger fact's
+; own stage), never for a vampire player (no hunger).
 Function WriteFacts(Actor akNpc, string asPath, bool abParty, float afNow, bool abSurvivalOn, bool abPlayerVampire, string asPlayer)
 	bool canWarm = MLWS_Util.SmiLoaded() && abSurvivalOn && MLWS_Native.KnowsFire(akNpc)
 	JsonUtil.SetIntValue(asPath, "surv_warm", canWarm as int)
+	bool canOffer = !abParty && !abPlayerVampire && MLWS_Util.SettingInt("offer_food", 1) == 1 		&& (Condition as MLWS_Condition).StageOn(0, abSurvivalOn) >= HUNGER_SEEN
+	JsonUtil.SetIntValue(asPath, "surv_offer", canOffer as int)
 EndFunction

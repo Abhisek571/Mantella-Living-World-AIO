@@ -52,6 +52,11 @@ ACTIONS = [
      'description': 'Warm the cold player now with a fire spell you know.',
      'key': 'WarmYou',
      'prompt': "If the player is cold and you warm them with a fire spell you know, begin your response with '{key}:'"},
+    # offered to NPCs outside the party only while the player looks hungry (MLWS_Actions.WriteFacts writes surv_offer)
+    {'identifier': 'mantella_mlws_offer_food', 'name': 'OfferFood', 'gate': 'surv_offer=1',
+     'description': 'Hand the hungry player real food from your own pack now; they eat it.',
+     'key': 'OfferFood',
+     'prompt': "If you hand the hungry player food from your own pack, begin your response with '{key}:'"},
 ]
 for a in ACTIONS:
     data = {'identifier': a['identifier'], 'name': a['name'], 'description': a['description'], 'note': NOTE, 'key': a['key'],
@@ -66,8 +71,10 @@ for a in ACTIONS:
 # PapyrusUtil's JSON layout: values sorted by type.
 SETTINGS = {
     'int': {'close_rank': 4,'critical_warning': 1, 'drunk_drinks': 3, 'follower_hungry_days': 2, 'follower_hungry_max': 7,
-            'low_food': 3, 'max_facts': 6, 'vampire_hungry_days': 2, 'visible_stage': 4},
-    'float': {'critical_cooldown_days': 3.0, 'critical_radius': 1500.0, 'eat_this_hunger': 80.0, 'warm_you_cold': 150.0},
+            'innkeeper_nights': 3, 'low_food': 3, 'max_facts': 6, 'night_watch': 1, 'offer_food': 1, 'vampire_hungry_days': 2, 'visible_stage': 4,
+            'woke_together': 1},
+    'float': {'beside_radius': 1024.0, 'critical_cooldown_days': 3.0, 'critical_radius': 1500.0, 'dressed_for_bed_hours': 2.0,
+              'eat_this_hunger': 80.0, 'warm_you_cold': 150.0},
     'stringList': {'pure_bloods': ['Lord Harkon', 'Harkon', 'Valerica', 'Serana'], 'disease_ignore': ['Victim Damage']},
 }
 write('SKSE/Plugins/StorageUtilData/MantellaLivingWorld/survival_settings.json', json.dumps(SETTINGS, indent=2) + '\n')
