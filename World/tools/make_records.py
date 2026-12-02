@@ -64,7 +64,7 @@ REPORT_NOTE = "Needs Mantella Living World - World and Advanced Actions on in Ma
 TRADE_NOTE = ("Needs Mantella Living World - World and Advanced Actions on in Mantella (it names the amount or the item). "
               "Followers, friends and lovers give and take freely; a stranger hands over gold or goods only as payment for what "
               "you handed them in the same talk. Anything you hand over asks you Yes/No first.")
-AMOUNT = {'type': 'integer', 'minimum': 1, 'maximum': 100000}
+AMOUNT = {'type': 'integer', 'minimum': 1, 'maximum': 250000}
 ITEM = {'type': 'string', 'description': 'Item name, for the item kinds.'}
 COUNT = {'type': 'integer', 'minimum': 1, 'maximum': 1000, 'description': 'How many; default 1.'}
 ACTIONS = [
@@ -91,12 +91,18 @@ ACTIONS = [
      # live test 14: "a named item at the agreed price" lost "from their wares", and with "you give only what you carry"
      # Lucan refused a potion his chest held ("not among what I'm carrying"); OfferTrade takes no price as the shop price
      # live test 15: "once agreed ... a price agreed in talk" kept a plain "I'd like to buy X" (no price) on Barter
-     'parameters': {'kind': {'type': 'string', 'enum': ['give_gold', 'ask_gold', 'give_item', 'ask_item', 'offer_trade', 'take_gift'],
+     'parameters': {'kind': {'type': 'string', 'enum': ['give_gold', 'ask_gold', 'give_item', 'ask_item', 'offer_trade', 'take_gift', 'more_time'],
                              'description': 'give_*: you hand over what you carry; ask_*: the player hands it to you; '
-                                            'offer_trade: a merchant sells a ware asked for from the shop; take_gift: opens the gift menu.'},
-                    'amount': dict(AMOUNT, description='Gold, for give_gold and ask_gold.'),
+                                            'offer_trade: a merchant sells a ware asked for from the shop; take_gift: opens the gift menu; '
+                                            'more_time: you give the player loan_days longer to repay a loan, as soon as you agree to it.'},
+                    'amount': dict(AMOUNT, description='Gold, for give_gold and ask_gold; for more_time the new total owed, if you named one.'),
                     'item': ITEM, 'count': COUNT,
-                    'price': dict(AMOUNT, description='offer_trade: the agreed gold for all of it; leave out for the shop price.')},
+                    'price': dict(AMOUNT, description='offer_trade: the agreed gold for all of it; leave out for the shop price.'),
+                    'loan_days': {'type': 'integer', 'minimum': 1, 'maximum': 90,
+                                  'description': 'Only for a loan: give_gold when you lend to the player, ask_gold when the player lends to you; '
+                                                 'days until it is to be repaid, as agreed.'},
+                    'interest': {'type': 'integer', 'minimum': 1, 'maximum': 1000,
+                                 'description': 'For a loan (give_gold) or more_time from a lender: the interest in percent you two agreed on.'}},
      'required': ['kind'],
      # Without arguments (Advanced Actions off) only the gift menu can be opened, as TakeGift did.
      'prompt': "When the player wants to give you something, begin your response with '{key}:'"},

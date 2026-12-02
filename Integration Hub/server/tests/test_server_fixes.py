@@ -71,6 +71,7 @@ def part_read_memo(tmp: Path):
     os.makedirs(lw_state.DATA_DIR, exist_ok=True)
     path = Path(lw_state.DATA_DIR) / 'conversation.json'
     path.write_text(json.dumps({'string': {'player': 'Player'}}), encoding='utf-8')
+    os.utime(path, (1_000_000, 1_000_000))  # written a while ago: a file changed just now is always read again
     opened = []
     real_open = builtins.open
     builtins.open = lambda p, *a, **k: (opened.append(str(p)) if str(p) == str(path) else None) or real_open(p, *a, **k)
@@ -83,9 +84,13 @@ def part_read_memo(tmp: Path):
         path.write_text(json.dumps({'string': {'player': 'Dragonborn'}}), encoding='utf-8')
         check('...a file the game rewrote is read again at once', lw_state._read('conversation.json') == {'string': {'player': 'Dragonborn'}}
               and len(opened) == 2)
+        lw_state._read('conversation.json')
+        check('...and so is one that changed only a moment ago (its time may not move again)', len(opened) == 3)
+        os.utime(path, (2_000_000, 2_000_000))
+        lw_state._read('conversation.json')
         lw_state._memo[str(path)] = (lw_state._memo[str(path)][0] - lw_state.READ_MEMO_SECONDS, *lw_state._memo[str(path)][1:])
         lw_state._read('conversation.json')
-        check('...and an unchanged one again after READ_MEMO_SECONDS', len(opened) == 3)
+        check('...and an unchanged one again after READ_MEMO_SECONDS', len(opened) == 5)
     finally:
         builtins.open = real_open
         lw_state.DATA_DIR = real_dir

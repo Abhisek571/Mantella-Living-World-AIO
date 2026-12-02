@@ -42,6 +42,10 @@ class Paths:
         return os.path.join(self.user, 'data', 'Skyrim', 'living_world_characters.json')
 
     @property
+    def awareness(self):
+        return os.path.join(self.user, 'data', 'Skyrim', 'living_world_awareness.json')
+
+    @property
     def presets(self):
         return os.path.join(self.user, 'data', 'Skyrim', 'living_world_player_presets.json')
 
@@ -76,6 +80,8 @@ def export_zip(out_path, paths: Paths, parts, saves, player_description=None) ->
             _add_tree(z, paths.overrides, 'overrides/')
         if 'overrides' in parts and os.path.isfile(paths.characters):
             z.write(paths.characters, 'characters/living_world_characters.json')
+        if 'overrides' in parts and os.path.isfile(paths.awareness):
+            z.write(paths.awareness, 'characters/living_world_awareness.json')
         if 'player' in parts:
             if player_description:
                 z.writestr('player/description.txt', player_description)
@@ -129,6 +135,8 @@ def _target(name, paths: Paths, parts, saves):
         return _inside(paths.overrides, os.path.join(paths.overrides, *rest))
     if top == 'characters' and 'overrides' in parts and rest == ['living_world_characters.json']:
         return paths.characters
+    if top == 'characters' and 'overrides' in parts and rest == ['living_world_awareness.json']:
+        return paths.awareness
     if top == 'player' and 'player' in parts and rest == ['living_world_player_presets.json']:
         return paths.presets
     if top == 'memory' and 'memory' in parts and len(rest) >= 2 and rest[0] in (saves or []):

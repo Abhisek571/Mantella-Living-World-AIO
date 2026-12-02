@@ -1,0 +1,19 @@
+{
+    "identifier": "mantella_mlwm_mark_job_place",
+    "name": "MarkJobPlace",
+    "description": "Mark the place of the job you posted on the job board on the player's map.",
+    "note": "Needs Mantella Living World - Missives. Offered only to an NPC whose posted job (not yet taken) names a place with a map marker; marks it once per job, without fast travel. Needs Mantella's Advanced Actions on.",
+    "key": "MarkJobPlace",
+    "enabled": true,
+    "lw_gate": "mlwm_place=1",
+    "prompt": "If the player asks where the place of your posted job is and you show them, begin your response with '{key}:'",
+    "allowed_games": [
+        "skyrim"
+    ],
+    "requires_response": false,
+    "is-interrupting": false,
+    "allow_repeat": false,
+    "one-on-one": true,
+    "multi-npc": true,
+    "radiant": false
+}

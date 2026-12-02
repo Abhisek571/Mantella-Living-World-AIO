@@ -63,6 +63,9 @@ Function Record(Actor akWho, string asName, int aiFlags, bool abEquipped = false
 		While StorageUtil.FloatListCount(akWho, KEY_DRINKS) > 0 && now - StorageUtil.FloatListGet(akWho, KEY_DRINKS, 0) > TWO_HOURS
 			StorageUtil.FloatListRemoveAt(akWho, KEY_DRINKS, 0)
 		EndWhile
+		If akWho == PlayerRef
+			NoteDrinkPlace()
+		EndIf
 		Return  ; a drink is not a meal: no last food, favourite or hunger clock
 	EndIf
 	StorageUtil.SetStringValue(akWho, KEY_NAME, asName)
@@ -70,6 +73,16 @@ Function Record(Actor akWho, string asName, int aiFlags, bool abEquipped = false
 	StorageUtil.SetIntValue(akWho, KEY_RAW, Math.LogicalAnd(aiFlags, 1))
 	Count(akWho, asName)
 	SharedMeal(akWho, asName, now)
+EndFunction
+
+; Where the player drinks: a heavy night is told with its place (MLWS_Beds).
+Function NoteDrinkPlace()
+	string place = ""
+	Location here = PlayerRef.GetCurrentLocation()
+	If here
+		place = here.GetName()
+	EndIf
+	StorageUtil.SetStringValue(PlayerRef, "MLWS_DrinkPlace", place)
 EndFunction
 
 Function Count(Actor akWho, string asName)
@@ -146,8 +159,10 @@ Function WriteFacts(Actor akNpc, string asPath, bool abParty, float afNow, bool 
 	EndIf
 
 	; Followers ask for food, only with Survival Mode on: a vampire's hunger is in MLWS_Vampire.
+	; Annoyances, "Follower remarks" off (follower_needs): no complaints about hunger or the food carried.
+	bool needs = MLWS_Util.SettingInt("follower_needs", 1) != 0
 	int hungry = MLWS_Util.DaysSince(akNpc, KEY_AT, afNow)
-	If abSurvivalOn && hungry >= MLWS_Util.SettingInt("follower_hungry_days", 2) && !IsVampire(akNpc)
+	If needs && abSurvivalOn && hungry >= MLWS_Util.SettingInt("follower_hungry_days", 2) && !IsVampire(akNpc)
 		int most = MLWS_Util.SettingInt("follower_hungry_max", 7)
 		If hungry > most
 			MLWS_Util.SetNowFact(asPath, "fact_surv_hungry", today, 3, "You have not eaten in over " + most + " days.")
@@ -159,7 +174,7 @@ Function WriteFacts(Actor akNpc, string asPath, bool abParty, float afNow, bool 
 	EndIf
 
 	int food = MLWS_Native.FoodCount(PlayerRef)
-	If food <= MLWS_Util.SettingInt("low_food", 3) && !abPlayerVampire
+	If needs && food <= MLWS_Util.SettingInt("low_food", 3) && !abPlayerVampire
 		If food == 0
 			MLWS_Util.SetNowFact(asPath, "fact_surv_supplies", today, 2, player + " is carrying no food.")
 		Else

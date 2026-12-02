@@ -339,8 +339,18 @@ Event OnKeyDown(int KeyCode)
                 MantellaSpell.cast(PlayerRef, targetRef)
                 ;Utility.Wait(0.5)
             Else
+                MantellaConversation groupTalk = Quest.GetQuest("MantellaConversation") as MantellaConversation
+                bool wasRunning = groupTalk && groupTalk.IsRunning()
+                if groupTalk && !wasRunning
+                    ; followers the picker skipped (sneaking, talking, in a scene) join once Mantella.exe confirms
+                    ; the start and its "Group Talks: Followers Join" setting is on; set first, the reply can be quick
+                    groupTalk.SetTeammatesJoinOnStart(true)
+                endIf
                 ListenerScript.StartGroupConversation()
-            endIf        
+                if groupTalk && !wasRunning && !groupTalk.IsRunning()
+                    groupTalk.SetTeammatesJoinOnStart(false) ; no talk started
+                endIf
+            endIf
         elseIf KeyCode == MantellaVoiceInputHotkey
             ; Routed by the running conversation's mode, not the MCM toggle, so
             ; toggling Dual Input mid-conversation cannot strand either key.

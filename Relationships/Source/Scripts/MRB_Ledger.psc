@@ -269,6 +269,9 @@ Function StartTalk(Actor akPartner, string asLine, int aiToken)
 	ElseIf PlayerBusy()
 		NotStarted(akPartner, "the player is in dialogue or a scene")
 		Return
+	ElseIf HubLoaded() && !MLW_Pace.TrySpeak("afterscene", 2, akPartner, 0.0)  ; the Hub's chattiness: an owed talk
+		NotStarted(akPartner, "the Hub's pacing said not now")
+		Return
 	EndIf
 	If !OStimExpansionLoaded()  ; OStim Expansion keeps the scene and tells this talk itself: never two lines
 		AddMantellaEvent(asLine)
@@ -365,6 +368,12 @@ bool Function MinorInTalk()
 		i += 1
 	EndWhile
 	Return false
+EndFunction
+
+; The Hub is looked up, never assumed: without it the after-scene talk only has its own checks.
+bool Function HubLoaded()
+	string esp = "Mantella Living World - Integration Hub.esp"
+	Return Game.GetModByName(esp) != 255 || Game.GetLightModByName(esp) != 65535
 EndFunction
 
 bool Function OStimExpansionLoaded()

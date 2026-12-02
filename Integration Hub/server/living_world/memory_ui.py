@@ -365,22 +365,33 @@ def purge_save(conversations_dir, world, backup_root=DEFAULT_BACKUPS) -> int:
         shutil.move(os.path.join(world_dir, entry), os.path.join(folder, entry))
     return len(entries)
 
+# hover text of the delete-a-whole-save buttons (ui_help.button_tips), by elem_id
+SAVE_BUTTON_TIPS = {
+    'lw-b-purge-save': "Shows how many NPCs and memories the picked save would lose and asks you to confirm. Deletes "
+                       "nothing yet.",
+    'lw-b-purge-save-yes': "Asks once more, then every NPC in the save forgets you: memories, feelings, notes and "
+                           "Mantella's summaries move to living_world_memory_removed. Only copying them back by hand "
+                           "undoes it.",
+    'lw-b-purge-save-cancel': "Closes the warning. Nothing is deleted.",
+}
+
 
 def build_save(gr, conversations_dir=DEFAULT_CONVERSATIONS) -> None:
     """Deleting every NPC's memories in one save. One NPC's memories are shown and edited on the NPCs page."""
     worlds = saves(conversations_dir)
     with gr.Accordion("Delete every NPC's memories in a save", open=False):
+        gr.HTML(ui_help.button_tips(SAVE_BUTTON_TIPS))
         gr.HTML(ui_help.about('Everyone in one save forgets you. It asks twice first.', "Everyone in the chosen save forgets you: "
                               "memories, feelings, long-term notes and Mantella's own summaries. Asks twice. The files "
                               "move to living_world_memory_removed. One NPC's memories: the NPCs page."))
         with gr.Row():
             world = gr.Dropdown(choices=worlds, value=worlds[0] if worlds else None, label='Save (your character)', interactive=True, scale=3)
-            purge_btn = gr.Button("Delete every NPC's memories in this save...", variant='stop', size='sm', elem_classes=['lw-danger'], scale=0, min_width=160)
+            purge_btn = gr.Button("Delete every NPC's memories in this save...", variant='stop', size='sm', elem_classes=['lw-danger'], scale=0, min_width=160, elem_id='lw-b-purge-save')
         with gr.Column(visible=False) as purge_box:
             purge_text = gr.Markdown('')
             with gr.Row():
-                purge_yes = gr.Button('Yes, everyone forgets me in this save', variant='stop', size='sm', elem_classes=['lw-danger'])
-                purge_no = gr.Button('Cancel')
+                purge_yes = gr.Button('Yes, everyone forgets me in this save', variant='stop', size='sm', elem_classes=['lw-danger'], elem_id='lw-b-purge-save-yes')
+                purge_no = gr.Button('Cancel', elem_id='lw-b-purge-save-cancel')
         said = gr.Markdown('')
         sure = gr.Checkbox(visible=False)
 

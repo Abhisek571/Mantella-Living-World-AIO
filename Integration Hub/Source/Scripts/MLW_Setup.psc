@@ -64,6 +64,8 @@ Function Sync()
 	SyncCommandKey()
 	SyncConsoleKey()
 	SyncPower()
+	SyncTalkEvents()
+	MLW_Annoyances.ApplyAll()  ; a module installed since the last load gets the Annoyances group state
 EndFunction
 
 ; Keeps the Absolute Command hotkey (MLW_CommandKey, 0 = off) registered like the hotkey above. The same key as the
@@ -107,6 +109,14 @@ Function SyncConsoleKey()
 			RegisterForKey(wanted)
 		EndIf
 		registeredConsoleKey = wanted
+	EndIf
+EndFunction
+
+; The Hub's chattiness hears every Mantella conversation start and end; saves made before that registration get it here.
+Function SyncTalkEvents()
+	MLW_Hub hub = Game.GetFormFromFile(0x000820, HUB_PLUGIN) as MLW_Hub
+	If hub
+		hub.RegisterTalkEvents()
 	EndIf
 EndFunction
 

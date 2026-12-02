@@ -163,7 +163,7 @@ Function WriteFacts(Actor akNpc, string asPath, bool abParty, float afNow, bool 
 	SelfFacts(akNpc, asPath, abParty, afNow, today, abSurvivalOn)
 	PlayerFacts(akNpc, asPath, afNow, today, player, abPlayerVampire)
 	float wolf = StorageUtil.GetFloatValue(PlayerRef, KEY_WOLF, -1.0)
-	If abParty && wolf >= 0.0 && afNow - wolf <= 1.0
+	If abParty && wolf >= 0.0 && afNow - wolf <= 1.0 && SeenOn()
 		MLWS_Util.SetFact(asPath, "fact_surv_wolf", wolf as int, (wolf as int) + 1, 2, player + " changed into a werewolf")
 	Else
 		MLWS_Util.ClearFact(asPath, "fact_surv_wolf")
@@ -213,9 +213,10 @@ Function PlayerFacts(Actor akNpc, string asPath, float afNow, int aiToday, strin
 	float cured = StorageUtil.GetFloatValue(PlayerRef, KEY_CURED, -1.0)
 	float sawAt = StorageUtil.GetFloatValue(akNpc, KEY_SAW_AT, -1.0)
 	float lordAt = StorageUtil.GetFloatValue(akNpc, KEY_SAW_LORD, -1.0)
-	bool sawFeed = stage > 0 && unique && sawAt >= 0.0 && sawAt >= cured
-	bool sawOld = unique && sawAt >= 0.0 && sawAt < cured
-	bool sawLord = stage > 0 && unique && lordAt >= 0.0 && lordAt >= cured
+	bool seen = SeenOn()
+	bool sawFeed = seen && stage > 0 && unique && sawAt >= 0.0 && sawAt >= cured
+	bool sawOld = seen && unique && sawAt >= 0.0 && sawAt < cured
+	bool sawLord = seen && stage > 0 && unique && lordAt >= 0.0 && lordAt >= cured
 	bool witness = sawFeed || sawLord
 	bool knows = isClose || witness
 
@@ -261,11 +262,17 @@ Function PlayerFacts(Actor akNpc, string asPath, float afNow, int aiToday, strin
 		MLWS_Util.ClearFact(asPath, "fact_surv_v_sun")
 	EndIf
 
-	If stage >= MLWS_Util.SettingInt("visible_stage", 4) && !Masked() && !MLWS_Util.FaceHidden(PlayerRef)
+	If seen && stage >= MLWS_Util.SettingInt("visible_stage", 4) && !Masked() && !MLWS_Util.FaceHidden(PlayerRef)
 		MLWS_Util.SetNowFact(asPath, "fact_surv_v_signs", aiToday, 3, asPlayer + " has burning eyes, sunken skin and fangs.")
 	Else
 		MLWS_Util.ClearFact(asPath, "fact_surv_v_signs")
 	EndIf
+EndFunction
+
+; Annoyances, "Gossip and reputation" off (vampire_seen): witnesses of a feeding or a change, the party after a
+; werewolf change and anyone seeing late-stage signs are not told; close companions still know.
+bool Function SeenOn()
+	Return MLWS_Util.SettingInt("vampire_seen", 1) != 0
 EndFunction
 
 ; asVictim is "you" when the NPC was the one bitten; abOld when it happened before the player's last cure.

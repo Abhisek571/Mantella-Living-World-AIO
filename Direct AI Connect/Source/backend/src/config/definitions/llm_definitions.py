@@ -45,7 +45,7 @@ class LLMDefinitions:
 
             If you are using an API (OpenAI, OpenRouter, etc) ensure you have the correct secret key set in `GPT_SECRET_KEY.txt` for the respective service you are using.
             For Anthropic (Official), put your Anthropic API key in `ANTHROPIC_SECRET_KEY.txt` next to `GPT_SECRET_KEY.txt`.
-            For Player2, put your Player2 API key in `PLAYER2_SECRET_KEY.txt` next to `GPT_SECRET_KEY.txt`.
+            For Player2, keep the Player2 App open and logged in. No key or key file is needed.
             Anthropic (Native, cached) uses the same key and Anthropic's own API, which supports prompt caching: repeated parts of the prompt cost about a tenth after the first reply."""
         return ConfigValueSelection("llm_api","LLM Service",description, "OpenRouter", ["OpenRouter", "Anthropic (Native, cached)", "Anthropic (Official)", "Player2", "OpenAI", "NanoGPT", "KoboldCpp", "textgenwebui"], allows_free_edit=True)
 

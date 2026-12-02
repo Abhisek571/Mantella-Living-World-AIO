@@ -1,0 +1,36 @@
+FormKey: 000800:Mantella Living World - Touch.esp
+EditorID: MLWT_QuestTouch
+VirtualMachineAdapter:
+  Scripts:
+  - Name: MLWT_Touch
+    Properties:
+    - MutagenObjectType: ScriptObjectProperty
+      Name: PlayerRef
+      Object: 000014:Skyrim.esm
+    - MutagenObjectType: ScriptObjectProperty
+      Name: PartnerSees
+      Object: 000801:Mantella Living World - Touch.esp
+  - Name: MLWT_Consent
+    Properties:
+    - MutagenObjectType: ScriptObjectProperty
+      Name: PlayerRef
+      Object: 000014:Skyrim.esm
+  FileName: ''
+  Aliases:
+  - Property:
+      Name: ''
+      Object: 000800:Mantella Living World - Touch.esp
+      Alias: 0
+    Scripts:
+    - Name: MLWT_PlayerAlias
+Name:
+  TargetLanguage: English
+  Value: Mantella Living World - Touch
+Flags:
+- StartGameEnabled
+NextAliasID: 1
+Aliases:
+- Name: PlayerAlias
+  Flags: []
+  ForcedReference: 000014:Skyrim.esm
+  VoiceTypes: Null

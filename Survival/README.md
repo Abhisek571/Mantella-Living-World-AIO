@@ -11,15 +11,18 @@ Everything is written as short facts into the NPC's file when they join a talk, 
 | Wounded, drunk, diseased | Anyone | Below half health, three drinks in two hours, the real disease names (vampirism's disease is never named, nor those in `disease_ignore`, such as Better Vampires' Victim Damage). Also the NPC's own |
 | Not my weather | Party | Snow outdoors for a party member whose people come from a warm land (vampire versions of those races too) |
 | Food | Party | Your last food (2 days, raw flagged), the food you eat most often, a party member's own (drinks are not food), a meal shared within an hour (told for 2 days), a party member who has not eaten in days, few food items left in your pack |
-| Beds | Party | Where you slept decides, party members nearby share the night: last bed (1 day or the next sleep), best bed with you by kind, hours and place (a bedroll or better), days without a real bed, a party member who has not slept or slept only a few hours |
+| Beds | Party | Where you slept decides, party members nearby share the night: last bed (1 day or the next sleep), best bed with you by kind, hours and place (a bedroll or better), days without a real bed, a party member who has not slept or slept only a few hours. A night cut short says so ("cut short by an attack" when you wake to a fight) |
+| The night | See note | For 2 days: party members who stayed on their feet while you slept outdoors without a real bed kept watch (`night_watch`); the owner of a bed you used, when near, knows (a lover that you stayed the night, anyone else that you took it without asking); the innkeeper knows of your first few nights at the inn (`innkeeper_nights`) and of any night you drank heavily there. After a heavy night of drinking the party knows where, for the morning; those who drank too, that you drank together |
+| Sleep in Bed SKSE | See note | Only with [Sleep in Bed SKSE](https://www.nexusmods.com/skyrimspecialedition/mods/189803): a spouse or party member asleep in a bed near yours remembers sleeping beside you, or near you in another bed (2 days; a spouse at home too). One still lying in your bed when you wake may say a line, once a night (`woke_together`). While you lie in bed, or for two hours after getting up (`dressed_for_bed_hours`), anyone sees that you are not in armour because of bed |
 | Vampires | See note | An NPC vampire knows they are one (Harkon, Valerica and Serana as pure-bloods, more names in the settings file), feels daylight unless pure-blood, and a party vampire says how long since they fed (a feeding through Vampire Feed Proxy or a blood potion resets it). Your vampirism: signs on your face only at the last stage (not under Better Vampires' Mortal's Mask or a hood or helmet); close party members know you are one, and so do awake NPCs who saw you feed and had spotted you, an awake victim, and anyone who saw you turn into a Vampire Lord. They know when and on whom you last fed (bottled blood counts, with no victim), your blood hunger and sun weakness. After a cure the last feeding is forgotten, and earlier witnesses only remember that you were a vampire |
 | Werewolf | Party | You changed into a werewolf in the last day |
 | Critical warning | | Once when a need reaches its worst stage, a party member near you says so (3 game days between warnings, the Hub's pacing applies) |
 | ShareFood | Party members | Refused for anyone not travelling with you. One real food item moves between you and the NPC, and whoever got it eats it. Blood for a vampire |
 | ShareFood, player_eats (was EatThis) | Party members | Refused for anyone not travelling with you, and when Survival Mode says you are not hungry. You eat what the NPC offers (or from your pack). With Survival Mode Improved, hunger comes down through its API |
+| OfferFood | NPCs outside the party | Offered only while anyone can see you are hungry (and never to a vampire player): the NPC hands you one food item of their own and you eat it at once (no Yes/No box). Setting `offer_food` (0 = off) |
 | WarmYou | NPCs with a fire spell | A show of flames and Survival Mode Improved's cold comes down. Refused without it |
 
-After ShareFood or WarmYou the NPC's facts are written again, so the talk sees the change at once.
+After ShareFood, OfferFood or WarmYou the NPC's facts are written again, so the talk sees the change at once.
 
 Close means a relationship rank of 4 (lover or spouse, `close_rank`), because following someone already gives rank 3. Living World Relationships and Arousal can also mark an NPC close, but only while they are installed; without them only a spouse or lover counts.
 
@@ -32,9 +35,10 @@ Requires:
 
 Optional:
 - Survival Mode (Creation Club) for hunger, and [Survival Mode Improved - SKSE](https://www.nexusmods.com/skyrimspecialedition/mods/78244) for cold, tiredness, the hunger of ShareFood's player_eats and WarmYou. Neither is a master.
+- [Sleep in Bed SKSE](https://www.nexusmods.com/skyrimspecialedition/mods/189803) for sleeping beside, the line on waking and the bedtime reason. Without it those do nothing.
 - [Better Vampires](https://www.nexusmods.com/skyrimspecialedition/mods/1925) (its Mortal's Mask hides the signs)
 
-Settings: `SKSE/Plugins/StorageUtilData/MantellaLivingWorld/survival_settings.json` (pure-blood names, thresholds, facts per NPC, the warning on or off).
+Settings: `SKSE/Plugins/StorageUtilData/MantellaLivingWorld/survival_settings.json` (pure-blood names, thresholds, facts per NPC, the warning on or off, night watch, the line on waking, innkeeper nights).
 
 Build: `py -3 tools/make_records.py` writes the plugin YAML, action files and settings; `plugin/build.ps1` builds the SKSE plugin; then the Hub's `tools/build.py --only survival`. Offline checks: `py -3 tools/test_offline.py`. Live tests: `test/run-tests.sh` over DevBench.
 

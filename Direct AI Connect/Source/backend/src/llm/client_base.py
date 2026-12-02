@@ -51,6 +51,28 @@ def only_offered(tool_calls: list, tools: list | None) -> list:
     return kept
 
 
+PLAYER2_STATUS_PROBLEMS = {
+    401: "you are not logged in to the Player2 App. Open the app and log in (no key or key file is needed)",
+    402: "your Player2 account is out of joules",
+    429: "too many requests; wait a moment",
+}
+
+
+def player2_problem(error: Exception) -> str | None:
+    """A plain explanation of a failed Player2 request, or None when there is nothing Player2-specific to say."""
+    if isinstance(error, APIConnectionError):
+        return "could not reach the Player2 App. Start it and log in, then try again"
+    return PLAYER2_STATUS_PROBLEMS.get(getattr(error, 'status_code', None))
+
+
+def player2_messages(messages: list) -> list:
+    """Messages Player2 accepts: it refuses (422) a message whose content is null or missing, which Mantella sends
+    for the assistant turn that only called an action. That turn stays in the history, so every later reply of the
+    conversation failed. Such a message gets empty text instead; the rest are passed on as they are."""
+    return [dict(message, content='') if isinstance(message, dict) and message.get('content') is None else message
+            for message in messages]
+
+
 GROUP_MIN_TOKENS = 250
 
 
@@ -182,6 +204,11 @@ class ClientBase(AIClient):
         referer = "https://art-from-the-machine.github.io/Mantella/"
         xtitle = "Mantella"
         self._header: dict[str, str] = {"HTTP-Referer": referer, "X-Title": xtitle}
+        self._is_player2: bool = utils.is_player2_endpoint(self._base_url)
+        if self._is_player2:
+            self._header["player2-game-key"] = utils.PLAYER2_GAME_KEY
+            if utils.player2_port() is None:
+                logger.warning(f"Player2: the Player2 App does not seem to be running ({utils.player2_port_file()} is missing). Start it and log in; trying {self._base_url}")
         self._claude_cache = ClaudeCacheConnector()
         self._caching_enabled: bool = prompt_caching_enabled
         self._token_limit: int = self.__get_token_limit(self._model_name, custom_token_count, self._is_local)
@@ -333,7 +360,9 @@ class ClientBase(AIClient):
                 openai_messages = [messages.get_openai_message()]
             else:
                 openai_messages = messages.get_openai_messages()
-            
+            if self._is_player2:
+                openai_messages = player2_messages(openai_messages)
+
             if self._request_params:
                 request_params = self._request_params
             else:
@@ -355,6 +384,12 @@ class ClientBase(AIClient):
             except RateLimitError:
                 logger.warning('Could not connect to LLM API, retrying in 5 seconds...')
                 time.sleep(5)
+            except Exception as e:
+                problem = player2_problem(e) if self._is_player2 else None
+                if not problem:
+                    raise
+                logger.error(f"Player2: {problem}")
+                raise RuntimeError(f"Player2: {problem}") from e
             finally:
                 sync_client.close()
 
@@ -543,7 +578,10 @@ class ClientBase(AIClient):
                         raise failure
                 except Exception as e:
                     utils.play_error_sound()
-                    if isinstance(e, APIConnectionError):
+                    problem = player2_problem(e) if self._is_player2 else None
+                    if problem:
+                        logger.error(f"Player2: {problem}")
+                    elif isinstance(e, APIConnectionError):
                         if e.code in [401, 'invalid_api_key']: # incorrect API key
                             if self._base_url == 'https://api.openai.com/v1':
                                 service_connection_attempt = 'OpenRouter' # check if player means to connect to OpenRouter
@@ -653,7 +691,7 @@ class ClientBase(AIClient):
         if tools:
             request_params["tools"] = tools
 
-        openai_messages = base_messages
+        openai_messages = player2_messages(base_messages) if self._is_player2 else base_messages
         if extra_texts and not self._is_native:
             openai_messages = self._with_extra_text(openai_messages, extra_texts)
         if not self._is_native and extensions.has('system_parts'):
@@ -855,7 +893,7 @@ class ClientBase(AIClient):
         '''Removes request parameters that the Anthropic endpoint rejects or that only apply to OpenRouter.
         Current Claude models return a 400 for non-default sampling values, so temperature / top_p / top_k are dropped.
         Player2 keeps its sampling values and only loses the OpenRouter setting.'''
-        is_player2 = base_url == utils.PLAYER2_ENDPOINT
+        is_player2 = utils.is_player2_endpoint(base_url)
         if not (utils.is_anthropic_endpoint(base_url) or is_player2) or not llm_params:
             return llm_params
         params = dict(llm_params)
@@ -928,10 +966,9 @@ class ClientBase(AIClient):
             except (FileNotFoundError, PermissionError, ValueError):  # ValueError covers bad JSON and text
                 pass
 
-        # Anthropic and Player2 have their own key files and never fall back to GPT_SECRET_KEY.txt (that key belongs to another service)
+        # Anthropic has its own key file and never falls back to GPT_SECRET_KEY.txt (that key belongs to another service)
         is_anthropic = utils.is_anthropic_endpoint(target_service)
-        is_player2 = target_service == utils.PLAYER2_ENDPOINT
-        key_file_name = 'ANTHROPIC_SECRET_KEY.txt' if is_anthropic else 'PLAYER2_SECRET_KEY.txt' if is_player2 else 'GPT_SECRET_KEY.txt'
+        key_file_name = 'ANTHROPIC_SECRET_KEY.txt' if is_anthropic else 'GPT_SECRET_KEY.txt'
 
         if not api_key:
             for folder in [mod_parent_folder, Path('.')]:
@@ -948,11 +985,6 @@ class ClientBase(AIClient):
                     utils.play_error_sound()
                     logger.critical(f'''No secret key found for service '{service}' in ANTHROPIC_SECRET_KEY.txt.
 Please create an API key in the Claude Console (https://platform.claude.com/settings/keys) and paste it in ANTHROPIC_SECRET_KEY.txt, in the same folder as GPT_SECRET_KEY.txt.''')
-                    time.sleep(3)
-                elif show_error and is_player2:
-                    utils.play_error_sound()
-                    logger.critical(f'''No secret key found for service '{service}' in PLAYER2_SECRET_KEY.txt.
-Please paste your Player2 API key in PLAYER2_SECRET_KEY.txt, in the same folder as GPT_SECRET_KEY.txt.''')
                     time.sleep(3)
                 elif show_error:
                     utils.play_error_sound()
@@ -1154,7 +1186,7 @@ For more information, see here: https://art-from-the-machine.github.io/Mantella/
     def get_model_list(service: str, default_model: str = "google/gemma-4-26b-a4b-it:free", is_vision: bool = False, is_tool_calling: bool = False, show_key_error: bool = False) -> LLMModelList:
         if utils.is_anthropic_endpoint(ClientBase._get_endpoint(service)):
             return ClientBase._get_anthropic_model_list(is_vision, show_key_error)
-        if ClientBase._get_endpoint(service) == utils.PLAYER2_ENDPOINT:
+        if utils.is_player2_endpoint(ClientBase._get_endpoint(service)):
             # Player2 has no model list and picks the model itself
             return LLMModelList([("Chosen by Player2", "default")], "default", allows_manual_model_input=False)
         if service not in ['OpenAI', 'OpenRouter', 'NanoGPT']:

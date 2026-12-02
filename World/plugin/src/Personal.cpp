@@ -969,6 +969,23 @@ namespace MLWW::Personal
 		// Gold in the merchant's vendor chest now; -1 when they have none.
 		std::int32_t ChestGoldOf(RE::StaticFunctionTag*, RE::Actor* a_merchant) { return ChestGold(a_merchant); }
 
+		// The merchant container of a faction the NPC is a member of, wherever they stand; null when none. Asked the other
+		// way round (which factions have a container, then is the NPC in it): SKSE's Actor.GetFactions reads the NPC's own
+		// list and can hand a dead pointer to the script engine, which crashes the game (3 crash logs).
+		RE::TESObjectREFR* MerchantChestOf(RE::StaticFunctionTag*, RE::Actor* a_merchant)
+		{
+			auto* data = RE::TESDataHandler::GetSingleton();
+			if (!a_merchant || !data) {
+				return nullptr;
+			}
+			for (auto* faction : data->GetFormArray<RE::TESFaction>()) {
+				if (faction && faction->vendorData.merchantContainer && a_merchant->IsInFaction(faction)) {
+					return faction->vendorData.merchantContainer;
+				}
+			}
+			return nullptr;
+		}
+
 		RE::BSFixedString WornStolenFrom(RE::StaticFunctionTag*, RE::Actor* a_npc)
 		{
 			auto* player = Player();
@@ -1131,6 +1148,7 @@ namespace MLWW::Personal
 		a_vm->RegisterFunction("WornStolenFrom", "MLWW_Native", WornStolenFrom);
 		a_vm->RegisterFunction("Party", "MLWW_Native", Party);
 		a_vm->RegisterFunction("ChestGold", "MLWW_Native", ChestGoldOf);
+		a_vm->RegisterFunction("MerchantChest", "MLWW_Native", MerchantChestOf);
 		a_vm->RegisterFunction("ReadQuests", "MLWW_Native", ReadQuests);
 		a_vm->RegisterFunction("ReadChangedQuests", "MLWW_Native", ReadChangedQuests);
 		a_vm->RegisterFunction("QuestStagesJson", "MLWW_Native", QuestStagesJson);

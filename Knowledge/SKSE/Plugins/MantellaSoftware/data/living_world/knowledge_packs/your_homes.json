@@ -1,0 +1,56 @@
+{
+ "format": 1,
+ "id": "your_homes",
+ "name": "Your homes",
+ "source": "Mantella Living World - Knowledge",
+ "description": "Townsfolk know which house in their town the player has bought. Each fact holds only once the player owns that house.",
+ "enabled": true,
+ "groups": {},
+ "entries": [
+  {
+   "id": "breezehome",
+   "text": "{player} bought Breezehome in Whiterun's Plains District.",
+   "mode": "always",
+   "conditions": "location: Whiterun and owned: Skyrim.esm|0x0165A8",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "proudspire_manor",
+   "text": "{player} bought Proudspire Manor in Solitude.",
+   "mode": "always",
+   "conditions": "location: Solitude and owned: Skyrim.esm|0x016A06",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "honeyside",
+   "text": "{player} bought Honeyside in Riften.",
+   "mode": "always",
+   "conditions": "location: Riften and owned: Skyrim.esm|0x016BDD",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "vlindrel_hall",
+   "text": "{player} bought Vlindrel Hall in Markarth.",
+   "mode": "always",
+   "conditions": "location: Markarth and owned: Skyrim.esm|0x016DFA",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "hjerim",
+   "text": "{player} bought Hjerim in Windhelm.",
+   "mode": "always",
+   "conditions": "location: Windhelm and owned: Skyrim.esm|0x016778",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  }
+ ]
+}

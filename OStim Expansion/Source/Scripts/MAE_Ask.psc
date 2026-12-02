@@ -24,6 +24,10 @@ float Property SKIP_BLACK_SECONDS = 2.0 AutoReadOnly
 float Property ASK_TIMEOUT = 120.0 AutoReadOnly
 ; The longest reason a decline shows (HUD line and event line).
 int Property REASON_MAX = 120 AutoReadOnly
+; SexWithPlayer's "place": the OStim furniture types she may pick, and how far from the player one may be (game units,
+; about 21 m). A bed or chair someone else owns is never picked (no crime); "here" or nothing starts where they stand.
+string Property PLACE_TYPES = "bed,chair" AutoReadOnly
+float Property PLACE_RADIUS = 1500.0 AutoReadOnly
 
 bool asking = false
 float askedAt = 0.0
@@ -44,7 +48,7 @@ Event OnSexAdvanced(Form akSpeaker, Form akConversation, int aiArguments)
 	EndIf
 	Actor[] npcs = Resolve(akSpeaker, akConversation, aiArguments, 1)
 	If npcs.Length == 1
-		Request(npcs)
+		Request(npcs, false, false, Positions.Trim(SKSE_HTTP.getString(aiArguments, "place", "")))
 	Else
 		NothingStarts("NOBODY|no one named is intimate with the player", "only someone intimate with the player can agree to that.")
 	EndIf
@@ -220,7 +224,7 @@ EndFunction
 ; abAfterAffection: the request came during an affection scene, which has ended (MAE_Affection.Grow).
 ; One request at a time from its first check to the start: two at once could both start a scene.
 ; abNamePeople: some of the people named were left out, so a start says who takes part.
-Function Request(Actor[] akNpcs, bool abAfterAffection = false, bool abNamePeople = false)
+Function Request(Actor[] akNpcs, bool abAfterAffection = false, bool abNamePeople = false, string asPlace = "")
 	float now = Utility.GetCurrentRealTime()
 	If asking && now >= askedAt && now - askedAt < ASK_TIMEOUT
 		NothingStarts("BUSY|another request is being answered", "the player is still answering another request.")
@@ -228,7 +232,7 @@ Function Request(Actor[] akNpcs, bool abAfterAffection = false, bool abNamePeopl
 	EndIf
 	asking = true
 	askedAt = now
-	RequestScene(akNpcs, abAfterAffection, abNamePeople)
+	RequestScene(akNpcs, abAfterAffection, abNamePeople, asPlace)
 	If askedAt == now
 		asking = false
 	EndIf
@@ -240,7 +244,7 @@ bool Function Asking()
 	Return asking && now >= askedAt && now - askedAt < ASK_TIMEOUT
 EndFunction
 
-Function RequestScene(Actor[] akNpcs, bool abAfterAffection, bool abNamePeople = false)
+Function RequestScene(Actor[] akNpcs, bool abAfterAffection, bool abNamePeople = false, string asPlace = "")
 	MAE_Affection affection = Game.GetFormFromFile(0x000826, "Mantella Living World - OStim Expansion.esp") as MAE_Affection
 	If OActor.IsInOStim(PlayerRef) || (affection && affection.Busy())
 		; During an affection scene with her (or while it is starting) the request goes on once that scene has ended.
@@ -309,7 +313,7 @@ Function RequestScene(Actor[] akNpcs, bool abAfterAffection, bool abNamePeople =
 			Positions.AddMantellaEvent("Nothing starts: this is no moment for it.")
 			Return
 		EndIf
-		If OThread.QuickStart(actors) < 0
+		If StartAt(actors, akNpcs, asPlace) < 0
 			MAE_Text.LogStartFailure(actors, "ASK|", MAE_TestMode.GetValueInt() == 1)
 			Positions.AddMantellaEvent("The scene could not start, so " + Names(akNpcs) + " and the player carry on as they were.")
 			Return
@@ -326,6 +330,70 @@ Function RequestScene(Actor[] akNpcs, bool abAfterAffection, bool abNamePeople =
 	Else
 		Positions.AddMantellaEvent(Names(akNpcs) + " wanted to start having sex with the player, but the player said no for now.")
 	EndIf
+EndFunction
+
+; Starts the scene on the free bed or chair she picked when there is one she may use, else where they stand (also when
+; OStim has no scene for that furniture), and tells the talk when her pick was not there. The thread id, or -1.
+; With the MCM toggle "Partner picks the place" off her pick is ignored and the scene starts where they stand.
+int Function StartAt(Actor[] akActors, Actor[] akNpcs, string asPlace)
+	If !PartnerPicksPlace()
+		asPlace = ""
+	EndIf
+	ObjectReference spot = PlaceFurniture(akNpcs, asPlace)
+	int thread = -1
+	If spot
+		thread = OThread.QuickStart(akActors, "", spot)
+		Log("PLACE|" + asPlace + "|furniture|" + thread)
+	EndIf
+	If thread < 0
+		thread = OThread.QuickStart(akActors)
+		If thread >= 0 && PapyrusUtil.StringSplit(PLACE_TYPES, ",").Find(asPlace) >= 0
+			Positions.AddMantellaEvent("There is no free " + asPlace + " close by that they may use, so it starts right where they are.")
+		EndIf
+	EndIf
+	Return thread
+EndFunction
+
+; The MCM toggle MAE_PartnerPlace; on when the setting can't be read.
+bool Function PartnerPicksPlace()
+	GlobalVariable setting = Game.GetFormFromFile(0x000815, "Mantella Living World - OStim Expansion.esp") as GlobalVariable
+	Return !setting || setting.GetValueInt() == 1
+EndFunction
+
+; The nearest free furniture of the picked type that nobody else owns, or None ("here", nothing, or an unknown word).
+ObjectReference Function PlaceFurniture(Actor[] akNpcs, string asPlace)
+	If PapyrusUtil.StringSplit(PLACE_TYPES, ",").Find(asPlace) < 0
+		Return None
+	EndIf
+	ObjectReference spot = OFurniture.FindFurnitureOfType(asPlace, PlayerRef, PLACE_RADIUS)
+	If !spot || !MayUse(spot, akNpcs)
+		Log("PLACE|" + asPlace + "|none free that they may use")
+		Return None
+	EndIf
+	Return spot
+EndFunction
+
+; Owned by nobody, the player, one of the NPCs, or a household (faction) the player or one of them belongs to.
+bool Function MayUse(ObjectReference akFurniture, Actor[] akNpcs)
+	ActorBase owner = akFurniture.GetActorOwner()
+	Faction household = akFurniture.GetFactionOwner()
+	If !owner && !household
+		Return true
+	ElseIf owner
+		If owner == PlayerRef.GetActorBase()
+			Return true
+		EndIf
+	ElseIf PlayerRef.IsInFaction(household)
+		Return true
+	EndIf
+	int i = 0
+	While i < akNpcs.Length
+		If (owner && akNpcs[i].GetActorBase() == owner) || (!owner && akNpcs[i].IsInFaction(household))
+			Return true
+		EndIf
+		i += 1
+	EndWhile
+	Return false
 EndFunction
 
 ; MAE_Affection: the affection scene with akNpc has ended and the restart gap is over.
@@ -383,9 +451,33 @@ Function Skip(Actor[] akNpcs)
 	If here && here.GetName() != ""
 		line += " in " + here.GetName()
 	EndIf
+	line += "." + AfterSkip(akNpcs)
 	; with a turn of its own, as a real scene's end line (MAE_Live.SendEndLine; live tests 18 and 19: it went out only
 	; with the player's next line); a mod event, so this request is not held while that turn waits
-	SendModEvent("MAE_SceneEndLine", line + ".")
+	SendModEvent("MAE_SceneEndLine", line)
+EndFunction
+
+; A skipped scene counts as a time together (apart from real ones) and opens the minutes after it, as a real scene's
+; end does (MAE_Live.AfterScene). Returns the aftercare line for one partner, else "".
+string Function AfterSkip(Actor[] akNpcs)
+	MAE_Affection affection = Game.GetFormFromFile(0x000826, "Mantella Living World - OStim Expansion.esp") as MAE_Affection
+	int i = 0
+	While i < akNpcs.Length
+		MAE_Together.Count(akNpcs[i], true)
+		MAE_Aftercare.Open(akNpcs[i])
+		If affection
+			affection.Refresh(akNpcs[i])
+		EndIf
+		i += 1
+	EndWhile
+	MAE_Live live = Game.GetFormFromFile(0x000820, "Mantella Living World - OStim Expansion.esp") as MAE_Live
+	If live
+		live.WatchAftercare()
+	EndIf
+	If akNpcs.Length != 1 || !affection
+		Return ""
+	EndIf
+	Return affection.AftercareLine(akNpcs[0])
 EndFunction
 
 ; What OSL Aroused does for an OStim climax.

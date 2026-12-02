@@ -40,21 +40,23 @@ MAX_SEARCH_ROWS = 600  # rows one search looks at: the newest, then the most imp
 SEARCH_IMPORTANT = 150  # of those, this many are the most important older ones
 MAX_EMBED_AT_SEARCH = 64  # rows a search may embed on the spot; more and it uses words this time
 BACKFILL = 32  # rows without numbers embedded per save (the model was not ready when they were added)
+PLACE_BOOST = 0.15  # a memory made where the talk now is ranks this much higher; small, so place never beats meaning
 
 SOURCES = ('seen', 'told', 'rumour', 'own')  # how they know it: were there, were told (told_by), heard it, thought it
 SCHEMA = """CREATE TABLE IF NOT EXISTS memories (
     id TEXT PRIMARY KEY, day INTEGER, hour INTEGER, text TEXT, witnesses TEXT, importance REAL, emotion TEXT, type TEXT,
     tags TEXT, promises TEXT, shared TEXT, radiant INTEGER, hidden TEXT, recalled_day INTEGER DEFAULT -1, added REAL,
     embedding BLOB, model TEXT, source TEXT DEFAULT 'seen', told_by TEXT, talk TEXT, seq INTEGER, branch TEXT, arc TEXT,
-    command TEXT, spell TEXT)"""
+    command TEXT, spell TEXT, place TEXT)"""
 ARC_SCHEMA = """CREATE TABLE IF NOT EXISTS arcs (
     id TEXT PRIMARY KEY, label TEXT, summary TEXT, day INTEGER DEFAULT -1, made REAL, by_hand INTEGER DEFAULT 0)"""
 # columns added after the first release: (name, type as ALTER TABLE adds it); existing rows get the default
 ADDED_COLUMNS = (('source', "TEXT DEFAULT 'seen'"), ('told_by', 'TEXT'), ('talk', 'TEXT'), ('seq', 'INTEGER'),
-                 ('branch', 'TEXT'), ('arc', 'TEXT'), ('command', 'TEXT'), ('spell', 'TEXT'))
+                 ('branch', 'TEXT'), ('arc', 'TEXT'), ('command', 'TEXT'), ('spell', 'TEXT'), ('place', 'TEXT'))
 COLUMNS = ('id', 'day', 'hour', 'text', 'witnesses', 'importance', 'emotion', 'type', 'tags', 'promises', 'shared',
            'radiant', 'hidden', 'recalled_day', 'added', 'embedding', 'model', 'source', 'told_by', 'talk', 'seq', 'branch',
-           'arc', 'command', 'spell')  # command: the absolute command in force when it was made; spell: its release mark
+           'arc', 'command', 'spell', 'place')  # command: the absolute command in force when it was made; spell: its release mark;
+# place: the location of the talk that made it (recall gives a memory of the place the talk is in a small boost)
 # A memory saved as the summary model's raw JSON reply ('{"memory": "...", "feelings": ...'): live test 12, a reply cut
 # off before its end could not be read as JSON and was kept whole. Shown and used as its memory text.
 _WRAPPED = re.compile(r'^\s*(?:```(?:json)?\s*)?\{\s*"memory"\s*:\s*"((?:[^"\\]|\\.)*)"', re.S)
@@ -215,11 +217,12 @@ def _warn_once(kind: str, text: str) -> None:
 
 
 def rank(query: str, rows: list[dict], today: int | None, open_promises=(), engine=None, limit: int = 4,
-         hiding: bool = False) -> list[tuple[float, dict]]:
+         hiding: bool = False, here: str = '') -> list[tuple[float, dict]]:
     """(score, row), best first: how close in meaning to the query (or shared words, without the model) times how
     strongly it is still remembered. A faded memory that fits the query well can still come back, as for a person
     reminded of it; one on another subject never does. hiding: for hiding memories, where a wrong pick takes away a
-    memory the player never meant: by meaning only a close fit (MIN_HIDE_MEANING) near the best one (HIDE_MARGIN)."""
+    memory the player never meant: by meaning only a close fit (MIN_HIDE_MEANING) near the best one (HIDE_MARGIN).
+    here: the location of the coming talk; a fitting row made there gets PLACE_BOOST and here=True."""
     if not rows or not str(query).strip():
         return []
     open_set = {_norm(p) for p in open_promises}
@@ -247,6 +250,8 @@ def rank(query: str, rows: list[dict], today: int | None, open_promises=(), engi
         kept = retention(importance_of(row), age(row.get('day', -1), today, row.get('recalled_day', -1)), promise_open)
         score = sim * (0.35 + 0.65 * kept)
         if score >= (threshold if hiding else threshold / 2):  # a faded memory needs a closer fit to come back
+            if not hiding and same_place(row.get('place'), here):  # only one that already fits: place never brings one back alone
+                score, row = score * (1 + PLACE_BOOST), dict(row, here=True)
             out.append((score, row))
     out.sort(key=lambda pair: -pair[0])
     return out[:max(0, limit)]
@@ -398,7 +403,8 @@ class Archive:
                     _text(e['talk'])[:64] if isinstance(e.get('talk'), str) and e['talk'] else None,
                     _seq(e.get('seq')), 'other' if e.get('timeline') == 'other' else None, None,
                     _text(e['command'])[:40] if isinstance(e.get('command'), str) and e['command'] else None,
-                    _text(e['spell'])[:80] if isinstance(e.get('spell'), str) and e['spell'] else None))
+                    _text(e['spell'])[:80] if isinstance(e.get('spell'), str) and e['spell'] else None,
+                    _text(e['place'])[:120] if isinstance(e.get('place'), str) and e['place'] else None))
         self._after_add([(i, e, vectors[n] if vectors else None) for n, (i, e, _) in enumerate(unique)])
         return len(unique)
 
@@ -534,6 +540,12 @@ def _migrate(db) -> None:
                     raise
     db.execute(ARC_SCHEMA)
     db.commit()
+
+
+def same_place(place, here) -> bool:
+    """True when both name the same location (case and spacing aside); never for an empty one."""
+    norm = lambda value: ' '.join(str(value or '').split()).lower()
+    return bool(norm(place)) and norm(place) == norm(here)
 
 
 def source_of(entry: dict) -> str:

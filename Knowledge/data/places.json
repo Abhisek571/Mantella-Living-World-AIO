@@ -14,7 +14,8 @@
 },
 "Abandoned House (Markarth)": {
 "hold": "The Reach",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Markarth"
 },
 "Abandoned Prison": {
 "hold": "Eastmarch",
@@ -38,7 +39,8 @@
 },
 "Aerin's House": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Aetherium Forge": {
 "hold": "The Rift",
@@ -138,7 +140,8 @@
 },
 "Arch-Mage's Quarters": {
 "hold": "Winterhold",
-"kind": "house"
+"kind": "house",
+"town": "Winterhold"
 },
 "Arcwind Point": {
 "hold": "The Rift",
@@ -146,11 +149,13 @@
 },
 "Aretino Residence": {
 "hold": "Eastmarch",
-"kind": "house"
+"kind": "house",
+"town": "Windhelm"
 },
 "Argonian Assemblage": {
 "hold": "Eastmarch",
-"kind": "house"
+"kind": "house",
+"town": "Windhelm"
 },
 "Arkngthamz": {
 "hold": "The Reach",
@@ -161,7 +166,8 @@
 },
 "Arnleif and Sons Trading Company": {
 "hold": "The Reach",
-"kind": "store"
+"kind": "store",
+"town": "Markarth"
 },
 "Ashfall's Tear": {
 "hold": "Solstheim",
@@ -255,7 +261,8 @@
 },
 "Beggar's Row": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Beitild's House": {
 "hold": "The Pale",
@@ -391,7 +398,8 @@
 },
 "Brina's House": {
 "hold": "The Pale",
-"kind": "house"
+"kind": "house",
+"town": "Dawnstar"
 },
 "Brinewater Grotto": {
 "hold": "Haafingar",
@@ -457,7 +465,8 @@
 },
 "Burguk's Longhouse": {
 "hold": "The Reach",
-"kind": "house"
+"kind": "house",
+"town": "Dushnikh Yal"
 },
 "Burning Caravan: Evergreen Grove": {
 "hold": "Falkreath Hold",
@@ -468,11 +477,13 @@
 },
 "Calcelmo's Laboratory": {
 "hold": "The Reach",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Markarth"
 },
 "Calcelmo's Tower": {
 "hold": "The Reach",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Markarth"
 },
 "Calixto's House of Curiosities": {
 "hold": "Eastmarch",
@@ -555,7 +566,8 @@
 },
 "Corpselight Farm": {
 "hold": "Falkreath Hold",
-"kind": "farm"
+"kind": "farm",
+"town": "Falkreath"
 },
 "Couldn't Be Bothered Cave": {
 "hold": "Haafingar",
@@ -563,7 +575,8 @@
 },
 "Cowflop Farm": {
 "hold": "Whiterun Hold",
-"kind": "farm"
+"kind": "farm",
+"town": "Rorikstead"
 },
 "Cowflop Farmhouse": {
 "hold": "Whiterun Hold",
@@ -733,7 +746,8 @@
 },
 "Deadwood Lumber Mill": {
 "hold": "Falkreath Hold",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Falkreath"
 },
 "Debate Hall": {
 "kind": "dungeon"
@@ -748,7 +762,8 @@
 },
 "Delphine's Secret Room": {
 "hold": "Whiterun Hold",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Riverwood"
 },
 "Dengeir's House": {
 "kind": "house",
@@ -836,11 +851,13 @@
 },
 "Dragonsreach": {
 "hold": "Whiterun Hold",
-"kind": "palace"
+"kind": "palace",
+"town": "Whiterun"
 },
 "Dragonsreach Dungeon": {
 "hold": "Whiterun Hold",
-"kind": "palace"
+"kind": "palace",
+"town": "Whiterun"
 },
 "Dragonsreach Jarl's Quarters": {
 "hold": "Whiterun Hold",
@@ -907,7 +924,8 @@
 "kind": "landmark"
 },
 "Dwemer Museum": {
-"kind": "landmark"
+"kind": "landmark",
+"town": "Markarth"
 },
 "Dwemer Ruins: Druadach": {
 "hold": "The Reach",
@@ -922,11 +940,13 @@
 "town": "Windhelm"
 },
 "East Empire Company Office": {
-"kind": "landmark"
+"kind": "landmark",
+"town": "Windhelm"
 },
 "East Empire Company Warehouse": {
 "hold": "Haafingar",
-"kind": "dock"
+"kind": "dock",
+"town": "Solitude"
 },
 "Eastmarch": {
 "hold": "Eastmarch",
@@ -972,7 +992,8 @@
 },
 "Endon's House": {
 "hold": "The Reach",
-"kind": "house"
+"kind": "house",
+"town": "Markarth"
 },
 "Enmon's House": {
 "hold": "The Reach",
@@ -1018,7 +1039,8 @@
 },
 "Falkreath Graveyard": {
 "hold": "Falkreath Hold",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Falkreath"
 },
 "Falkreath Hold": {
 "hold": "Falkreath Hold",
@@ -1030,7 +1052,8 @@
 },
 "Falkreath Jail": {
 "hold": "Falkreath Hold",
-"kind": "military"
+"kind": "military",
+"town": "Falkreath"
 },
 "Falkreath Stormcloak Camp": {
 "hold": "Falkreath Hold",
@@ -1247,7 +1270,8 @@
 },
 "Fruki's House": {
 "hold": "The Pale",
-"kind": "house"
+"kind": "house",
+"town": "Dawnstar"
 },
 "Gallows Rock": {
 "hold": "Eastmarch",
@@ -1354,11 +1378,13 @@
 },
 "Guard Barracks": {
 "hold": "Whiterun Hold",
-"kind": "military"
+"kind": "military",
+"town": "Whiterun"
 },
 "Guard Barracks (Gate)": {
 "hold": "Whiterun Hold",
-"kind": "military"
+"kind": "military",
+"town": "Whiterun"
 },
 "Guard Tower": {
 "hold": "The Reach",
@@ -1372,7 +1398,8 @@
 },
 "Guardhouse (Morthal)": {
 "hold": "Hjaalmarch",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Morthal"
 },
 "Guardian Stones": {
 "hold": "Falkreath Hold",
@@ -1403,7 +1430,8 @@
 },
 "Haelga's Bunkhouse": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Haemar's Shame": {
 "hold": "Falkreath Hold",
@@ -1427,11 +1455,13 @@
 },
 "Hall of Attainment": {
 "hold": "Winterhold",
-"kind": "guild"
+"kind": "guild",
+"town": "Winterhold"
 },
 "Hall of Countenance": {
 "hold": "Winterhold",
-"kind": "guild"
+"kind": "guild",
+"town": "Winterhold"
 },
 "Hall of Rumination": {
 "kind": "dungeon"
@@ -1454,7 +1484,8 @@
 },
 "Hall of the Dead (Riften)": {
 "hold": "The Rift",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Riften"
 },
 "Hall of the Dead (Solitude)": {
 "hold": "Haafingar",
@@ -1473,7 +1504,8 @@
 },
 "Hall of the Elements": {
 "hold": "Winterhold",
-"kind": "guild"
+"kind": "guild",
+"town": "Winterhold"
 },
 "Hall of the Vigilant": {
 "hold": "The Pale",
@@ -1610,11 +1642,13 @@
 },
 "Honorhall Orphanage": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Horgeir's House": {
 "hold": "Haafingar",
-"kind": "house"
+"kind": "house",
+"town": "Dragon Bridge"
 },
 "Horker Hunter's Camp": {
 "hold": "Winterhold",
@@ -1633,15 +1667,18 @@
 },
 "House Gray-Mane": {
 "hold": "Whiterun Hold",
-"kind": "house"
+"kind": "house",
+"town": "Whiterun"
 },
 "House of Clan Battle-Born": {
 "hold": "Whiterun Hold",
-"kind": "house"
+"kind": "house",
+"town": "Whiterun"
 },
 "House of Clan Cruel-Sea": {
 "hold": "Eastmarch",
-"kind": "house"
+"kind": "house",
+"town": "Windhelm"
 },
 "House of Clan Shatter-Shield": {
 "hold": "Eastmarch",
@@ -1654,7 +1691,8 @@
 },
 "Hroggar's House": {
 "hold": "Hjaalmarch",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Morthal"
 },
 "Hunter and Hunted": {
 "hold": "Whiterun Hold",
@@ -1730,7 +1768,8 @@
 },
 "Irgnir's House": {
 "hold": "The Pale",
-"kind": "house"
+"kind": "house",
+"town": "Dawnstar"
 },
 "Irkngthand": {
 "hold": "The Pale",
@@ -1925,7 +1964,8 @@
 },
 "Larak's Longhouse": {
 "hold": "The Reach",
-"kind": "house"
+"kind": "house",
+"town": "Mor Khazgur"
 },
 "Largashbur": {
 "hold": "The Rift",
@@ -1933,11 +1973,13 @@
 },
 "Largashbur Cellar": {
 "hold": "The Rift",
-"kind": "building"
+"kind": "building",
+"town": "Largashbur"
 },
 "Largashbur Longhouse": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Largashbur"
 },
 "Last Vigil": {
 "hold": "The Rift",
@@ -1954,11 +1996,13 @@
 },
 "Leigelf's House": {
 "hold": "The Pale",
-"kind": "house"
+"kind": "house",
+"town": "Dawnstar"
 },
 "Lemkil's Farm": {
 "hold": "Whiterun Hold",
-"kind": "farm"
+"kind": "farm",
+"town": "Rorikstead"
 },
 "Lemkil's Farmhouse": {
 "hold": "Whiterun Hold",
@@ -2027,7 +2071,8 @@
 },
 "Lylvieve Family's House": {
 "hold": "Haafingar",
-"kind": "farm"
+"kind": "farm",
+"town": "Dragon Bridge"
 },
 "Main Hall": {
 "kind": "landmark"
@@ -2054,7 +2099,8 @@
 },
 "Marise Aravel's House": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Markarth": {
 "hold": "The Reach",
@@ -2066,7 +2112,8 @@
 },
 "Markarth Lumber Mill and Forge": {
 "hold": "The Reach",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Markarth"
 },
 "Markarth Marketplace": {
 "hold": "The Reach",
@@ -2079,14 +2126,16 @@
 },
 "Markarth Wizard's Balcony": {
 "hold": "The Reach",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Markarth"
 },
 "Marker Storage Unit": {
 "kind": "landmark"
 },
 "Mauhulakh's Longhouse": {
 "hold": "Eastmarch",
-"kind": "house"
+"kind": "house",
+"town": "Narzulbur"
 },
 "Medresi's Camp: Angarvunde": {
 "hold": "The Rift",
@@ -2150,7 +2199,8 @@
 },
 "Mor Khazgur Cellar": {
 "hold": "The Reach",
-"kind": "building"
+"kind": "building",
+"town": "Mor Khazgur"
 },
 "Mor Khazgur Mine": {
 "hold": "The Reach",
@@ -2162,7 +2212,8 @@
 },
 "Morthal Cemetery": {
 "hold": "Hjaalmarch",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Morthal"
 },
 "Morvunskar": {
 "hold": "Eastmarch",
@@ -2218,7 +2269,8 @@
 },
 "Nchuand-Zel Excavation Site": {
 "hold": "The Reach",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Markarth"
 },
 "Necromancer's Bluff": {
 "hold": "Whiterun Hold",
@@ -2226,7 +2278,8 @@
 },
 "Nepos' House": {
 "hold": "The Reach",
-"kind": "house"
+"kind": "house",
+"town": "Markarth"
 },
 "Nepos's House": {
 "hold": "The Reach",
@@ -2256,7 +2309,8 @@
 },
 "Niranye's House": {
 "hold": "Eastmarch",
-"kind": "house"
+"kind": "house",
+"town": "Windhelm"
 },
 "Nordic Burial Grove": {
 "hold": "Falkreath Hold",
@@ -2295,7 +2349,8 @@
 },
 "Ogmund's House": {
 "hold": "The Reach",
-"kind": "house"
+"kind": "house",
+"town": "Markarth"
 },
 "Olava the Feeble's House": {
 "hold": "Whiterun Hold",
@@ -2557,7 +2612,8 @@
 },
 "Riften Docks": {
 "hold": "The Rift",
-"kind": "dock"
+"kind": "dock",
+"town": "Riften"
 },
 "Riften Fishery": {
 "hold": "The Rift",
@@ -2585,7 +2641,8 @@
 },
 "Riftweald Manor": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Rimerock Burrow": {
 "hold": "Haafingar",
@@ -2643,7 +2700,8 @@
 },
 "Romlyn Dreth's House": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Rorik's Manor": {
 "hold": "Whiterun Hold",
@@ -2928,11 +2986,13 @@
 },
 "Silus Vesuius's House": {
 "hold": "The Pale",
-"kind": "house"
+"kind": "house",
+"town": "Dawnstar"
 },
 "Silver-Blood Inn": {
 "hold": "The Reach",
-"kind": "inn"
+"kind": "inn",
+"town": "Markarth"
 },
 "Silverdrift Lair": {
 "hold": "The Pale",
@@ -2998,7 +3058,8 @@
 },
 "Smelter Overseer's House": {
 "hold": "The Reach",
-"kind": "house"
+"kind": "house",
+"town": "Markarth"
 },
 "Smuggler's Alcove": {
 "hold": "Hjaalmarch",
@@ -3022,7 +3083,8 @@
 },
 "Snow-Shod Manor": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Snowpoint Beacon": {
 "hold": "Winterhold",
@@ -3063,7 +3125,8 @@
 },
 "Solitude Windmill": {
 "hold": "Haafingar",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Solitude"
 },
 "Soljund's Sinkhole": {
 "hold": "The Reach",
@@ -3211,7 +3274,8 @@
 },
 "Temple of Dibella": {
 "hold": "The Reach",
-"kind": "temple"
+"kind": "temple",
+"town": "Markarth"
 },
 "Temple of Kynareth": {
 "hold": "Whiterun Hold",
@@ -3225,7 +3289,8 @@
 },
 "Temple of Talos": {
 "hold": "Eastmarch",
-"kind": "temple"
+"kind": "temple",
+"town": "Windhelm"
 },
 "Temple of the Divines": {
 "hold": "Haafingar",
@@ -3238,7 +3303,8 @@
 },
 "Thalmor Headquarters": {
 "hold": "Haafingar",
-"kind": "palace"
+"kind": "palace",
+"town": "Solitude"
 },
 "Thaumaturgist's Hut": {
 "hold": "Hjaalmarch",
@@ -3251,7 +3317,8 @@
 },
 "The Arcanaeum": {
 "hold": "Winterhold",
-"kind": "building"
+"kind": "building",
+"town": "Winterhold"
 },
 "The Atronach Stone": {
 "hold": "Eastmarch",
@@ -3259,7 +3326,8 @@
 },
 "The Bannered Mare": {
 "hold": "Whiterun Hold",
-"kind": "inn"
+"kind": "inn",
+"town": "Whiterun"
 },
 "The Bee and Barb": {
 "hold": "The Rift",
@@ -3321,7 +3389,8 @@
 },
 "The Hag's Cure": {
 "hold": "The Reach",
-"kind": "store"
+"kind": "store",
+"town": "Markarth"
 },
 "The Headless Skeleton": {
 "hold": "Falkreath Hold",
@@ -3383,7 +3452,8 @@
 },
 "The Mortar and Pestle": {
 "hold": "The Pale",
-"kind": "store"
+"kind": "store",
+"town": "Dawnstar"
 },
 "The Mournful Giant": {
 "hold": "Eastmarch",
@@ -3399,7 +3469,8 @@
 },
 "The Pawned Prawn": {
 "hold": "The Rift",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Riften"
 },
 "The Pit (Windhelm)": {
 "kind": "landmark"
@@ -3425,11 +3496,13 @@
 },
 "The Ratway Vaults": {
 "hold": "The Rift",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Riften"
 },
 "The Ratway Warrens": {
 "hold": "The Rift",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Riften"
 },
 "The Reach": {
 "kind": "hold"
@@ -3520,7 +3593,8 @@
 },
 "The White Phial": {
 "hold": "Eastmarch",
-"kind": "store"
+"kind": "store",
+"town": "Windhelm"
 },
 "The Winking Skeever": {
 "hold": "Haafingar",
@@ -3590,7 +3664,8 @@
 },
 "Treasury House": {
 "hold": "The Reach",
-"kind": "house"
+"kind": "house",
+"town": "Markarth"
 },
 "Treva River": {
 "hold": "The Rift",
@@ -3637,7 +3712,8 @@
 },
 "Understone Keep": {
 "hold": "The Reach",
-"kind": "palace"
+"kind": "palace",
+"town": "Markarth"
 },
 "Unowned Cell": {
 "kind": "landmark"
@@ -3657,7 +3733,8 @@
 },
 "Valindor's House": {
 "hold": "The Rift",
-"kind": "house"
+"kind": "house",
+"town": "Riften"
 },
 "Valtheim Towers": {
 "hold": "Whiterun Hold",
@@ -3681,7 +3758,8 @@
 },
 "Verner and Annekke's House": {
 "hold": "Eastmarch",
-"kind": "house"
+"kind": "house",
+"town": "Darkwater Crossing"
 },
 "Vilemyr Inn": {
 "hold": "The Rift",
@@ -3690,7 +3768,8 @@
 },
 "Viola Giordano's House": {
 "hold": "Eastmarch",
-"kind": "house"
+"kind": "house",
+"town": "Windhelm"
 },
 "Vittoria Vici's House": {
 "hold": "Haafingar",
@@ -3784,7 +3863,8 @@
 },
 "Whiterun Marketplace": {
 "hold": "Whiterun Hold",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Whiterun"
 },
 "Whiterun Military Camp": {
 "hold": "Whiterun Hold",
@@ -3841,11 +3921,13 @@
 },
 "Windhelm Jail": {
 "hold": "Eastmarch",
-"kind": "military"
+"kind": "military",
+"town": "Windhelm"
 },
 "Windhelm Marketplace": {
 "hold": "Eastmarch",
-"kind": "landmark"
+"kind": "landmark",
+"town": "Windhelm"
 },
 "Windhelm Military Camp": {
 "hold": "Eastmarch",

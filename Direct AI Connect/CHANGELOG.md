@@ -2,9 +2,31 @@
 
 Every change to Mantella - Direct AI Connect. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.6.0
+
+### New
+- Extensions now check the actions of one-on-one talks too (the check_actions hook used to run only in group talks), so Mantella Living World can stop an action you turned off, such as a follower walking out of the party on their own.
+- A talk cut off by a crash or a closed game is remembered at the next talk: it is saved to the NPCs' memory once that talk's first reply is over. A talk whose save fails three times is kept in unfinished_talk.archive.json instead of being tried at every launch.
+- Extensions can add to the speech recognizer's hint before you speak (new mic_prompt hook), for example the place and character names you are likely to say, so they are spelled right. Without an extension using it the hint is Mantella's own, as before.
+- Clear Mantella voices: Mantella's voices now play equally in both ears and only get quieter with distance, so followers beside or behind you in a group talk are as easy to hear as the one in front. Before, every voice used Skyrim's headphone direction model, which drops a speaker at your side to almost one ear. Only Mantella's lines change; vanilla dialogue is untouched. Needs the new plugin Mantella - Direct AI Connect.esp (light, load it after Mantella.esp) and this version's MantellaConversation script. On by default; Mantella Living World's Settings page can turn it off (kept in SKSE/Plugins/StorageUtilData/MantellaLivingWorld/voices.json). Narrator lines and talks without the plugin play as before.
+- Mantella's radiant talks and NPC approaches now ask Mantella Living World's pacing first when its Integration Hub is installed, so they follow its Chattiness setting (Quiet / Normal / Chatty) instead of starting on every 10-second check. Without the Hub they work as before.
+- Group talks, earshot: only the NPCs who can hear you react to your line. An NPC in another room or cell, asleep, more than 12 metres away, or out of sight and more than 3 metres away did not hear it, and the model is told so in a short note before your words ("Heard by: Hulda. Skulvar did not hear this."). Nothing is added when everyone heard. The NPC you name is noted as the one you speak to and answers first.
+- Group talks, whispers: start a line with "I whisper to Hulda, ..." (or "whisper Hulda: ..."). Only Hulda hears the words, if she is within 2 metres; the others are told only that you whispered to her. Mantella Living World keeps the whispered words out of the others' memories.
+- New setting "Group Talks: Earshot and Whispers" (Actions tab, on by default) switches both off. Needs this version's MantellaConversation script; with an older script everyone hears every line, as before.
+- The start key with no one under the crosshair (group talk) also adds up to 3 of your followers in the same cell within the radiant distance, who were left out when they were sneaking, talking or in a scene. New setting "Group Talks: Followers Join" (Actions tab, on by default) turns this off.
+- In a fight, an NPC says at most 2 sentences per reply; their further lines are left out (a line that carries an action never is). New setting "Fights: Short Replies" (Actions tab, on by default) turns this off.
+- Mantella Living World's MCM can switch "Group Talks: Earshot and Whispers", "Group Talks: Followers Join" and "Fights: Short Replies" in game: its choice (kept in SKSE/Plugins/StorageUtilData/MantellaLivingWorld/annoyances.json) wins over the setting in Mantella's menu. Without that file, Mantella's own settings apply.
+- Vision on request: with the Look action enabled (Mantella's on-demand vision), an image is still sent with the first reply in a place and when you ask the NPC to look ("look at this", "what do you think of my armor"), instead of with every reply. With the Look action disabled, vision works as before (an image every reply).
+
+### Fixed
+- With the microphone (not Dual Input): when you took a while to answer, your words went back to the game to refresh its events first, and the microphone was never closed. It stayed open while the NPC spoke (so their voice or noise could be taken as your next reply) and the next turn never started listening afresh, which could leave the talk waiting for speech for good. It is now closed as soon as your words are in.
+- Group talks: an action now goes to the NPC who should do it, not to whoever spoke last. Every action offered in a group or NPC-to-NPC talk has an optional "speaker" argument naming the NPC who does it (with no names in it, so the cached action list stays the same from talk to talk). When the model leaves it out, the action goes to the NPC the player named in their last line, else to the first NPC who spoke in that reply. Talks with one NPC work exactly as before. Needs this version's MantellaConversation script; with an older script the game picks the NPC as before.
+- The log line "Sending action-only response" names who does each action in group talks.
+- Player2 always failed with "401 Unauthorized": it sent a pasted key to Player2's web API, which only accepts a short-lived login token. Player2 now goes through the Player2 App on your PC (the port it writes to api.port, or 4315), with no key. PLAYER2_SECRET_KEY.txt is no longer used and can be deleted. Mantella's log now says plainly when the app is not running, you are not logged in, or your joules ran out. Not tested against the real Player2 App yet.
+- Player2: after an NPC did an action, every later reply in that talk failed with "Failed to deserialize the JSON body ... untagged enum MessageContent". Mantella keeps the action turn in the history with no text, and Player2 refuses a message without text. That turn is now sent with empty text and the action kept. Not tested against the real Player2 App yet.
 
 ### Changed
+- New extension hook `check_actions`: in group talks, an extension sees the actions about to go to the game, each with the NPC who does it, and can drop one (Mantella Living World uses it so an NPC never gets an action only another NPC in the talk may use).
 - Code cleanup: long functions split into smaller steps, shared helpers, more offline tests. No change in what is sent to the model or shown in game.
 - The model list request now tries again with a growing wait on a rate limit (429) or a server error (5xx).
 - The patched Mantella exe built from this source has not been tested in game yet.

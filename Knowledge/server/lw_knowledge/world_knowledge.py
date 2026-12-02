@@ -9,6 +9,8 @@ so a mod ships one at SKSE/Plugins/MantellaSoftware/data/living_world/knowledge_
                   "conditions": "location: Riverwood or group: Riverwood folk", "enabled": true}]}
 
 Each entry has text, conditions, a mode, an enabled flag and a source (the pack's unless the entry names its own).
+It may also carry "area", "topic" and "depth": then only NPCs whose knowledge levels there reach that depth know it
+(levels.py; an entry without them is known as its conditions say).
 Mode "always": in the system prompt of every NPC whose conditions pass. Mode "relevant": only in the reply where the
 player's line touches it (keywords now; set_relevance() lets a meaning search replace that).
 
@@ -21,9 +23,10 @@ and parentheses, "and" binding tighter than "or". Quote a value that holds one o
     group: Riverwood folk     a named group of the pack: NPC names or base ids
     quest: MQ104 >= 90        quest stage at least / at most (>=, <=, >, <, =); "quest: MQ104 done" / "not done"
     global: Skyrim.esm|0x39 >= 30   a global's value (==, !=, >=, <=, >, <)
+    owned: Skyrim.esm|0x0165A8      the player owns this interior cell (a bought house: Breezehome here)
 No conditions: every NPC knows it.
 
-Game data the server never sees (other factions, globals, quests) is read by the Knowledge plugin's MLWK_Checks when an
+Game data the server never sees (other factions, globals, quests, owned cells) is read by the Knowledge plugin's MLWK_Checks when an
 NPC joins a talk: the server lists what to read in knowledge_checks.json, the game writes knowledge_checked.json. A
 condition whose data is missing counts as not met. Nothing here raises: a broken pack or entry is left out and its
 problems are shown on the World Knowledge page."""
@@ -35,6 +38,7 @@ import threading
 import time
 
 from . import knowledge as K
+from . import levels as LV
 
 PACKS_DIR = os.path.join('data', 'living_world', 'knowledge_packs')
 STATE_FILE = os.path.join('data', 'living_world', 'knowledge_packs_enabled.json')  # the player's on/off choices
@@ -45,7 +49,7 @@ FORMAT = 1
 MODES = ('always', 'relevant')
 PLAYER_SOURCE = 'player'
 DEFAULT_BUDGET, MAX_BUDGET = 200, 600  # tokens of "always" entries in the system prompt
-LEAVES = ('location', 'hold', 'faction', 'group', 'quest', 'global')
+LEAVES = ('location', 'hold', 'faction', 'group', 'quest', 'global', 'owned')
 OPS = {'==': lambda a, b: a == b, '!=': lambda a, b: a != b, '>=': lambda a, b: a >= b, '<=': lambda a, b: a <= b,
        '>': lambda a, b: a > b, '<': lambda a, b: a < b}
 _ID = re.compile(r'[^a-z0-9_]+')
@@ -143,6 +147,8 @@ def _leaf(key: str, value: str) -> dict:
                 'value': int(number) if number.is_integer() else number}
     if key == 'faction' and '|' in value and not form_key(value):
         raise ConditionError(f'"faction: {value}": a faction by form id is written e.g. "Skyrim.esm|0x048362"')
+    if key == 'owned' and not form_key(value):
+        raise ConditionError(f'"owned: {value}": a cell is written by form id, e.g. "Skyrim.esm|0x0165A8"')
     return {key: value}
 
 
@@ -295,7 +301,7 @@ def check_conditions(cond, path='conditions'):
     value = str(cond[key] or '').strip()
     if not value:
         raise ConditionError(f'{path}: {key} needs a value')
-    return _leaf(key, value) if key == 'faction' else {key: value}
+    return _leaf(key, value) if key in ('faction', 'owned') else {key: value}
 
 
 def leaves(cond):
@@ -337,7 +343,7 @@ def parse_entry(raw, index: int, pack_source: str) -> dict:
     return {'id': clean_id(raw.get('id'), f'e{index + 1}'), 'text': text, 'mode': mode, 'conditions': cond,
             'conditions_raw': raw.get('conditions'), 'keywords': _keywords(raw.get('keywords')),
             'enabled': raw.get('enabled', True) is not False, 'source': str(raw.get('source') or pack_source),
-            'problems': problems}
+            'tags': LV.entry_tags(raw), 'problems': problems}
 
 
 def parse_pack(data, file_id: str) -> dict:
@@ -374,7 +380,9 @@ def pack_data(pack: dict) -> dict:
     """A parsed pack back to its file form."""
     def entry(e):
         out = {'id': e['id'], 'text': e['text'], 'mode': e['mode'],
-               'conditions': conditions_text(e['conditions']) if e['conditions'] else '', 'enabled': e['enabled']}
+               'conditions': conditions_text(e['conditions']) if e['conditions'] else ''}
+        out.update({k: v for k, v in (e.get('tags') or {}).items() if v is not None})
+        out['enabled'] = e['enabled']
         if e.get('keywords'):
             out['keywords'] = list(e['keywords'])
         if e.get('source') and e['source'] != pack['source']:
@@ -493,8 +501,9 @@ def all_groups(packs, state) -> dict:
 # ---------------------------------------------------------------- game data
 
 def game_checks(packs, state) -> dict:
-    """What the game side has to read for the entries in use: quests, globals and factions by form id."""
-    quests, globals_, factions = set(), set(), set()
+    """What the game side has to read for the entries in use: quests, and globals, factions and owned cells by form
+    id."""
+    quests, globals_, factions, cells = set(), set(), set(), set()
     for _, entry in active_entries(packs, state):
         for leaf in leaves(entry['conditions']):
             if 'quest' in leaf:
@@ -503,12 +512,14 @@ def game_checks(packs, state) -> dict:
                 globals_.add(form_key(leaf['global']))
             elif 'faction' in leaf and form_key(leaf['faction']):
                 factions.add(form_key(leaf['faction']))
+            elif 'owned' in leaf and form_key(leaf['owned']):
+                cells.add(form_key(leaf['owned']))
     split = lambda keys: ([k.split('|')[0] for k in keys], [int(k.split('|')[1], 16) for k in keys])
-    gk, fk = sorted(globals_), sorted(factions)
-    (gp, gi), (fp, fi) = split(gk), split(fk)
+    gk, fk, ck = sorted(globals_), sorted(factions), sorted(cells)
+    (gp, gi), (fp, fi), (cp, ci) = split(gk), split(fk), split(ck)
     return {'stringList': {'quests': sorted(quests), 'global_keys': gk, 'global_plugins': gp,
-                           'faction_keys': fk, 'faction_plugins': fp},
-            'intList': {'global_ids': gi, 'faction_ids': fi}}
+                           'faction_keys': fk, 'faction_plugins': fp, 'cell_keys': ck, 'cell_plugins': cp},
+            'intList': {'global_ids': gi, 'faction_ids': fi, 'cell_ids': ci}}
 
 
 def write_checks(channel_dir: str, packs, state) -> bool:
@@ -545,7 +556,7 @@ def game_state(checked, world=None, player: str = '') -> dict:
         if isinstance(world.get('quests'), dict) else {}
     done = {str(k).lower(): v == 2 for k, v in (world.get('quest_state') or {}).items() if num(v)} \
         if isinstance(world.get('quest_state'), dict) else {}
-    globals_, factions = {}, {}
+    globals_, factions, owned = {}, {}, {}
     for key, value in flat.items():
         kind, _, name = key.partition(':')
         if kind == 'stage' and num(value):
@@ -556,11 +567,14 @@ def game_state(checked, world=None, player: str = '') -> dict:
             globals_[name] = value
         elif kind == 'factions' and isinstance(value, list):
             factions[_base_number(name)] = {str(v).lower() for v in value}
-    return {'stages': stages, 'done': done, 'globals': globals_, 'factions': factions}
+        elif kind == 'owned' and num(value):
+            owned[name] = bool(value)
+    return {'stages': stages, 'done': done, 'globals': globals_, 'factions': factions, 'owned': owned}
 
 
-def npc_view(base_id: str, npc: dict, profile=None) -> dict:
-    """What the conditions read about one NPC: the game's npc file (flattened) and their Knowledge profile, if any."""
+def npc_view(base_id: str, npc: dict, profile=None, levels=None) -> dict:
+    """What the conditions read about one NPC: the game's npc file (flattened), their Knowledge profile, if any, and
+    their knowledge levels (None: every entry their conditions allow)."""
     npc = npc if isinstance(npc, dict) else {}
     profile = profile if isinstance(profile, dict) else {}
     text = lambda v: v.strip() if isinstance(v, str) else ''
@@ -569,7 +583,8 @@ def npc_view(base_id: str, npc: dict, profile=None) -> dict:
             'location': text(npc.get('location')), 'home': text(profile.get('home')),
             'holds': [text(npc.get('hold')), text(npc.get('here_hold')), text(profile.get('hold'))],
             'groups': {text(g).lower() for g in groups if text(g)}, 'work': text(npc.get('work')).lower(),
-            'guard': npc.get('guard') == 1, 'follower': npc.get('follower') == 1}
+            'guard': npc.get('guard') == 1, 'follower': npc.get('follower') == 1,
+            'levels': levels if isinstance(levels, dict) else None}
 
 
 def _norm_hold(name):
@@ -654,9 +669,13 @@ def _global_ok(cond, npc, game, groups, pack_id):
     return None if value is None else OPS[cond['op']](value, cond['value'])
 
 
+def _owned_ok(cond, npc, game, groups, pack_id):
+    return game.get('owned', {}).get(form_key(cond['owned']))  # None until the game side has looked
+
+
 # one check per leaf kind; a leaf holding two keys is read by the first in LEAVES order, as the if chain did
 _LEAF_CHECKS = {'location': _location_ok, 'hold': _hold_ok, 'faction': _faction_ok, 'group': _group_ok,
-                'quest': _quest_ok, 'global': _global_ok}
+                'quest': _quest_ok, 'global': _global_ok, 'owned': _owned_ok}
 
 
 # ---------------------------------------------------------------- choosing what goes into a prompt
@@ -705,7 +724,9 @@ def relevant(text: str, entries: list[dict]) -> list[dict]:
 
 
 def _who_knows(pack, entry, speakers, game, groups):
-    return [s['name'] for s in speakers if s['name'] and passes(entry['conditions'], s, game, groups, pack['id'])]
+    """The speakers who know the entry: its conditions pass for them and their knowledge levels reach its depth."""
+    return [s['name'] for s in speakers if s['name'] and passes(entry['conditions'], s, game, groups, pack['id'])
+            and LV.fits(entry.get('tags'), s.get('levels'))]
 
 
 def select(packs, state, speakers, game, mode: str, budget: int, text: str = '', sent=None):
@@ -800,6 +821,7 @@ def save_entry(pack: dict, entry_id, text, mode, keywords, conditions, enabled, 
         entries.append(entry)
     else:
         entry['source'] = entries[at].get('source') or entry['source']
+        entry['tags'] = entries[at].get('tags')  # the page does not edit tags: an edit keeps them
         entries[at] = entry
     save_pack(dict(pack, entries=entries), folder)
     return entry['id'], []

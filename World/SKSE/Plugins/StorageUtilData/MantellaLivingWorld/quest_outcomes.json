@@ -12,7 +12,7 @@
   "Hjaalmarch",
   "Winterhold"
  ],
- "count": 41,
+ "count": 55,
  "rows": [
   {
    "id": "mq101_helgen",
@@ -1026,6 +1026,283 @@
    "fame": 0,
    "hold": "Whiterun",
    "category": "daedric"
+  },
+  {
+   "id": "dbr_spared_nilsine",
+   "quest": "RDBAltDB03",
+   "plugin": "DBReformation.esp",
+   "form": 1536756,
+   "form_hex": "0x1772F4",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} was sent to kill Nilsine Shatter-Shield, spared her instead and helped settle her quarrel with Muiri.",
+   "audience": {
+    "named": [
+     "Nilsine Shatter-Shield",
+     "Muiri",
+     "Torbjorn Shatter-Shield"
+    ]
+   },
+   "fame": 0,
+   "hold": "Eastmarch",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_gourmet",
+   "quest": "RDBAltDB08",
+   "plugin": "DBReformation.esp",
+   "form": 4170813,
+   "form_hex": "0x3FA43D",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Anton Virane and the Gourmet instead of killing them, freeing them after the Emperor's poisoning; the Gourmet took Gianna as apprentice.",
+   "audience": {
+    "named": [
+     "Anton Virane",
+     "Balagog gro-Nolob",
+     "Gianna"
+    ]
+   },
+   "fame": 0,
+   "hold": null,
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_narfi",
+   "quest": "RDBAltSideContract01",
+   "plugin": "DBReformation.esp",
+   "form": 354684,
+   "form_hex": "0x05697C",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Narfi from a Dark Brotherhood contract, killed Selirio who had placed it, and found Narfi a caretaker.",
+   "audience": {
+    "named": [
+     "Narfi",
+     "Hertsi"
+    ]
+   },
+   "fame": 0,
+   "hold": "Rift",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_ennodius",
+   "quest": "RDBAltSideContract02",
+   "plugin": "DBReformation.esp",
+   "form": 852399,
+   "form_hex": "0x0D01AF",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Ennodius Papius from a Dark Brotherhood contract, made Kodrir drop it and got Ennodius out of the Pale.",
+   "audience": {
+    "named": [
+     "Ennodius Papius",
+     "Kodrir"
+    ]
+   },
+   "fame": 0,
+   "hold": "Pale",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_beitild",
+   "quest": "RDBAltSideContract03",
+   "plugin": "DBReformation.esp",
+   "form": 1204941,
+   "form_hex": "0x1262CD",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Beitild from the Dark Brotherhood contract Leigelf placed, killed Ciel who set them against each other, and talked Leigelf out of it.",
+   "audience": {
+    "named": [
+     "Beitild",
+     "Leigelf"
+    ]
+   },
+   "fame": 0,
+   "hold": "Pale",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_hern",
+   "quest": "RDBAltSideContract04",
+   "plugin": "DBReformation.esp",
+   "form": 1453811,
+   "form_hex": "0x162EF3",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared the vampires Hern and Hert, killed the master vampire threatening them, and made them agree to prey only on bandits.",
+   "audience": {
+    "named": [
+     "Hern",
+     "Hert"
+    ]
+   },
+   "fame": 0,
+   "hold": "Falkreath",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_lurbuk",
+   "quest": "RDBAltSideContract05",
+   "plugin": "DBReformation.esp",
+   "form": 3050775,
+   "form_hex": "0x2E8D17",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Lurbuk from a Dark Brotherhood contract and convinced him to go back to the Bards College.",
+   "audience": {
+    "named": [
+     "Lurbuk"
+    ]
+   },
+   "fame": 0,
+   "hold": "Hjaalmarch",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_deekus",
+   "quest": "RDBAltSideContract06",
+   "plugin": "DBReformation.esp",
+   "form": 3154482,
+   "form_hex": "0x302232",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Deekus at Hela's Folly from a Dark Brotherhood contract and killed Akisha, who worked with slavers.",
+   "audience": {
+    "named": [
+     "Deekus"
+    ]
+   },
+   "fame": 0,
+   "hold": null,
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_marandrujo",
+   "quest": "RDBAltSideContract07",
+   "plugin": "DBReformation.esp",
+   "form": 3299678,
+   "form_hex": "0x32595E",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Ma'randru-jo of the Khajiit caravans from a Dark Brotherhood contract and killed the rival smugglers behind it.",
+   "audience": {
+    "named": [
+     "Ma'randru-jo",
+     "Neveira"
+    ]
+   },
+   "fame": 0,
+   "hold": null,
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_anoriath",
+   "quest": "RDBAltSideContract08",
+   "plugin": "DBReformation.esp",
+   "form": 3465668,
+   "form_hex": "0x34E1C4",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Anoriath from a Dark Brotherhood contract and killed Roggorgh, who wanted Fort Valtheim for smuggling.",
+   "audience": {
+    "named": [
+     "Anoriath",
+     "Elrindir"
+    ]
+   },
+   "fame": 0,
+   "hold": "Whiterun",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_agnis",
+   "quest": "RDBAltSideContract09",
+   "plugin": "DBReformation.esp",
+   "form": 3548641,
+   "form_hex": "0x3625E1",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Agnis from a Dark Brotherhood contract, killed Siben who had placed it, and convinced her to leave Fort Greymoor.",
+   "audience": {
+    "named": [
+     "Agnis"
+    ]
+   },
+   "fame": 0,
+   "hold": "Whiterun",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_maluril",
+   "quest": "RDBAltSideContract10",
+   "plugin": "DBReformation.esp",
+   "form": 3631615,
+   "form_hex": "0x3769FF",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Maluril from a Dark Brotherhood contract and sent him to work at the College of Winterhold.",
+   "audience": {
+    "named": [
+     "Maluril"
+    ]
+   },
+   "fame": 0,
+   "hold": null,
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_helvard",
+   "quest": "RDBAltSideContract11",
+   "plugin": "DBReformation.esp",
+   "form": 3652367,
+   "form_hex": "0x37BB0F",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Helvard, housecarl of Falkreath, from a Dark Brotherhood contract and killed Kraler, who had placed it.",
+   "audience": {
+    "named": [
+     "Helvard",
+     "Ongakr"
+    ]
+   },
+   "fame": 0,
+   "hold": "Falkreath",
+   "category": "side"
+  },
+  {
+   "id": "dbr_spared_safia",
+   "quest": "RDBAltSideContract12",
+   "plugin": "DBReformation.esp",
+   "form": 3756078,
+   "form_hex": "0x39502E",
+   "when": {
+    "type": "completed"
+   },
+   "text": "{player} spared Safia from a Dark Brotherhood contract and recruited her to work for them.",
+   "audience": {
+    "named": [
+     "Safia"
+    ]
+   },
+   "fame": 0,
+   "hold": null,
+   "category": "side"
   }
  ]
 }

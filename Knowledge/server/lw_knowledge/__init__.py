@@ -19,6 +19,10 @@ def register(api):
     World Knowledge page."""
     api.on('system_parts', hookup.system_parts)
     api.on('extra_user_text', hookup.extra_user_text)
+    try:  # Skyrim names for the speech recognizer; an older Direct AI Connect has no such hook
+        api.on('mic_prompt', hookup.mic_prompt)
+    except ValueError:
+        pass
     # the game reads the check list when an NPC joins, before any prompt is built: a pack turned on since the
     # last session must be in it for its first talk
     hookup.write_checks()

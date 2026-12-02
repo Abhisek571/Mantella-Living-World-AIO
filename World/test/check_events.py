@@ -216,7 +216,10 @@ for kind, caps, s, e, at in lambdas_in(0, len(SRC)):
         task_count += 1
         if k.startswith('raw'):
             raw.append(f'line {line_of(at)} {kind}: {cap} ({k})')
-check(f'{task_count} captures of queued tasks are handles, form ids, NiPointers or values', not raw, raw)
+if EVENT_FIELDS:
+    check(f'{task_count} captures of queued tasks are handles, form ids, NiPointers or values', not raw, raw)
+else:
+    print('SKIP captures of queued tasks: CommonLibSSE-NG is not in plugin/lib, so the event fields are unknown')
 
 # Every task target that takes a handle or a reference checks it before using it.
 unchecked = []

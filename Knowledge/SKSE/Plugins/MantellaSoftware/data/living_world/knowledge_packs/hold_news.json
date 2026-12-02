@@ -1,0 +1,57 @@
+{
+ "format": 1,
+ "id": "hold_news",
+ "name": "Hold news",
+ "source": "Mantella Living World - Knowledge",
+ "description": "What is wrong in a town right now, for everyone who lives there or is there, while it lasts: each fact ends with its quest.",
+ "enabled": true,
+ "groups": {},
+ "entries": [
+  {
+   "id": "dawnstar_nightmares",
+   "text": "Everyone in Dawnstar has the same nightmares night after night, and nobody in town gets a proper night's sleep.",
+   "mode": "always",
+   "conditions": "location: Dawnstar and quest: DA16 not done",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "dawnstar_nightmares_over",
+   "text": "The nightmares that plagued Dawnstar have stopped.",
+   "mode": "relevant",
+   "keywords": ["nightmare", "nightmares", "dream", "dreams", "sleep"],
+   "conditions": "location: Dawnstar and quest: DA16 done",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "markarth_market_murder",
+   "text": "A woman was stabbed to death in Markarth's market in broad daylight, and people whisper that the Forsworn have agents inside the city.",
+   "mode": "always",
+   "conditions": "location: Markarth and quest: MS01 > 0 and quest: MS01 not done",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "windhelm_butcher",
+   "text": "A killer the people of Windhelm call the Butcher has murdered several women in the city at night, and has not been caught.",
+   "mode": "always",
+   "conditions": "location: Windhelm and quest: MS11 not done",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  },
+  {
+   "id": "morthal_fire",
+   "text": "A house fire in Morthal killed a mother and her young daughter not long ago, and folk whisper it was no accident.",
+   "mode": "always",
+   "conditions": "location: Morthal and quest: MS14 not done",
+   "area": "village",
+   "depth": 1,
+   "enabled": true
+  }
+ ]
+}

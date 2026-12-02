@@ -30,6 +30,7 @@ Actor target
 Event OnConfigOpen()
 	CheckModules()
 	SyncIntimacy()  ; the menu shows the Intimacy choice made on Mantella's Settings page
+	MLW_Annoyances.ApplyAll()  ; and the Annoyances choice made on Mantella's Annoyances page
 	If CheatsOn
 		PickTarget()
 	EndIf
@@ -90,9 +91,19 @@ Function SetIntimacyCheck(int aiValue)
 	EndIf
 EndFunction
 
+; Annoyances page: every group toggle calls this; only a group that changed is written (MLW_Annoyances).
+Function ApplyAnnoyances()
+	MLW_Annoyances.ApplyAll()
+EndFunction
+
+Function ShowAnnoyances()
+	MLW_Annoyances.ApplyAll()
+	Debug.MessageBox("What each group sets now. Mixed: a switch was changed on its own page since.\n\n" + MLW_Annoyances.StatusText())
+EndFunction
+
 Function ResetPace()
 	MLW_Pace.Reset()
-	Debug.MessageBox("Pacing reset: cooldowns and this hour's count are cleared.")
+	Debug.MessageBox("Pacing reset: waits, cooldowns and this hour's count are cleared.")
 EndFunction
 
 ; ---------------------------------------------------------------------------

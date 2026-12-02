@@ -1,0 +1,49 @@
+FormKey: 000800:Mantella Living World - Quests.esp
+EditorID: MLWQ_QuestMain
+VirtualMachineAdapter:
+  Scripts:
+  - Name: MLWQ_Main
+    Properties:
+    - MutagenObjectType: ScriptObjectProperty
+      Name: PlayerRef
+      Object: 000014:Skyrim.esm
+    - MutagenObjectType: ScriptObjectProperty
+      Name: MLWQ_On
+      Object: 000810:Mantella Living World - Quests.esp
+    - MutagenObjectType: ScriptObjectProperty
+      Name: MLWQ_AskQuestLines
+      Object: 000811:Mantella Living World - Quests.esp
+    - MutagenObjectType: ScriptObjectProperty
+      Name: MLWQ_AllowService
+      Object: 000812:Mantella Living World - Quests.esp
+    - MutagenObjectType: ScriptObjectProperty
+      Name: MLWQ_JournalFacts
+      Object: 000813:Mantella Living World - Quests.esp
+    - MutagenObjectType: ScriptObjectProperty
+      Name: MLWQ_PrivateGuild
+      Object: 000814:Mantella Living World - Quests.esp
+    - MutagenObjectType: ScriptObjectProperty
+      Name: MLWQ_GreetingFollowUp
+      Object: 000815:Mantella Living World - Quests.esp
+    - MutagenObjectType: ScriptObjectProperty
+      Name: MLWQ_FollowerObjective
+      Object: 000816:Mantella Living World - Quests.esp
+  FileName: ''
+  Aliases:
+  - Property:
+      Name: ''
+      Object: 000800:Mantella Living World - Quests.esp
+      Alias: 0
+    Scripts:
+    - Name: MLWQ_PlayerAlias
+Name:
+  TargetLanguage: English
+  Value: Mantella Living World - Quests
+Flags:
+- StartGameEnabled
+NextAliasID: 1
+Aliases:
+- Name: PlayerAlias
+  Flags: []
+  ForcedReference: 000014:Skyrim.esm
+  VoiceTypes: Null

@@ -112,6 +112,13 @@ class Profiles(unittest.TestCase):
         for key in ("Chief Burguk|Orsimer|013B79", "Chief Mauhulakh|Orsimer|01B075"):
             self.assertEqual(self.profiles[key]["standing"], "high", key)
 
+    def test_children_by_game_record_in_shipped_profiles(self):
+        for key in ("Dagny|Nord|01434B", "Skuli|Nord|013B78", "Gralnach|Nord|019C01", "Aeta|Nord|018FCA",
+                    "Sond|Nord|0B94A3"):
+            self.assertEqual(self.profiles[key]["profession"], "child", key)
+        self.assertNotEqual(self.profiles["Hroki|Nord|01339E"]["profession"], "child")
+        self.assertEqual(self.profiles["Sond|Nord|015CC4"]["profession"], "commoner")
+
     def test_observation_file_for_world(self):
         import tempfile
         profiles = {"a": {"base_id": "01A68E", "observation": 4}, "b": {"base_id": "978AA", "observation": 3},
@@ -132,6 +139,43 @@ class Profiles(unittest.TestCase):
         self.assertTrue(uncanny)
         self.assertLessEqual(uncanny, {k for k, v in obs.items() if v >= 4})
         self.assertTrue(all(v != 2 for v in obs.values()))
+
+
+class ChildByRecord(unittest.TestCase):
+    """The game record (child race or voice type) decides childhood, not words in the bio."""
+
+    def row(self, voice, bio="", race="Nord", name="Dagny"):
+        return {"name": name, "race": race, "base_id": "01434B", "bio": bio, "tags": "",
+                "skyrim_voice_folder": voice}
+
+    def profession(self, row, rec=None):
+        return BP.rule_profile(row, rec, {})["profession"]
+
+    def test_child_voice_or_race_is_a_child_whatever_the_job(self):
+        rec = {"title": "Dagny", "town": "Whiterun", "loc": None, "house": None, "store": None, "class": "mage",
+               "factions": ["jobspellvendor"]}
+        self.assertEqual(self.profession(self.row("FemaleChild"), rec), "child")
+        self.assertEqual(self.profession(self.row("cyrmalechild", "A merchant.")), "child")
+        self.assertEqual(self.profession(self.row("", race="NordRaceChild")), "child")
+
+    def test_adult_voice_never_becomes_a_child_from_bio_words(self):
+        bio = "Hroki lives with her family. She is a girl on the cusp of adulthood."
+        self.assertEqual(self.profession(self.row("FemaleYoungEager", bio, name="Hroki")), "commoner")
+        rec = {"title": "Hroki", "town": None, "loc": None, "house": None, "store": None, "class": "child",
+               "factions": []}
+        self.assertEqual(self.profession(self.row("FemaleYoungEager", name="Hroki"), rec), "commoner")
+
+    def test_custom_voice_leaves_it_to_the_bio(self):
+        self.assertIsNone(BP.child_status(self.row("masalbertvoice")))
+        self.assertIsNone(BP.child_status(self.row("MaleUniqueAventusAretino")))
+        self.assertIsNone(BP.child_status(self.row("zorafairchildvoice")))
+        self.assertEqual(self.profession(self.row("masalbertvoice", "Albert is a boy from Bruma.", name="Albert")),
+                         "child")
+
+    def test_rating_still_wins(self):
+        rating = {"profession": "thief"}
+        self.assertEqual(BP.rule_profile(self.row("FemaleChild", name="Babette"), None, {}, rating)["profession"],
+                         "thief")
 
 
 if __name__ == "__main__":

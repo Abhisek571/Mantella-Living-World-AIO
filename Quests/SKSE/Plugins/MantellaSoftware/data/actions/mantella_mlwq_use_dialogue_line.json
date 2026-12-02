@@ -1,0 +1,28 @@
+{
+    "identifier": "mantella_mlwq_use_dialogue_line",
+    "name": "UseDialogueLine",
+    "description": "Say one of your numbered dialogue lines from the game, which carries out what that line does (hand over an item, take or finish a job, move a quest on). Only a line from your list, only when the talk has really reached it, at most one per reply.",
+    "note": "Needs Mantella Living World - Quests.",
+    "key": "UseDialogueLine",
+    "enabled": true,
+    "lw_gate": "mlwq_lines=1",
+    "parameters": {
+        "line": {
+            "type": "string",
+            "description": "The number of the dialogue line in your list (for example 2)."
+        }
+    },
+    "required": [
+        "line"
+    ],
+    "prompt": "If the talk reaches one of your numbered dialogue lines and you go through with it now, begin your response with '{key}:'",
+    "allowed_games": [
+        "skyrim"
+    ],
+    "requires_response": true,
+    "is-interrupting": false,
+    "allow_repeat": false,
+    "one-on-one": true,
+    "multi-npc": true,
+    "radiant": false
+}

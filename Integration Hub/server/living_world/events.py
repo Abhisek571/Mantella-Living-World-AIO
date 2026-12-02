@@ -9,7 +9,21 @@ What the player types:
     silent: Lydia trips into the river  silent: everyone present knows it happened and remembers it, nobody is asked
                                         to answer it
     react: Lydia trips into the river   narrated even when the setting makes every custom event silent
+    unseen: we slip past the guards     a cover for 60 game minutes in this place ("unseen 30:" for 30, at most 180):
+                                        nobody else around noticed; world events there meanwhile never become news and
+                                        OStim Expansion names no onlookers; over once the player is somewhere else
+                                        (outdoors, with no location, the cover spans the hold)
+    proof: the letter has Ulfric's seal everyone in this talk was shown proof and knows it is true (a Knows line on
+                                        their sheet); one that would set a game-owned slot of the player or someone in
+                                        the talk (partner, home, follower, faction, alive or dead) is kept as something
+                                        they were shown, the game's value stays
+    deal: Lydia owes me 50 gold for the horse in 7 days
+                                        the debt is real, in the debtor's memory ("I owe Lydia ...", "... owes me ..."
+                                        too); looser wording is left to the summary
     undo                                takes back the newest custom event of this talk
+
+The prefixes stack in any order ("silent: unseen 30: ..."). What unseen:, proof: and deal: change is in effects.py; an
+edit or a take-back reverts it, a restore brings it back. Nothing is checked but child safety.
 
 Taking an event back or editing it: while the talk goes on, every request is sent with the event changed or left out
 (fix_request) and the talk itself is changed before it is summarized (fix_thread). Once a memory was written from it,
@@ -24,7 +38,7 @@ import threading
 import time
 import uuid
 
-from . import archive, embed, lw_state, memory, timeline
+from . import archive, effects, embed, lw_state, memory, timeline, worldlog
 
 logger = logging.getLogger('Mantella')
 
@@ -33,6 +47,9 @@ SILENT = 'silent'
 NARRATED = 'narrated'
 SILENT_PREFIX = 'silent:'
 REACT_PREFIX = 'react:'
+MODE_WORDS = {'silent': SILENT, 'react': NARRATED}  # the prefixes that choose how the model reads it
+# silent: / react: / unseen: / unseen <minutes>: / proof: / deal:, stacked in any order at the start
+PREFIX = re.compile(r'^(silent|react|unseen(?:\s*(\d{1,4}))?|proof|deal)\s*:\s*', re.I)
 UNDO_WORDS = {'undo', 'undo last', 'undo event', 'undo last event'}
 MAX_EVENTS = 300  # kept per save; the oldest go first
 MAX_TEXT = 600
@@ -61,28 +78,47 @@ def is_custom(event) -> bool:
     return isinstance(event, str) and event.endswith('\n') and bool(event.strip())
 
 
-def parse(event: str, silent_default: bool = False) -> tuple[str, str]:
-    """(kind, text): kind 'undo', SILENT or NARRATED, text without the prefix."""
+def split_prefixes(text: str) -> tuple[str | None, dict, str]:
+    """(mode or None, effects, text without the prefixes): effects is {'unseen': minutes, 'proof': True, 'deal': True}
+    for those typed."""
+    mode, found = None, {}
+    match = PREFIX.match(text)
+    while match:
+        word = match.group(1).split()[0].lower().rstrip('0123456789')
+        if word in MODE_WORDS:
+            mode = MODE_WORDS[word]
+        else:
+            found[word] = effects.minutes(match.group(2)) if word == 'unseen' else True
+        text = text[match.end():]
+        match = PREFIX.match(text)
+    return mode, found, text.strip()
+
+
+def parse_full(event: str, silent_default: bool = False) -> tuple[str, str, dict]:
+    """(kind, text, effects): kind 'undo', SILENT or NARRATED, text without the prefixes, effects as split_prefixes."""
     text = ' '.join(str(event).split())[:MAX_TEXT]
     if text.lower().rstrip('.!') in UNDO_WORDS:
-        return 'undo', ''
-    if text.startswith(DONE_MARK):  # already handled once (sent_text): never marked twice
+        return 'undo', '', {}
+    if text.startswith(DONE_MARK):  # already handled once (sent_text): never marked twice, its effects never again
         text = text[len(DONE_MARK):].strip()
         if text.endswith(SILENT_NOTE):
-            return SILENT, text[:-len(SILENT_NOTE)].strip()
-        return NARRATED, text
-    low = text.lower()
-    if low.startswith(SILENT_PREFIX):
-        return SILENT, text[len(SILENT_PREFIX):].strip()
-    if low.startswith(REACT_PREFIX):
-        return NARRATED, text[len(REACT_PREFIX):].strip()
-    return (SILENT if silent_default else NARRATED), text
+            return SILENT, effects.strip_notes(text[:-len(SILENT_NOTE)].strip()), {}
+        return NARRATED, effects.strip_notes(text), {}
+    mode, found, text = split_prefixes(text)
+    return mode or (SILENT if silent_default else NARRATED), text, found
 
 
-def sent_text(text: str, mode: str) -> str:
+def parse(event: str, silent_default: bool = False) -> tuple[str, str]:
+    """(kind, text): kind 'undo', SILENT or NARRATED, text without the prefixes."""
+    kind, text, _ = parse_full(event, silent_default)
+    return kind, text
+
+
+def sent_text(text: str, mode: str, effect_names: dict | None = None) -> str:
     """The event as the model reads it: marked as already happened and complete (the shared rule in 00_hub.txt says no
-    action makes it happen again or checks it)."""
-    return f"{DONE_MARK} {text} {SILENT_NOTE}" if mode == SILENT else f"{DONE_MARK} {text}"
+    action makes it happen again or checks it), with a note for each effect (effects.notes)."""
+    body = ' '.join(part for part in (DONE_MARK, text, effects.notes(effect_names, text)) if part)
+    return f"{body} {SILENT_NOTE}" if mode == SILENT else body
 
 
 # --- what a custom event means for the turns after it -------------------------------------------------------------------
@@ -235,6 +271,7 @@ def process(events: list, ctx: dict, store=None, silent_default: bool = False, a
     try:
         if ctx.get('is_first'):
             end_talk()  # a new talk, custom events or not: what came before belongs to the last one
+        _note_place(ctx)
         if not any(is_custom(e) for e in events or []):
             return _note_nothing(events, store)
         talk = current_talk()
@@ -245,7 +282,7 @@ def process(events: list, ctx: dict, store=None, silent_default: bool = False, a
             if not is_custom(event):
                 out.append(event)
                 continue
-            kind, text = parse(event, silent_default)
+            kind, text, found = parse_full(event, silent_default)
             if kind == 'undo':
                 if added:  # typed in the same batch: it never reaches the model
                     row, index = added.pop()
@@ -257,9 +294,17 @@ def process(events: list, ctx: dict, store=None, silent_default: bool = False, a
                 continue
             if not text:
                 continue
-            shown = sent_text(text, kind)
+            found = effects.classify(found, text, _player(ctx), [n['name'] for n in npcs])
+            shown = sent_text(text, kind, found)
             row = {'id': uuid.uuid4().hex[:12], 'text': text, 'original': text, 'mode': kind, 'shown': shown, 'day': day,
                    'hour': hour, 'at': time.time(), 'talk': talk, 'npcs': npcs, 'status': 'active', 'remembered': []}
+            if _player(ctx):
+                row['player'] = _player(ctx)  # also for an edit that adds an effect later
+            masks = _masks(ctx, npcs)
+            if masks:
+                row['masks'] = masks  # listeners who know the player only as a (hooded) stranger: effects.py masks the name
+            if found:
+                row.update(_effect_fields(ctx, found))
             added.append((row, len(out)))
             out.append(shown + '\n')
         remembered = []  # (row, places): undone events already in a memory (a trim mid-talk wrote it)
@@ -272,9 +317,12 @@ def process(events: list, ctx: dict, store=None, silent_default: bool = False, a
                         logger.log(23, 'Living World: undo typed, but this talk has no custom event to take back')
                         break
                     target.update(status='removed', removed_by='undo', removed_at=time.time())
+                    effects.revert(store, target)
                     logger.log(23, f"Living World: custom event taken back: {target['text']}")
                     if target.get('remembered'):
                         remembered.append((dict(target), [dict(p) for p in target['remembered']]))
+                for row, _ in added:
+                    effects.apply(store, row)
                 rows += taken_back + [row for row, _ in added]
                 rows.sort(key=lambda r: r.get('at', 0))
                 save(store, rows)
@@ -285,6 +333,82 @@ def process(events: list, ctx: dict, store=None, silent_default: bool = False, a
     except Exception as e:
         logger.warning(f"Living World: custom events could not be handled ({e}); they go on as typed")
         return events
+
+
+def _speakers(ctx: dict) -> list:
+    speakers = ctx.get('speakers')
+    return speakers if isinstance(speakers, list) else lw_state.load_conversation()
+
+
+def _game_time(ctx: dict) -> float:
+    """The game time of this request (GameDaysPassed; Mantella's clock has + 1), -1 when unknown."""
+    try:
+        days = float(ctx.get('game_days'))
+    except (TypeError, ValueError):
+        return -1.0
+    return days - memory.MANTELLA_DAY if days >= memory.MANTELLA_DAY else -1.0
+
+
+def _minor(speaker: dict) -> bool:
+    try:
+        return int(speaker.get('minor') or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _player(ctx: dict) -> str:
+    return str(ctx.get('player') or lw_state.load_player_name() or '')
+
+
+def _masks(ctx: dict, npcs: list[dict]) -> dict:
+    """{name: word} for the NPCs of the talk who know the player only as the hooded stranger or the stranger (the Hub's
+    ctx mask_for(name, ref) -> word, '' when they know the name). Never raises."""
+    mask_for = ctx.get('mask_for')
+    if not callable(mask_for):
+        return {}
+    out = {}
+    for n in npcs:
+        try:
+            word = mask_for(n['name'], n.get('ref_id', ''))
+        except Exception:
+            word = ''
+        if word:
+            out[n['name']] = word
+    return out
+
+
+def _effect_fields(ctx: dict, found: dict) -> dict:
+    """What effects.py needs on a row with effects, also for an edit or a restore later: where and when it was typed,
+    the player's name and the children in the talk."""
+    speakers = _speakers(ctx)
+    minors = [s.get('name') for s in speakers if isinstance(s, dict) and s.get('name') and _minor(s)]
+    fields = {'effects': found, 'place': worldlog.talk_place(speakers), 'game_time': _game_time(ctx), 'player': _player(ctx)}
+    return dict(fields, minors=minors) if minors else fields
+
+
+def _fill_effect_fields(store, row: dict) -> None:
+    """An edit gave a plain event its first effects: the fields process would have set, from the row itself (its day
+    and hour, its NPCs), the talk going on now when it is that talk's, and the player's name."""
+    speakers = lw_state.load_conversation() if live(row) else []
+    if 'game_time' not in row:
+        row['game_time'] = worldlog._game_day(row.get('day'), row.get('hour'))
+    if not isinstance(row.get('place'), dict):
+        row['place'] = worldlog.talk_place(speakers)
+    if not row.get('player'):
+        row['player'] = lw_state.load_player_name() or ''
+    if 'minors' not in row:
+        people = worldlog.read_people(store)
+        minor_names = {s.get('name') for s in speakers if isinstance(s, dict) and _minor(s)}
+        minors = [n['name'] for n in row.get('npcs') or [] if isinstance(n, dict) and n.get('name') and (
+            n['name'] in minor_names or (worldlog.lookup(people, worldlog.person(n['name'], '', n.get('ref_id'))) or {}).get('minor'))]
+        if minors:
+            row['minors'] = minors
+
+
+def _note_place(ctx: dict) -> None:
+    """A cover ends once a talk happens somewhere else (only looked at while the game channel has one)."""
+    if os.path.exists(os.path.join(lw_state.DATA_DIR, effects.COVER_FILE)):
+        effects.note_place(_speakers(ctx), _game_time(ctx))
 
 
 def _nothing(event) -> bool:
@@ -312,7 +436,12 @@ def _body_pattern(text: str) -> str:
 
 
 def _changed(row: dict) -> bool:
-    return row.get('status') == 'removed' or sent_text(row['text'], row.get('mode')) != row.get('shown')
+    return row.get('status') == 'removed' or _resent(row) != row.get('shown')
+
+
+def _resent(row: dict) -> str:
+    """The row as the model should read it now."""
+    return sent_text(row['text'], row.get('mode'), row.get('effects'))
 
 
 def _rewrite(content: str, row: dict) -> str:
@@ -322,7 +451,7 @@ def _rewrite(content: str, row: dict) -> str:
     if row.get('status') == 'removed':
         # the event with Mantella's narration marks around it ([...], *...* or (...))
         return re.sub(r'(?:[*(\[]\s*)?' + body + r'(?:\s*[*)\]])?\s*', '', content, count=1)
-    return re.sub(body, lambda m: sent_text(row['text'], row.get('mode')), content, count=1)
+    return re.sub(body, lambda m: _resent(row), content, count=1)
 
 
 def _rewrite_message(content, rows: list) -> tuple:
@@ -435,7 +564,7 @@ def fix_thread(thread, store) -> int:
                             row['gone'] = True
                             removed_here = True
                         else:
-                            row['shown'] = sent_text(row['text'], row.get('mode'))
+                            row['shown'] = _resent(row)
                             events[j] = row['shown'] + '\n'
                         changed += 1
                         break
@@ -614,15 +743,31 @@ def change(store, event_id: str, text: str | None = None, mode: str | None = Non
             return 'That custom event was already taken back.'
         old = row['text']
         new_text = ' '.join(str(text or '').split())[:MAX_TEXT] if text is not None else old
-        new_mode = mode if mode in (SILENT, NARRATED) else row.get('mode', NARRATED)
+        # the edit box shows the event with its effect prefixes (effects.prefixes): the edited prefixes are the effects
+        typed_mode, new_effects, new_text = split_prefixes(new_text) if text is not None else (
+            None, dict(row.get('effects') or {}), old)
+        new_mode = mode if mode in (SILENT, NARRATED) else (typed_mode or row.get('mode', NARRATED))
+        new_effects = effects.classify(new_effects, new_text, row.get('player') or lw_state.load_player_name() or '',
+                                       [n.get('name') for n in row.get('npcs') or [] if isinstance(n, dict)])
         if not remove and not new_text:
             remove = True
-        if not remove and new_text == old and new_mode == row.get('mode'):
+        effects_changed = new_text != old or new_effects != (row.get('effects') or {})
+        if not remove and not effects_changed and new_mode == row.get('mode'):
             return 'Nothing changed.'
+        if remove or effects_changed:
+            effects.revert(store, row)  # what it changed goes with it; an edit applies again below
         if remove:
             row.update(status='removed', removed_by='tab', removed_at=time.time())
         else:
             row.update(text=new_text, mode=new_mode, edited_at=time.time())
+            if new_effects:
+                row['effects'] = new_effects
+                _fill_effect_fields(store, row)
+            else:
+                row.pop('effects', None)
+                row.pop('effect_state', None)
+            if effects_changed:
+                effects.apply(store, row)
         notes = []
         if live(row) and not row.get('remembered'):
             notes.append('Applies from the next reply of this talk and goes into its memory.')
@@ -667,6 +812,7 @@ def restore(store, event_id: str) -> str:
         if row.get('gone') and live(row):
             return 'That event was already taken out of this talk; type it again instead.'
         row.update(status='active', restored_at=time.time())
+        effects.restore(store, row)
         notes = []
         for place in row.get('remembered') or []:
             fixes = place.get('fixes') or []

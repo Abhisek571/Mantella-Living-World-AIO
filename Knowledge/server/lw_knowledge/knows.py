@@ -105,12 +105,15 @@ def knows_lines(name, base_id, quest_states, db_path=None):
         return []
 
 
-def knows_block(name, base_id, quest_states, db_path=None, speakers=1):
+def knows_block(name, base_id, quest_states, db_path=None, speakers=1, dead=None):
     """The block for the system prompt: what the NPC knows, and their secret, or '' when there is nothing.
-    speakers: how many NPCs share this talk; with others there, the secret is marked as never said in front of them."""
+    speakers: how many NPCs share this talk; with others there, the secret is marked as never said in front of them.
+    dead: base ids of people the game says are dead; a line naming one of them is left out unless it is about a death
+    ("Saadia works here" is not said once Saadia is dead)."""
     try:
         rows = _rows(name, base_id, db_path)  # one query for both the lines and the secret
-        lines, secret = _plain_lines(rows, quest_states), _secret_lines(rows, quest_states)
+        alive = lambda texts: [t for t in texts if not K.names_the_dead(t, dead, name)]
+        lines, secret = alive(_plain_lines(rows, quest_states)), alive(_secret_lines(rows, quest_states))
         if not lines and not secret:
             return ''
         text = f"What {name} knows (and nothing beyond it about these matters):\n" + '\n'.join(f"- {l}" for l in lines)

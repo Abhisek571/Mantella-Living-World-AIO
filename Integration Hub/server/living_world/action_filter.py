@@ -62,6 +62,7 @@ ADULT_GATES = {'close', 'intimate', 'adult'}
 #   rated          not rated ("unrated" only ever comes with intimate+scene, both closed when unknown)
 #   scene          not in a scene (scene-only actions shut; only action files that declare the gate read it)
 #   affection      no affection value: Affection not offered (written later; one cache rewrite at a first meeting)
+#   awww           not being touched: Touch's StopTouch not offered (Touch writes 1 while an Awwww scene runs, 0 after)
 #   maras, maras_on, maras_tracked   no M.A.R.A.S state: its actions not offered (Relationships writes them at once)
 #   nff, surv_warm, mlwq_lines       not an NFF follower, no warming, no dialogue lines: not offered (written at once
 #                                    or later by their module)
@@ -82,7 +83,7 @@ def gate_keys(gates: dict) -> set[str]:
                 keys.add(GATE_KEY[part])
     return keys
 
-_cache: dict = {'dir': None, 'stamp': None, 'gates': {}}
+_cache: dict = {'dir': None, 'stamp': None, 'gates': {}, 'names': {}}
 
 
 def with_settings(gates: dict[str, str], extra) -> dict[str, str]:
@@ -102,7 +103,7 @@ def load_gates(actions_dir: str = 'data/actions') -> dict[str, str]:
         return {}
     if _cache['dir'] == actions_dir and _cache['stamp'] == stamp:
         return _cache['gates']
-    gates = {}
+    gates, names = {}, {}
     for f in files:
         try:
             with open(os.path.join(actions_dir, f), encoding='utf-8') as fh:
@@ -112,8 +113,21 @@ def load_gates(actions_dir: str = 'data/actions') -> dict[str, str]:
         for action in data if isinstance(data, list) else [data]:  # Mantella also loads files holding a list
             if isinstance(action, dict) and action.get('lw_gate') and action.get('name'):
                 gates[action['name']] = action['lw_gate']
-    _cache.update(dir=actions_dir, stamp=stamp, gates=gates)
+            if isinstance(action, dict) and action.get('name') and isinstance(action.get('identifier'), str):
+                names[game_identifier(action['identifier'])] = action['name']
+    _cache.update(dir=actions_dir, stamp=stamp, gates=gates, names=names)
     return gates
+
+
+def game_identifier(identifier: str) -> str:
+    """An action file's identifier as Mantella sends it to the game: with the "mantella_" prefix."""
+    return identifier if identifier.startswith('mantella_') else 'mantella_' + identifier
+
+
+def action_names(actions_dir: str = 'data/actions') -> dict[str, str]:
+    """Action identifier as the game gets it -> tool name, from the same action files as load_gates."""
+    load_gates(actions_dir)
+    return _cache['names'] if _cache['dir'] == actions_dir else {}
 
 
 def _name(tool: dict) -> str:
@@ -151,6 +165,118 @@ def filter_actions(actions: list[dict], speakers: list[dict], gates: dict[str, s
     else:
         keep = [a for a in actions if not gates.get(_name(a))]
     return sorted(keep, key=_name)
+
+
+def _find_speaker(name, speakers: list[dict]) -> dict | None:
+    """The speaker called name, ignoring case; Mantella numbers a second NPC of the same name ("Whiterun Guard 1")."""
+    wanted = str(name or '').strip().lower()
+    for candidate in (wanted, re.sub(r'\s+\d+$', '', wanted)):
+        found = next((s for s in speakers or [] if str(s.get('name') or '').strip().lower() == candidate), None)
+        if found is not None:
+            return found
+    return None
+
+
+def refused_for_speaker(actions: list[dict], speakers: list[dict], gates: dict[str, str], names: dict[str, str],
+                        default_speaker: str | None = None) -> list[dict]:
+    """Group talks: the gated actions about to go to the game that the NPC doing them may not use. That NPC is the
+    action's "speaker", else default_speaker. Refused: an NPC who is not among the speakers (fail closed), one whose
+    gate is closed, or a close, intimate or adult action while a child or an unconfirmed age is in the talk (as
+    filter_actions). An action naming nobody is never refused: the game picks who does it, as before."""
+    anyone_not_adult = any(not adult(s) for s in speakers or [])
+    refused = []
+    for action in actions:
+        gate = gates.get(names.get(str(action.get('identifier') or ''), ''))
+        who = action.get('speaker') or default_speaker
+        if not gate or not who:
+            continue
+        npc = _find_speaker(who, speakers)
+        adult_only = bool(ADULT_GATES & set(gate.split('+')))
+        if npc is None or not may_use(npc, gate) or (adult_only and anyone_not_adult):
+            refused.append(action)
+    return refused
+
+
+# Followers' leave order with own_leave off (the Annoyances group "Losing favour", off by default): a follower leaves
+# only when the player's newest words send them away. Phrases, not single words, so "let's leave this cave" is no ask;
+# a clear dismissal in other words still counts (err towards allowing).
+ORDER_ACTION = 'mantella_mlw_order'
+OWN_CHOICE = ' (also by own choice)'  # in the order's description; left out while own_leave is off
+LEAVE_ASKS = ('leave the party', 'leave my party', 'leave our party', 'leave us', 'you can leave', 'you may leave',
+              'you should leave', 'go home', 'head home', 'go back home', 'return home', 'part ways', 'parting ways',
+              'go our separate ways', 'go your own way', 'dismiss', 'you are free to go', "you're free to go", 'you can go',
+              'you may go', 'stop following', 'no longer need you', "don't need you", 'do not need you', 'be on your way',
+              'leave the group', 'quit the party', 'go back to', 'wait at home', 'disband', 'go away', 'get lost',
+              'begone', "you're fired", 'you are fired', 'dismissed', 'wait here and stay', 'stay here for good', 'stay here from now on')
+_LEAVE_ASK = re.compile('|'.join(r'\b' + re.escape(phrase) for phrase in LEAVE_ASKS), re.I)
+# A bare "leave" ("Lydia, leave.", "I want you to leave") asks too, but not leaving a place ("leave this cave", "leave
+# the city", "leave here") or leaving together or alone ("let's leave", "we leave", "I'll leave").
+_BARE_LEAVE = re.compile(r"\bleave\b(?!\s+(?:this|the|here|these|those)\b)", re.I)
+_OWN_LEAVE = re.compile(r"\b(?:let'?s|let us|we|we'll|we will|should we|shall we|i|i'll|i will|i'm|time to)\s+(?:\w+\s+)?leave\b",
+                        re.I)
+
+
+def player_asks_leave(player_line: str) -> bool:
+    """The player's words send a follower away: a phrase of LEAVE_ASKS, or a bare "leave" that is no leaving together."""
+    line = player_line or ''
+    if _LEAVE_ASK.search(line):
+        return True
+    return bool(_BARE_LEAVE.search(line)) and not _OWN_LEAVE.search(line)
+
+
+def unasked_leave(action: dict, player_line: str) -> bool:
+    """A Followers leave order the player's newest words did not ask for."""
+    if not isinstance(action, dict) or str(action.get('identifier') or '') != ORDER_ACTION:
+        return False
+    arguments = action.get('arguments') if isinstance(action.get('arguments'), dict) else {}
+    return str(arguments.get('order') or '').strip().lower() == 'leave' and not player_asks_leave(player_line)
+
+
+# Mantella's own follow pair only starts or ends a temporary walk behind the player. For a party member (the Followers
+# module) it would leave them in the party after "you can go home", so only the party's own actions are used there.
+JOIN_ACTION = 'mantella_mlw_join'
+BASIC_FOLLOW = 'mantella_npc_follow'
+BASIC_FOLLOW_NAMES = {'Follow', 'Unfollow'}
+ORDER_NAME = 'FollowerOrder'
+
+
+def without_basic_follow(tools: list[dict], speakers: list[dict], gates: dict[str, str]) -> list[dict]:
+    """The tools without Mantella's Follow and Unfollow when every speaker takes party orders instead."""
+    if not speakers or ORDER_NAME not in {_name(t) for t in tools}:
+        return tools
+    if not all(may_use(s, gates.get(ORDER_NAME)) for s in speakers):
+        return tools
+    return [t for t in tools if _name(t) not in BASIC_FOLLOW_NAMES]
+
+
+def _does(action: dict) -> set[str]:
+    """Who an action names as doing it, in lower case; empty when it names nobody."""
+    source = (action.get('arguments') or {}).get('source') if isinstance(action.get('arguments'), dict) else None
+    names = source if isinstance(source, list) else [source or action.get('speaker')]
+    return {str(n).strip().lower() for n in names if n}
+
+
+def without_double_follow(actions: list[dict]) -> list[dict]:
+    """The actions without a basic follow for someone who joins the party in the same reply."""
+    joining = [_does(a) for a in actions if isinstance(a, dict) and a.get('identifier') == JOIN_ACTION]
+    if not joining:
+        return actions
+    return [a for a in actions if not (isinstance(a, dict) and a.get('identifier') == BASIC_FOLLOW
+                                       and any(not _does(a) or not who or _does(a) <= who for who in joining))]
+
+
+def without_own_choice(tools: list[dict]) -> list[dict]:
+    """The tools with "(also by own choice)" taken out of Followers' order description (copies; the rest unchanged)."""
+    out = []
+    for tool in tools:
+        order = (((tool.get('function') or {}).get('parameters') or {}).get('properties') or {}).get('order')
+        if _name(tool) != 'FollowerOrder' or not isinstance(order, dict) or OWN_CHOICE not in str(order.get('description')):
+            out.append(tool)
+            continue
+        tool = json.loads(json.dumps(tool))
+        tool['function']['parameters']['properties']['order']['description'] = order['description'].replace(OWN_CHOICE, '')
+        out.append(tool)
+    return out
 
 
 def speaker_note(actions: list[dict], speakers: list[dict], gates: dict[str, str]) -> str:

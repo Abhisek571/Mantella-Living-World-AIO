@@ -137,6 +137,51 @@ if [ -n "$C" ]; then
   check "child in the talk: friend reserved" "$(t Status "[$SF]")" 'tier=0 standing=1'
 fi
 
+note "12/15 exhibitionist friend in public is not hushed; the same friend without the flag is"
+t SetOpen "[$SF,false]" >/dev/null; t SetDuty "[$SF,0]" >/dev/null; t SetOverride "[$SF,0]" >/dev/null
+t SetRank "[$SF,1]" >/dev/null; t SetAppetite "[$SF,20]" >/dev/null
+t SetPublicRadius "[1024.0]" >/dev/null
+call ObjectReference MoveTo "[$SF,200.0,0.0,0.0,true]" "$P" >/dev/null; sleep 4
+call ObjectReference MoveTo "[$MF,90.0,0.0,0.0,true]" "$SF" >/dev/null; sleep 2
+t SetExhibitionist "[$SF,true]" >/dev/null
+check "exhibitionist in public: bold" "$(t Status "[$SF]")" 'tier=1 standing=1 .*public=true'
+t SetExhibitionist "[$SF,false]" >/dev/null
+check "not an exhibitionist in public: reserved" "$(t Status "[$SF]")" 'tier=0 standing=1 .*public=true'
+t SetPublicRadius "[0.0]" >/dev/null
+
+note "13/15 kisses from a touch session raise a close NPC once an hour; an angry end cools"
+t SetIntimate "[$SF,1]" >/dev/null; t SetArousal "[$SF,30.0]" >/dev/null; t ForgetKiss "[$SF]" >/dev/null
+t TouchEnded "[$SF,\"kisses=1;french=1;mood=melting\"]" >/dev/null; sleep 2
+check "warm kisses: +15" "$(t Status "[$SF]")" 'arousal=(4[3-7])\.'
+t TouchEnded "[$SF,\"kisses=1;mood=smiling\"]" >/dev/null; sleep 2
+check "second session within the hour: no raise" "$(t Status "[$SF]")" 'arousal=(4[3-7])\.'
+t TouchEnded "[$SF,\"pokes=3;mood=furious\"]" >/dev/null; sleep 2
+check "angry end: -10" "$(t Status "[$SF]")" 'arousal=(3[3-7])\.'
+t SetIntimate "[$SF,0]" >/dev/null; t ForgetKiss "[$SF]" >/dev/null
+
+note "14/15 a badly hurt friend is not in the mood: reason instead of the level, BecomeAroused raises half"
+t SetIntimate "[$SF,1]" >/dev/null; t SetArousal "[$SF,85.0]" >/dev/null; t ForgetWhy "[$SF]" >/dev/null
+t SetHealthPercent "[$SF,0.3]" >/dev/null
+check "hurt: mood reason" "$(t Why "[$SF,null]")" 'mood=is badly hurt'
+LOG=$(talk "$SF")
+check "hurt: reason line, no level line" "$LOG" 'badly hurt, so (she|he) is not much in the mood' 'actively trying|asks the player directly'
+t SetArousal "[$SF,30.0]" >/dev/null
+t Arouse "[$SF]" >/dev/null; sleep 2
+check "hurt: BecomeAroused raises half (+5)" "$(t Status "[$SF]")" 'arousal=(3[3-7])\.'
+t SetHealthPercent "[$SF,1.0]" >/dev/null; t SetIntimate "[$SF,0]" >/dev/null
+
+note "15/15 a married couple, both aroused, alone with the player: one glance line"
+WF="{\"form\":\"$W\"}"
+con "player.moveto ${M#0x}"; sleep 2
+call ObjectReference MoveTo "[$MF,80.0,0.0,0.0,true]" "$WF" >/dev/null; sleep 2
+t SetArousal "[$MF,85.0]" >/dev/null; t SetArousal "[$WF,85.0]" >/dev/null
+check "Alvor and Sigrid count as a couple" "$(t Why "[$MF,$WF]")" 'couple=true'
+t Finish >/dev/null; sleep 1; t Begin >/dev/null; sleep 1
+t Join "[$MF]" >/dev/null; sleep 3; t Join "[$WF]" >/dev/null; sleep 35   # couples are checked every 30 s
+check "couple glance line" "$(t Log)" '(Alvor and Sigrid|Sigrid and Alvor) are both aroused and keep glancing'
+t SetArousal "[$WF,0.0]" >/dev/null
+con "player.moveto ${S#0x}"; sleep 2
+
 note "cleanup"
 t Finish >/dev/null
 reset "$SF"; reset "$MF"

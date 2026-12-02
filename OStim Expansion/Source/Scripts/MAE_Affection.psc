@@ -39,6 +39,8 @@ string Property LIST_IN_SCENE = "MAE_InScene" AutoReadOnly
 float Property DEFAULT_SECONDS = 30.0 AutoReadOnly
 ; A start that never reached ostim_thread_start (actors walk together first, often 45 s) stops blocking after this.
 float Property START_TIMEOUT = 240.0 AutoReadOnly
+; The kinds the aftercare line names, when she can share them (MAE_Aftercare opens the close kinds for a few minutes).
+string Property AFTERCARE_KINDS = "hug,cuddle" AutoReadOnly
 ; How far from the player a free chair may be.
 float Property FURNITURE_RADIUS = 1000.0 AutoReadOnly
 
@@ -112,6 +114,8 @@ Event OnNpcAdded(Form akActor)
 	LockFile()
 	string path = GateFile(npc)
 	WriteFact(npc, path)
+	MAE_Together.WriteFact(npc, path)
+	Positions.WriteFavourites(npc, path)
 	SetScene(npc, SceneThread(npc), path)  ; from OStim's state now, so a value left from an earlier scene can't stay on
 	JsonUtil.Save(path)
 	fileLock = false
@@ -135,6 +139,48 @@ Event OnRefreshNpc(Form akActor)
 	fileLock = false
 EndEvent
 
+; After a scene with the player (MAE_Live): the times together, her favourite positions and the affection kinds of the aftercare window, written
+; to her file if she has one (she has talked; a scene among strangers makes no files).
+Function Refresh(Actor akNpc)
+	If !akNpc || akNpc == PlayerRef
+		Return
+	EndIf
+	LockFile()
+	string path = GateFile(akNpc)
+	If JsonUtil.JsonExists(path)
+		bool kindsChanged = WriteFact(akNpc, path)
+		bool favouritesChanged = Positions.WriteFavourites(akNpc, path)
+		If MAE_Together.WriteFact(akNpc, path) || kindsChanged || favouritesChanged
+			JsonUtil.Save(path)
+		EndIf
+	EndIf
+	fileLock = false
+EndFunction
+
+; " For a few minutes afterwards they stay close: a hug or cuddling would fit." when she can share those kinds with the
+; player now (the aftercare window opens them for anyone), else "". The names come from affection.json.
+string Function AftercareLine(Actor akNpc)
+	string kinds = KindsFor(akNpc)
+	string[] wanted = PapyrusUtil.StringSplit(AFTERCARE_KINDS, ",")
+	string fits = ""
+	int i = 0
+	While i < wanted.Length
+		string kindName = JsonUtil.GetStringValue(LIST_FILE, "name_" + wanted[i], "")
+		If kindName != "" && StringUtil.Find(kinds, kindName) >= 0
+			If fits == ""
+				fits = kindName
+			Else
+				fits += " or " + kindName
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
+	If fits == ""
+		Return ""
+	EndIf
+	Return " For a few minutes afterwards they stay close: " + fits + " would fit."
+EndFunction
+
 ; Waits while another handler writes an NPC file (at most 5 s, so a lost handler can't block it for good).
 Function LockFile()
 	int tries = 0
@@ -146,11 +192,11 @@ Function LockFile()
 EndFunction
 
 ; The kinds for her standing now: with the intimate kinds only while she is intimate with the player, and only the
-; open kinds while she is not close.
+; open kinds while she is not close. The few minutes after a scene with the player (MAE_Aftercare) count as close.
 string Function KindsFor(Actor akNpc)
 	If Ask.IsIntimate(akNpc)
 		Return StorageUtil.GetStringValue(akNpc, KEY_KINDS_INTIMATE, "")
-	ElseIf Ask.IsClose(akNpc)
+	ElseIf Ask.IsClose(akNpc) || MAE_Aftercare.IsOpen(akNpc)
 		Return StorageUtil.GetStringValue(akNpc, KEY_KINDS, "")
 	EndIf
 	Return StorageUtil.GetStringValue(akNpc, KEY_KINDS_OPEN, "")
@@ -183,9 +229,10 @@ bool Function WriteFact(Actor akNpc, string asPath)
 	Return true
 EndFunction
 
-; Close to the player (the Hub's standing), Always willing, or accepted a scene with the player today.
+; Close to the player (the Hub's standing), Always willing, in the minutes after a scene with the player, or accepted a
+; scene with the player today.
 bool Function FactFor(Actor akNpc)
-	If Ask.IsClose(akNpc) || StorageUtil.GetIntValue(akNpc, "MLW_Intimate", 0) == 1
+	If Ask.IsClose(akNpc) || StorageUtil.GetIntValue(akNpc, "MLW_Intimate", 0) == 1 || MAE_Aftercare.IsOpen(akNpc)
 		Return true
 	EndIf
 	Return StorageUtil.GetIntValue(akNpc, "MAE_AcceptedDay", -1) == Utility.GetCurrentGameTime() as int
@@ -491,7 +538,7 @@ bool Function RequestScene(Actor akNpc, string asKind, string asWho, float now, 
 		Log("REFUSED|the player is not in the talk|" + asKind)
 		Return false
 	EndIf
-	If !Ask.IsClose(akNpc) && !OpenKind(asKind)
+	If !Ask.IsClose(akNpc) && !OpenKind(asKind) && !MAE_Aftercare.IsOpen(akNpc)
 		Log("REFUSED|not close|" + asKind)
 		Return false
 	EndIf

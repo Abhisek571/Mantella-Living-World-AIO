@@ -49,6 +49,21 @@ class Conditions(unittest.TestCase):
         self.assertEqual(WK.parse_conditions("quest: MQ104 = 90"), {'quest': 'MQ104', 'stage_min': 90, 'stage_max': 90})
         self.assertEqual(WK.parse_conditions("quest: MQ104 not done"), {'quest': 'MQ104', 'completed': False})
 
+    def test_owned_cell(self):
+        self.assertEqual(WK.parse_conditions("owned: Skyrim.esm|0x0165A8"), {'owned': 'Skyrim.esm|0x0165A8'})
+        self.assertEqual(WK.conditions_text(WK.parse_conditions("owned: Skyrim.esm|0x0165A8")),
+                         "owned: Skyrim.esm|0x0165A8")
+        self.assertEqual(WK.check_conditions({'owned': 'Skyrim.esm|0x0165A8'}), {'owned': 'Skyrim.esm|0x0165A8'})
+        with self.assertRaises(WK.ConditionError):
+            WK.parse_conditions("owned: Breezehome")
+        home = npc(location="Whiterun")
+        cond = WK.parse_conditions("owned: Skyrim.esm|0x0165A8")
+        self.assertFalse(WK.passes(cond, home, NO_GAME, {}))  # not looked at yet: not met
+        self.assertFalse(WK.passes({'not': cond}, home, NO_GAME, {}))  # and not "not owned" either
+        owned = WK.game_state({"int": {"owned:skyrim.esm|0165a8": 1}})
+        self.assertTrue(WK.passes(cond, home, owned, {}))
+        self.assertFalse(WK.passes(cond, home, WK.game_state({"int": {"owned:skyrim.esm|0165a8": 0}}), {}))
+
     def test_every_quest_operator(self):
         expected = {'>=': {'stage_min': 90}, '<=': {'stage_max': 90}, '>': {'stage_min': 91}, '<': {'stage_max': 89},
                     '==': {'stage_min': 90, 'stage_max': 90}, '=': {'stage_min': 90, 'stage_max': 90}}
@@ -104,6 +119,20 @@ class Conditions(unittest.TestCase):
         visitor = WK.npc_view("1", {"name": "A", "hold": "Whiterun", "here_hold": "Rift"}, {"home": "Riverwood", "hold": "Whiterun Hold"})
         self.assertTrue(WK.passes({'hold': 'the rift'}, visitor, NO_GAME, {}))
         self.assertTrue(WK.passes({'location': 'Riverwood'}, visitor, NO_GAME, {}))
+
+    def test_location_inside_a_city_building(self):
+        # an NPC inside an inn, palace or house of a city is in that city (shipped places.json)
+        for place, town in (("The Bannered Mare", "Whiterun"), ("Dragonsreach", "Whiterun"),
+                            ("Understone Keep", "Markarth"), ("Silver-Blood Inn", "Markarth"),
+                            ("Aretino Residence", "Windhelm"), ("House of Clan Cruel-Sea", "Windhelm"),
+                            ("The White Phial", "Windhelm"), ("Temple of Talos", "Windhelm"),
+                            ("Brina's House", "Dawnstar"), ("Nepos' House", "Markarth"),
+                            ("Haelga's Bunkhouse", "Riften"), ("Thalmor Headquarters", "Solitude")):
+            inside = npc(location=place)
+            self.assertTrue(WK.passes({'location': town}, inside, NO_GAME, {}), place)
+            self.assertFalse(WK.passes({'location': 'Falkreath'}, inside, NO_GAME, {}), place)
+        # a farm outside the walls is not in the city
+        self.assertFalse(WK.passes({'location': 'Whiterun'}, npc(location="Pelagia Farm"), NO_GAME, {}))
 
     def test_faction_from_npc_file_and_game(self):
         member = npc(groups=["Companions"], work="blacksmith", guard=1)
@@ -236,6 +265,7 @@ class Packs(unittest.TestCase):
         self.assertEqual(checks['stringList']['faction_plugins'], ["skyrim.esm"])
         self.assertEqual(checks['intList']['faction_ids'], [0x01BDB3])
         self.assertEqual(checks['intList']['global_ids'], [0x39])
+        self.assertEqual(checks['stringList']['cell_keys'], [])
         channel = os.path.join(self.tmp.name, "channel")
         self.assertFalse(WK.write_checks(channel, packs, state))  # no game folder: nothing written
         os.makedirs(channel)
@@ -451,6 +481,77 @@ class Hooks(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(H.CHANNEL_DIR, WK.CHECKS_FILE)))
 
 
+class ShippedPacks(unittest.TestCase):
+    """Packs the module ships (SKSE/Plugins/MantellaSoftware/data/living_world/knowledge_packs)."""
+    FOLDER = os.path.join(ROOT, "SKSE", "Plugins", "MantellaSoftware", "data", "living_world", "knowledge_packs")
+
+    def setUp(self):
+        self.packs = WK.load_packs(self.FOLDER)
+        self.state = WK.load_state(os.devnull)
+
+    def test_packs_parse_without_problems(self):
+        self.assertTrue(self.packs)
+        for pack in self.packs:
+            self.assertEqual(pack["problems"], [], pack["id"])
+            self.assertFalse(WK.editable(pack))
+            for entry in pack["entries"]:
+                self.assertEqual(entry["problems"], [], entry["id"])
+
+    def test_every_hold_news_fact_ends_with_its_quest(self):
+        # a fact about what is wrong now lies once its quest is over: each one names the quest that ends it
+        pack = next(p for p in self.packs if p["id"] == "hold_news")
+        for entry in pack["entries"]:
+            self.assertIn("quest:", WK.conditions_text(entry["conditions"]), entry["id"])
+
+    def test_dawnstar_nightmares_last_until_waking_nightmare_is_done(self):
+        local = npc("Hroki", "80F124", location="Dawnstar")
+        stranger = npc("Hulda", "013BA3", location="Whiterun")
+        running = {**NO_GAME, "stages": {"da16": 10}, "done": {"da16": False}}
+        chosen = WK.select(self.packs, self.state, [local, stranger], running, "always", 500)
+        texts = {e["id"]: names for e, names in chosen}
+        self.assertEqual(texts.get("dawnstar_nightmares"), ["Hroki"])
+        over = {**NO_GAME, "stages": {"da16": 100}, "done": {"da16": True}}
+        chosen = WK.select(self.packs, self.state, [local], over, "always", 500)
+        self.assertNotIn("dawnstar_nightmares", [e["id"] for e, _ in chosen])
+        told = WK.select(self.packs, self.state, [local], over, "relevant", 500, "Do you still have nightmares?")
+        self.assertEqual([e["id"] for e, _ in told], ["dawnstar_nightmares_over"])
+
+    def test_markarth_murder_only_after_the_conspiracy_starts(self):
+        local = npc("Hroki", "80F124", location="Markarth")
+        before = {**NO_GAME, "stages": {"ms01": 0}, "done": {"ms01": False}}
+        self.assertEqual(WK.select(self.packs, self.state, [local], before, "always", 500), [])
+        started = {**NO_GAME, "stages": {"ms01": 10}, "done": {"ms01": False}}
+        self.assertEqual([e["id"] for e, _ in WK.select(self.packs, self.state, [local], started, "always", 500)],
+                         ["markarth_market_murder"])
+
+
+class OwnedCells(unittest.TestCase):
+    def test_owned_cells_are_listed_for_the_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(os.path.join(tmp, "p.json"), {"entries": [{"text": "A", "conditions": "owned: Skyrim.esm|0x0165A8"}]})
+            checks = WK.game_checks(WK.load_packs(tmp), WK.load_state(os.devnull))
+        self.assertEqual(checks['stringList']['cell_keys'], ["skyrim.esm|0165a8"])
+        self.assertEqual(checks['stringList']['cell_plugins'], ["skyrim.esm"])
+        self.assertEqual(checks['intList']['cell_ids'], [0x0165A8])
+
+    def test_your_homes_names_the_player_once_the_house_is_bought(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            H.CHANNEL_DIR = tmp
+            H.reset()
+            os.makedirs(os.path.join(tmp, "npc"))
+            write(os.path.join(tmp, "npc", "013BA3.json"), {"string": {"name": "Hulda", "location": "Whiterun"}})
+            write(os.path.join(tmp, "conversation.json"), {"string": {"player": "Vega"}, "stringList": {"speakers": ["013BA3"]}})
+            old = WK.load_packs
+            WK.load_packs = lambda folder=None: old(ShippedPacks.FOLDER)
+            try:
+                self.assertNotIn("Breezehome", H.world_block())
+                write(os.path.join(tmp, "knowledge_checked.json"),
+                      {"string": {"player": "Vega"}, "int": {"owned:skyrim.esm|0165a8": 1}})
+                self.assertIn("Vega bought Breezehome", H.world_block())
+            finally:
+                WK.load_packs = old
+
+
 class FakeComponent:
     def __init__(self, kind, *args, **kwargs):
         self.kind, self.args, self.kwargs = kind, args, kwargs
@@ -511,6 +612,22 @@ class Page(unittest.TestCase):
         self.assertIn('tooltip-icon', html)
         table = next(c for c in gr.made if c.kind == 'Dataframe')
         self.assertEqual(table.kwargs['value']()[0][:5], ['mod', 'mod', 'Some Mod', 1, 'Yes'])
+
+    def test_every_button_has_its_own_id_and_hover_text(self):
+        import re
+        gr = self.build()
+        ids = [c.kwargs.get('elem_id') for c in gr.made if c.kind == 'Button']
+        self.assertTrue(ids and None not in ids, ids)
+        self.assertEqual(len(ids), len(set(ids)))
+        css = ' '.join(c.args[0] for c in gr.made if c.kind == 'HTML' and c.args and isinstance(c.args[0], str)
+                       and c.args[0].startswith('<style>'))
+        self.assertEqual(set(re.findall(r'#([\w-]+):hover::after\{content:', css)), set(ids))
+
+    def test_hover_text_is_escaped_and_empty_is_harmless(self):
+        css = UI._button_tips({'lw-b-x': 'Say "hi" </style>'})
+        self.assertIn(r'#lw-b-x:hover::after{content:"Say \"hi\" \3c /style>"}', css)
+        self.assertEqual(css.count('</style>'), 1)
+        self.assertEqual(UI._button_tips({}), '<style></style>')
 
     def test_page_actions(self):
         gr = self.build()

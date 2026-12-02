@@ -176,5 +176,149 @@ class ProfileMatching(unittest.TestCase):
         self.assertNotIn("home", self.TABLE["Astrid|Nord|01BDB4"])
 
 
+WINTERHOLD = {"name": "Winterhold", "hold": "Winterhold", "kind": "city"}
+
+
+def hub_npc(**kw):
+    """A game npc file as the Integration Hub writes it (flattened): every who field present, empty when unknown."""
+    npc = {"name": "Hroki", "hold": "", "home": "", "home_town": "", "race": "", "work": "", "guard": 0,
+           "follower": 0, "minor": 0, "groups": []}
+    npc.update(kw)
+    return npc
+
+
+class GameProfiles(unittest.TestCase):
+    """Rule-only profiles for NPCs profiles.json does not cover, from the game's npc file."""
+
+    def build(self, **kw):
+        return K.game_profile("Hroki", "FE0012AB", hub_npc(**kw))
+
+    def test_modded_blacksmith_knows_home_best_and_far_holds_least(self):
+        p = self.build(hold="Whiterun", home="Riverwood", home_town="Riverwood", race="Nord", work="blacksmith")
+        self.assertEqual((p["home"], p["hold"], p["profession"], p["origin_province"]),
+                         ("Riverwood", "Whiterun Hold", "blacksmith", "Skyrim"))
+        self.assertEqual(K.place_level(p, RIVERWOOD), 4)
+        self.assertEqual(K.place_level(p, WHITERUN), 3)
+        self.assertEqual(K.place_level(p, DAWNSTAR), 2)  # The Pale borders Whiterun Hold
+        self.assertEqual(K.place_level(p, WINTERHOLD), 1)
+        self.assertEqual(K.topic_level(p, "smithing"), 2)  # the profession bonus
+
+    def test_rule_only_no_ties_and_marked_as_game_built(self):
+        p = self.build(hold="Whiterun", home_town="Riverwood")
+        self.assertEqual(p["ties"], [])
+        self.assertTrue(K.is_game_built(p))
+        self.assertEqual(p["base_id"], "0012AB")
+        self.assertEqual(K.own_name(p), "")
+        self.assertEqual(K.own_name({"name": "Camilla Valerius"}), "Camilla Valerius")
+        self.assertFalse(K.is_game_built(CAMILLA))
+
+    def test_home_in_places_gives_its_town(self):
+        # a spouse moved into Breezehome lives in Whiterun, not their old editor town
+        p = self.build(hold="Whiterun", home="Breezehome", home_town="Riverwood")
+        self.assertEqual(p["home"], "Whiterun")
+
+    def test_editor_town_before_unknown_home_name(self):
+        p = self.build(hold="Rift", home="Hroki's Shack", home_town="Shor's Stone")
+        self.assertEqual((p["home"], p["hold"]), ("Shor's Stone", "The Rift"))
+        self.assertEqual(self.build(home="Hroki's Shack")["home"], "Hroki's Shack")
+
+    def test_solstheim_hold_from_the_town(self):
+        # the game's hold list has no Solstheim: Raven Rock gives it
+        self.assertEqual(self.build(home_town="Raven Rock")["hold"], "Solstheim")
+
+    def test_no_home_no_hold_knows_skyrim_only_by_name(self):
+        p = self.build(race="Wood Elf")
+        self.assertEqual((p["home"], p["hold"], p["origin_province"]), (None, None, "Valenwood"))
+        self.assertEqual(K.place_level(p, WHITERUN), 1)
+        self.assertEqual(K.place_level(p, {"name": "Valenwood", "province": "Valenwood", "kind": "province"}), 3)
+
+    def test_professions_from_work_guard_minor_and_groups(self):
+        cases = [({"work": "jarl"}, "court", "ruler"), ({"work": "steward"}, "court", "high"),
+                 ({"work": "apothecary"}, "alchemist", "common"), ({"work": "guard captain", "guard": 1}, "guard", "common"),
+                 ({"guard": 1}, "guard", "common"), ({"minor": 1, "guard": 1}, "child", "common"),
+                 ({"groups": ["Legion", "College of Winterhold"]}, "mage", "common"),
+                 ({"groups": ["Companions"]}, "mercenary", "common"), ({}, "commoner", "common")]
+        for fields, profession, standing in cases:
+            p = self.build(**fields)
+            self.assertEqual((p["profession"], p["standing"]), (profession, standing), fields)
+        self.assertEqual(self.build(groups=["College of Winterhold"])["education"], 4)
+
+    def test_travel_follows_the_job_and_followers_get_around(self):
+        self.assertEqual(self.build()["travel"], "home")
+        self.assertEqual(self.build(follower=1)["travel"], "regional")
+        self.assertEqual(self.build(groups=["Legion"])["travel"], "regional")  # soldiers, as in profiles.json
+
+    def test_custom_race_has_no_origin(self):
+        self.assertIsNone(self.build(race="Snow Elf Lich")["origin_province"])
+        self.assertEqual(self.build(race="Dark Elf")["origin_province"], "Morrowind")
+
+    def test_no_profile_without_name_or_who_fields(self):
+        self.assertIsNone(K.game_profile("", "0012AB", hub_npc()))
+        self.assertIsNone(K.game_profile("Hroki", "0012AB", {"name": "Hroki", "ref_id": "FE0012AB"}))  # older Hub
+        self.assertIsNone(K.game_profile("Hroki", "0012AB", None))
+
+    def test_bad_values_never_raise(self):
+        p = K.game_profile("Hroki", None, hub_npc(groups=5, hold=7, race=None, work=["x"]))
+        self.assertEqual((p["profession"], p["hold"], p["base_id"]), ("commoner", None, ""))
+
+
+class PlacesBeenWithYou(unittest.TestCase):
+    """Places an NPC has been to with the player count as first-hand ties."""
+
+    def test_a_new_place_becomes_level_5_inside(self):
+        p = K.with_visits(GUARD, ["Bleak Falls Barrow"])
+        self.assertEqual(K.place_level(GUARD, BARROW), 2)
+        self.assertEqual(K.place_level(p, BARROW), 5)
+        self.assertEqual(GUARD["ties"], [])  # the shared profile is never changed
+
+    def test_a_never_inside_tie_is_opened_and_ready_lines_dropped(self):
+        p = K.with_visits(dict(CAMILLA, lines="Identity: ...\nCamilla has never been inside Bleak Falls Barrow."),
+                          ["bleak falls barrow"])
+        tie = next(t for t in p["ties"] if t["place"] == "Bleak Falls Barrow")
+        self.assertEqual((tie["level"], tie["inside"]), (5, True))
+        self.assertIsNone(p["lines"])
+        self.assertFalse(CAMILLA["ties"][1]["inside"])
+
+    def test_a_place_already_known_inside_keeps_the_ready_lines(self):
+        p = K.with_visits(dict(CAMILLA, lines="Identity: ready."), ["Riverwood Trader", "Whiterun"])
+        self.assertEqual(p["lines"], "Identity: ready.")
+        self.assertEqual(len(p["ties"]), 3)
+
+    def test_nothing_visited_or_bad_input_changes_nothing(self):
+        self.assertIs(K.with_visits(CAMILLA, []), CAMILLA)
+        self.assertIs(K.with_visits(CAMILLA, None), CAMILLA)
+        self.assertIs(K.with_visits(CAMILLA, [5, "  "]), CAMILLA)
+        self.assertIsNone(K.with_visits(None, ["Whiterun"]))
+
+
+class PeopleNamed(unittest.TestCase):
+    """Who a knowledge line names, for dropping lines about people who are dead (shipped profiles.json)."""
+
+    def names(self, text, speaker=""):
+        return [name for name, _ in K.people_named(text, speaker)]
+
+    def test_full_and_unique_first_names(self):
+        self.assertEqual(self.names("Saadia serves drinks and Nazeem visits the Cloud District."), ["Saadia", "Nazeem"])
+        self.assertEqual(K.people_named("Ask Saadia.")[0][1], "013BA2")
+
+    def test_places_generic_names_hyphen_words_and_the_speaker_are_no_people(self):
+        self.assertEqual(self.names("Whiterun and Solitude Guard patrols near the Snow-Shod farm."), [])
+        self.assertEqual(self.names("Hulda runs the inn with Saadia.", "Hulda"), ["Saadia"])
+
+    def test_a_line_about_a_death_stays(self):
+        dead = {"013BA2"}
+        self.assertTrue(K.names_the_dead("Saadia will fetch more mead.", dead))
+        self.assertFalse(K.names_the_dead("Saadia was killed last week.", dead))
+        self.assertFalse(K.names_the_dead("Saadia will fetch more mead.", {"013BBF"}))
+        self.assertFalse(K.names_the_dead("Saadia will fetch more mead.", set()))
+        self.assertFalse(K.names_the_dead(None, dead))
+
+    def test_only_the_late_marks_a_death(self):
+        dead = {"013BA2"}
+        self.assertFalse(K.names_the_dead("The late Saadia kept this inn.", dead))
+        self.assertTrue(K.names_the_dead("It's late, Saadia is closing up.", dead))
+        self.assertTrue(K.names_the_dead("Saadia stays up late.", dead))
+
+
 if __name__ == "__main__":
     unittest.main()

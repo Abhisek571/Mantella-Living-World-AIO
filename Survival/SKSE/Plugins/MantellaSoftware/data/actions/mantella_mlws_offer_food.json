@@ -1,0 +1,19 @@
+{
+    "identifier": "mantella_mlws_offer_food",
+    "name": "OfferFood",
+    "description": "Hand the hungry player real food from your own pack now; they eat it.",
+    "note": "Needs Mantella Living World - Survival.",
+    "key": "OfferFood",
+    "enabled": true,
+    "lw_gate": "surv_offer=1",
+    "prompt": "If you hand the hungry player food from your own pack, begin your response with '{key}:'",
+    "allowed_games": [
+        "skyrim"
+    ],
+    "requires_response": true,
+    "is-interrupting": false,
+    "allow_repeat": false,
+    "one-on-one": true,
+    "multi-npc": true,
+    "radiant": false
+}

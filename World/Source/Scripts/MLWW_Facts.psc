@@ -119,6 +119,8 @@ Function Sync(Actor akNpc) global
 	bool changed = Put(path, "fact_saved", careDay, 3, Care(akNpc, player))
 	changed = Put(path, "fact_fought", togetherDay, 2, Together(akNpc, player)) || changed
 	changed = Put(path, "fact_customer", -1, 1, Customer(akNpc, player)) || changed
+	changed = Put(path, "fact_loan", DayOf(akNpc, "MLWW_LoanDayInt"), 2, MLWW_Loans.Text(akNpc, player)) || changed
+	changed = Put(path, "fact_lender", -1, 2, MLWW_LoanMod.TermsText(akNpc)) || changed
 	; Merged into the lines above: removed from files written by older versions.
 	changed = Put(path, "fact_healed", -1, 1, "") || changed
 	changed = Put(path, "fact_friendly_fire", -1, 1, "") || changed

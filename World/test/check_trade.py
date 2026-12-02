@@ -82,10 +82,10 @@ check('Trade: its first sentence tells offer_trade (a named item for a talked pr
 check('Trade: a ware asked for by name is offer_trade with no price agreed (shop price); no "once agreed" condition',
       'asks to buy by name' in first and 'shop price' in first and 'once agreed' not in first and 'price agreed in talk' not in first, first)
 check('Trade: no gate (offer_trade is refused by the game for anyone who is no merchant)', not data.get('lw_gate'), data.get('lw_gate'))
-KINDS = {'give_gold': 'GiveGold(akNpc, aiAmount)', 'ask_gold': 'AskGold(akNpc, aiAmount, true)', 'give_item': 'GiveItem(akNpc, asItem, aiCount)',
+KINDS = {'give_gold': 'GiveGold(akNpc, aiAmount, aiLoanDays, true, aiInterest)', 'ask_gold': 'AskGold(akNpc, aiAmount, true, aiLoanDays)', 'give_item': 'GiveItem(akNpc, asItem, aiCount)',
          'ask_item': 'AskItem(akNpc, asItem, aiCount, true)', 'offer_trade': 'OfferTrade(akNpc, asItem, aiCount, aiPrice, true)',
-         'take_gift': 'TakeGift(akNpc)'}
-check('Trade: the kind enum is the six kinds', params.get('kind', {}).get('enum') == list(KINDS), params.get('kind', {}).get('enum'))
+         'take_gift': 'TakeGift(akNpc)', 'more_time': 'MoreTime(akNpc, aiLoanDays, aiInterest, aiAmount)'}
+check('Trade: the kind enum is the seven kinds', params.get('kind', {}).get('enum') == list(KINDS), params.get('kind', {}).get('enum'))
 dispatch = block('Function', 'Trade')
 for kind, call in KINDS.items():
     check(f'Trade kind {kind}: dispatched to {call.split("(")[0]} (asking box on where gold or goods leave the player)',
@@ -110,7 +110,7 @@ check('Trade refuses a negative or absurd number for its kind before anything mo
       all(s in dispatch for s in ('aiAmount < 0 && (asKind == "give_gold" || asKind == "ask_gold")',
                                    'aiCount < 0 && (asKind == "give_item" || asKind == "ask_item" || asKind == "offer_trade")',
                                    'aiPrice < 0 && asKind == "offer_trade"'))
-      and dispatch.find('the amount, count or price named') < dispatch.find('GiveGold(akNpc, aiAmount)'), dispatch[:600])
+      and dispatch.find('the amount, count or price named') < dispatch.find('GiveGold(akNpc, aiAmount'), dispatch[:600])
 for case, want in (((-1, 0, 0, 'give_gold'), True), ((-1, 0, 0, 'give_item'), False), ((0, -1, 0, 'give_item'), True),
                    ((0, 0, -1, 'offer_trade'), True), ((0, 0, -1, 'ask_item'), False), ((0, 0, 0, 'offer_trade'), False)):
     check(f'Trade bounds: amount/count/price {case[:3]} for {case[3]} {"refused" if want else "goes on"}', trade_refuses(*case) == want, case)
@@ -148,9 +148,10 @@ check('World still writes the merchant field (the Hub line about wares)', 'JsonU
 # 000267EA: 0x40, 0x1000, 0x8000, no container), while the services factions carry 0x4000 (and 0x8000) and the merchant
 # container. A merchant is a member (rank 0+) of a faction with a merchant container, wherever he stands.
 chest = block('Function', 'Chest')
+PLUGIN = open(os.path.join(ROOT, 'plugin', 'src', 'Personal.cpp'), encoding='utf-8').read()
 check("merchant test: the actor's own factions (rank 0+) and their merchant container, before po3's fallback",
-      'akNpc.GetFactions(0, 127)' in chest and 'f.GetMerchantContainer()' in chest
-      and chest.find('GetFactions') < chest.find('GetVendorFaction'), chest)
+      'MLWW_Native.MerchantChest(akNpc)' in chest and 'a_merchant->IsInFaction(faction)' in PLUGIN
+      and chest.find('MerchantChest') < chest.find('GetVendorFaction'), chest)
 check('merchant test: never Faction.IsVendor() (it tests bit 0x1000, the wrong bit on the game data)', 'IsVendor()' not in chest, chest)
 check("merchant test: never the actor's own inventory", 'GetItemCount' not in chest and 'GetContainerForms' not in chest)
 
@@ -185,11 +186,11 @@ check('a vendor faction the NPC was taken out of (rank -1) does not count', port
 # ---------------------------------------------------------------------------------------------------------------------
 # Every result reaches the talk and the HUD
 # ---------------------------------------------------------------------------------------------------------------------
-for fn in ('Trade', 'GiveGold', 'AskGold', 'GiveItem', 'AskItem', 'OfferTrade', 'TakeGift', 'NoArguments'):
+for fn in ('Trade', 'GiveGold', 'AskGold', 'GiveItem', 'AskItem', 'OfferTrade', 'TakeGift', 'MoreTime', 'NoArguments'):
     body = block('Function', fn)
     returns = re.findall(r'\bReturn\b([^\n]*)', body)
     # Trade only hands on what the kind's function returns (each checked here too)
-    bad = [r.strip() for r in returns if not re.match(r'\s*(Done|Fail)\(', r) and not (fn == 'Trade' and re.match(r'\s*(GiveGold|AskGold|GiveItem|AskItem|OfferTrade|TakeGift)\(', r))]
+    bad = [r.strip() for r in returns if not re.match(r'\s*(Done|Fail)\(', r) and not (fn == 'Trade' and re.match(r'\s*(GiveGold|AskGold|GiveItem|AskItem|OfferTrade|TakeGift|MoreTime)\(', r))]
     check(f'{fn}: all {len(returns)} results go through Done or Fail', returns and not bad, bad)
 done, fail = block('Function', 'Done'), block('Function', 'Fail')
 check('Done: one event line in parentheses, plus the HUD line', '"(" + asFact + ".)"' in done and 'MLWW_Util.Result("trade", asHud, line)' in done)
@@ -510,7 +511,8 @@ check('script: the refusal still names the worth (the Hub reads the goods from i
 check('script: the credit used is the full value (none left over to pay back)', 'UseCredit(akNpc, value)' in give_item_src)
 check('follower: gives freely, but only what they carry', f.give_gold(200) and not f.give_gold(400) and f.give_item(999))
 stranger_rule = block('Function', 'GiveGold') + block('Function', 'GiveItem')
-check('script: the stranger rule is in GiveGold and GiveItem', stranger_rule.count('If !Free(akNpc)') == 2 and stranger_rule.count('> credit') == 2)
+check('script: the stranger rule is in GiveGold (not for a loan) and GiveItem',
+      stranger_rule.count('!Free(akNpc)') == 2 and 'If aiLoanDays <= 0 && !Free(akNpc)' in stranger_rule and stranger_rule.count('> credit') == 2)
 check('script: a child is never free, an absolute command is', 'If akNpc.IsChild()' in block('Function', 'Free') and 'MLW_CommandUntil' in block('Function', 'Free'))
 
 # live test 11: the Hub now tells a merchant to try any ware asked for with offer_trade and let the result decide; the

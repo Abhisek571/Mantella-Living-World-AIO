@@ -155,6 +155,36 @@ check('a row id is the kind, the reference and the time', murder.get('id') == 'm
 dwant = {'id', 'base', 'ref_id', 'name', 'day', 'place', 'town', 'hold', 'by_player', 'unique', 'witnesses', 'player'}
 check('a death row has every field from_death takes', dwant <= set(death) and death.get('by_player') is False, sorted(dwant - set(death)))
 
+
+
+class Place:
+    def __init__(self, name, ref):
+        self.name, self.ref = name, ref
+
+    def GetName(self):
+        return self.name
+
+    def GetFormID(self):
+        return self.ref
+
+
+cleared_fn = func('LogCleared')
+cleared_expr = expr_after(cleared_fn, 'string row = ')
+check('a cleared dungeon becomes a "cleared" row in crimes.json', 'AppendRow("cleared", row, "")' in cleared_fn)
+for named in (True, False):
+    text = run(cleared_expr.replace('(abNamed as int)', 'pint(abNamed)'), now=now, akPlace=Place('Embershard "Mine"', 0x0001ABCD),
+               hold='Whiterun', abNamed=named)
+    try:
+        cleared = json.loads(text)
+    except ValueError as e:
+        cleared = {}
+        check('cleared row is valid JSON', False, f'{e}: {text}')
+    check(f'cleared row (named={named}) has id, day, place, hold, named and player',
+          set(cleared) == {'id', 'day', 'place', 'hold', 'named', 'player'} and cleared.get('named') == int(named)
+          and cleared.get('place') == 'Embershard "Mine"' and cleared.get('id') == 'cleared-0001ABCD-52250', cleared)
+STATE = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_State.psc')).read_text(encoding='utf-8')
+check('the player is named only where famous (fame 3+ in that hold)', 'personal.LogCleared(akLeft, Fame(HoldOfLocation(akLeft)) >= 3)' in STATE)
+
 # --- rules in the code -------------------------------------------------------------------------------------------------
 check('a child is never a victim', 'akVictim.IsChild()' in crime_fn and 'akDead.IsChild()' in death_fn)
 check('the party, creatures and the player are not victims', 'akVictim.IsPlayerTeammate()' in crime_fn and '"ActorTypeNPC"' in crime_fn
@@ -180,8 +210,11 @@ check('a hood that hides the player marks the crime row (masked, as the Hub read
 check("the player's followers are never witnesses (teammate or current follower faction, also when waiting)",
       '!InParty(a)' in wit_fn and 'Function InParty(Actor akActor)' in PERSONAL and 'GetFactionRank(current) >= 0' in PERSONAL
       and '!a.IsPlayerTeammate()' not in wit_fn)
+UTIL = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Util.psc')).read_text(encoding='utf-8')
+town_fn = (re.search(r'(?m)^Location Function TownOf\(.*?^EndFunction', UTIL, re.S) or re.match('', '')).group(0)
 check('the town is a city, town or settlement location (LocTypeCity/Town/Settlement)',
-      all(f'GetFormFromFile({k}, "Skyrim.esm") as Keyword' in place_fn for k in ('0x013168', '0x013166', '0x013167')))
+      'MLWW_Util.TownOf(here)' in place_fn
+      and all(f'GetFormFromFile({k}, "Skyrim.esm") as Keyword' in town_fn for k in ('0x013168', '0x013166', '0x013167')))
 
 # --- through the Hub's adapters ----------------------------------------------------------------------------------------
 if os.path.isdir(os.path.join(HUB, 'living_world')):

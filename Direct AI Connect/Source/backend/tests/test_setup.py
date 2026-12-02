@@ -28,7 +28,15 @@ stock = (ROOT / 'Source/upstream' / S.MODULES[defs]).read_text(encoding='utf-8')
 check('1-hour cache added to the LLM tab, after Claude Prompt Caching', 'get_claude_prompt_caching_config_value())\n        llm_category.add_config_value(LLMDefinitions.get_anthropic_long_cache_config_value())' in registered)
 check('...then the 1-hour cache for the shared part', 'get_anthropic_long_cache_config_value())\n        llm_category.add_config_value(LLMDefinitions.get_anthropic_shared_long_cache_config_value())' in registered)
 check('settings list: nothing else changed', registered.replace('        llm_category.add_config_value(LLMDefinitions.get_anthropic_long_cache_config_value())\n', '')
-      .replace('        llm_category.add_config_value(LLMDefinitions.get_anthropic_shared_long_cache_config_value())\n', '') == stock)
+      .replace('        llm_category.add_config_value(LLMDefinitions.get_anthropic_shared_long_cache_config_value())\n', '')
+      .replace('        actions_category.add_config_value(ActionDefinitions.get_group_earshot_config_value())\n', '')
+      .replace('        actions_category.add_config_value(ActionDefinitions.get_group_followers_config_value())\n', '')
+      .replace('        actions_category.add_config_value(ActionDefinitions.get_combat_short_replies_config_value())\n', '') == stock)
+check('earshot, followers-join and short-replies settings added to the Actions tab, last',
+      'get_function_llm_params_config_value())\n        actions_category.add_config_value(ActionDefinitions.get_group_earshot_config_value())\n'
+      '        actions_category.add_config_value(ActionDefinitions.get_group_followers_config_value())\n'
+      '        actions_category.add_config_value(ActionDefinitions.get_combat_short_replies_config_value())\n        result.add_base_group(actions_category)' in registered)
+check('annoyances module added', 'src.conversation.annoyances' in S.NEW_MODULES and (BACKEND / S.NEW_MODULES['src.conversation.annoyances']).is_file())
 llm_defs = ast.parse((BACKEND / 'src/config/definitions/llm_definitions.py').read_text(encoding='utf-8'))
 getter = next(f for f in ast.walk(llm_defs) if isinstance(f, ast.FunctionDef) and f.name == 'get_anthropic_long_cache_config_value')
 call = next(n for n in ast.walk(getter) if isinstance(n, ast.Call) and getattr(n.func, 'id', '') == 'ConfigValueBool')

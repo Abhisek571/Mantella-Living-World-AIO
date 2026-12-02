@@ -77,6 +77,13 @@ class Lookup(unittest.TestCase):
         self.assertIn("Dragonstone", " ".join(self.look("Bleak Falls Barrow", farengar)))
         self.assertNotIn("Dragonstone", " ".join(self.look("Bleak Falls Barrow", CAMILLA)))
 
+    def test_game_built_namesake_gets_no_secret(self):
+        # a profile built from game data (a modded NPC) never gets the secrets of a vanilla NPC of the same name
+        farengar = dict(STRANGER, name="Farengar Secret-Fire", home="Whiterun", source="game")
+        self.assertNotIn("Dragonstone", " ".join(self.look("Bleak Falls Barrow", farengar)))
+        esbern = dict(CAMILLA, name="Esbern", source="game")
+        self.assertNotIn("raising", " ".join(self.look("Who is Alduin?", esbern)))
+
     def test_far_stranger_gets_only_lead(self):
         lines = self.look("Bleak Falls Barrow", STRANGER)
         self.assertEqual(len(lines), 1)
@@ -107,8 +114,9 @@ class Lookup(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith("Camilla Valerius is"), lines)
         self.assertIn("Riverwood", lines[0])
-        # a far-away commoner has never heard of her
-        self.assertEqual(self.look("Do you know Camilla Valerius?", STRANGER), [])
+        # a far-away commoner knows nothing of her but the name the player said
+        self.assertEqual(self.look("Do you know Camilla Valerius?", STRANGER),
+                         ["Stranger has only heard the name Camilla Valerius, nothing more."])
 
     def test_guide_text_filtered(self):
         for bad in ("You can sell firewood to the mill owner.", "It can be found west of Riverwood.",

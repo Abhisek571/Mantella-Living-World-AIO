@@ -141,7 +141,7 @@ OSTIM_ACTIONS = SERVER.resolve().parent.parent / 'OStim Expansion' / 'SKSE' / 'P
 if OSTIM_ACTIONS.is_dir():
     real = action_filter.load_gates(str(OSTIM_ACTIONS))
     scene_only = sorted(n for n, g in real.items() if 'scene' in g.split('+'))
-    check('OStim Expansion: exactly the scene-only actions carry the scene gate', scene_only == ['ChangePosition', 'RateFavoritePositions'], scene_only)
+    check('OStim Expansion: exactly the scene-only actions carry the scene gate', scene_only == ['ChangePosition', 'RateFavoritePositions', 'ScenePace'], scene_only)
     rtools = [tool(n) for n in real]
     outside = names(action_filter.filter_actions(rtools, [dict(lover, scene=0, close=1, affection=1)], real))
     check('OStim Expansion: outside a scene the start actions stay', {'SexWithPlayer', 'Undress', 'Redress', 'Affection'} <= set(outside)

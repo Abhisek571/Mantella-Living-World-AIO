@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "server"))
@@ -52,7 +53,7 @@ class Hookup(unittest.TestCase):
     def test_register_adds_both_hooks(self):
         api = FakeApi()
         lw_knowledge.register(api)
-        self.assertEqual(sorted(api.hooks), ["extra_user_text", "system_parts", "ui_page"])
+        self.assertEqual(sorted(api.hooks), ["extra_user_text", "mic_prompt", "system_parts", "ui_page"])
 
     def test_with_the_hub_world_knowledge_is_a_page_of_its_living_world_tab(self):
         import types
@@ -99,7 +100,7 @@ class Hookup(unittest.TestCase):
         with open(os.path.join(self.tmp.name, "conversation.json"), "w", encoding="utf-8") as f:
             json.dump({"string": {"player": "Player"}, "stringList": {"speakers": ["01347B"]}}, f)
         seen = []
-        def fake_block(name, base_id, states, db_path=None, speakers=1):
+        def fake_block(name, base_id, states, db_path=None, speakers=1, dead=None):
             seen.append(speakers)
             return f"What {name} knows:\n- Thieves took the claw."
         old_block, old_exe = H.N.knows_block, H.exe_speaker_ids
@@ -117,7 +118,7 @@ class Hookup(unittest.TestCase):
         with open(os.path.join(self.tmp.name, "world.json"), "w", encoding="utf-8") as f:
             json.dump({"quest_state": {"MS13": 1}, "quests": {"MS13": 10}}, f)
         seen = {}
-        def fake_block(name, base_id, states, db_path=None, speakers=1):
+        def fake_block(name, base_id, states, db_path=None, speakers=1, dead=None):
             seen.update(name=name, base_id=base_id, states=states)
             return f"What {name} knows:\n- Thieves took the claw."
         old = H.N.knows_block
@@ -247,6 +248,137 @@ class Hookup(unittest.TestCase):
         self.assertEqual(out["background"], "Bio.")
         self.assertIn("Greybeards' summons", out["identity"])
         self.assertNotIn("Player", out["identity"])  # far wording: nobody knows who
+
+    def hub_who(self, base, ints=None, lists=None, **strings):
+        """Adds what the Integration Hub writes about who the NPC is to their npc file (every field, empty when
+        unknown)."""
+        path = os.path.join(self.tmp.name, "npc", base + ".json")
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        data["string"].update({"hold": "", "home": "", "home_town": "", "race": "", "work": ""}, **strings)
+        data["int"].update({"guard": 0, "follower": 0, "minor": 0}, **(ints or {}))
+        data["stringList"] = {"groups": lists or []}
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_modded_npc_gets_a_profile_from_game_data(self):
+        conversation(self.tmp.name, [("Hroki Modded", "80F124")])
+        self.hub_who("80F124", hold="Whiterun", home="Riverwood", home_town="Riverwood", race="Nord", work="blacksmith")
+        [profile] = H.speaker_profiles()
+        self.assertEqual((profile["home"], profile["hold"], profile["profession"]), ("Riverwood", "Whiterun Hold", "blacksmith"))
+        out = H.system_parts({"background": "Bio."}, {})
+        self.assertIn("Identity: Hroki Modded is a blacksmith in Riverwood, Whiterun Hold; rarely leaves Riverwood.",
+                      out["identity"])
+        self.assertIn("common_knowledge", out)
+        self.assertNotIn("knows", out)
+
+    def test_modded_npc_without_home_gets_no_identity_line(self):
+        conversation(self.tmp.name, [("Far Lands Follower", "80F125")])
+        self.hub_who("80F125", race="Wood Elf", ints={"follower": 1})
+        self.assertEqual(len(H.speaker_profiles()), 1)
+        out = H.system_parts({"background": "Bio."}, {})
+        self.assertNotIn("Far Lands Follower", out.get("identity", ""))
+        self.assertIn("common_knowledge", out)
+
+    def test_older_hub_file_still_gives_no_profile(self):
+        conversation(self.tmp.name, [("Hroki Modded", "80F124")])  # name and ref id only
+        self.assertEqual(H.speaker_profiles(), [])
+
+    def test_levels_get_the_npc_file_for_a_modded_npc(self):
+        # a modded guard with no Knowledge profile: the Hub works their levels out from the npc file (class, guard flag)
+        conversation(self.tmp.name, [("Modded Guard", "80F126")])
+        self.hub_who("80F126", hold="Whiterun", race="Nord", ints={"guard": 1}, **{"class": "Guard"})
+        with mock.patch.object(H.LV, "for_npc", return_value=None) as for_npc:
+            H.speaker_levels("80F126", None, "Modded Guard")
+        npc = for_npc.call_args.args[5]
+        self.assertEqual((npc.get("class"), npc.get("guard"), npc.get("hold")), ("Guard", 1, "Whiterun"))
+
+    @unittest.skipUnless(HAS_DB, NO_DB)
+    def test_namesake_with_game_data_gets_no_knowledge_secret_or_wiki_self(self):
+        # a mod's "Astrid" now gets a profile from her game data, but never vanilla Astrid's knows lines or secret
+        conversation(self.tmp.name, [("Astrid", "80F123")])
+        self.hub_who("80F123", hold="Falkreath", home_town="Falkreath", race="Nord")
+        [profile] = H.speaker_profiles()
+        self.assertTrue(lw_knowledge.knowledge.is_game_built(profile))
+        parts = H.system_parts({"background": "Bio."}, {})
+        self.assertNotIn("knows", parts)
+        self.assertNotIn("Secret", parts.get("identity", ""))
+
+    def write_visits(self, base, places, player="Player"):
+        with open(os.path.join(self.tmp.name, "knowledge_checked.json"), "w", encoding="utf-8") as f:
+            json.dump({"string": {"player": player}, "stringList": {"visited:" + base: places}}, f)
+
+    def test_places_been_with_the_player_are_no_longer_never_been_inside(self):
+        conversation(self.tmp.name, [("Abigail", "0AB806")])
+        self.assertIn("never been inside Bleak Falls Barrow", H.system_parts({"background": "Bio."}, {})["identity"])
+        self.write_visits("0AB806", ["Bleak Falls Barrow"])
+        H.reset()
+        out = H.system_parts({"background": "Bio."}, {})
+        self.assertIn("Identity: Abigail", out["identity"])
+        self.assertNotIn("never been inside", out["identity"])
+        self.assertIn({"place": "Bleak Falls Barrow", "level": 5, "inside": True}, H.speaker_profiles()[0]["ties"])
+
+    def test_visits_of_another_character_are_ignored(self):
+        conversation(self.tmp.name, [("Abigail", "0AB806")])
+        self.write_visits("0AB806", ["Bleak Falls Barrow"], player="Someone Else")
+        self.assertEqual(H.visited("0AB806"), [])
+        self.assertIn("never been inside Bleak Falls Barrow", H.system_parts({"background": "Bio."}, {})["identity"])
+
+    def test_visits_reach_a_profile_built_from_game_data(self):
+        conversation(self.tmp.name, [("Hroki Modded", "80F124")])
+        self.hub_who("80F124", hold="Whiterun", home_town="Riverwood", race="Nord", ints={"follower": 1})
+        self.write_visits("80F124", ["Bleak Falls Barrow"])
+        [profile] = H.speaker_profiles()
+        self.assertEqual(lw_knowledge.knowledge.place_level(profile, "Bleak Falls Barrow"), 5)
+
+    def write_rulers(self, rulers, player="Player", today=40):
+        data = {"string": {"player": player}, "int": {"day": today}}
+        for hold, (ruler, was, day) in rulers.items():
+            data["string"].update({"ruler:" + hold: ruler, "ruler_was:" + hold: was})
+            data["int"]["ruler_day:" + hold] = day
+        with open(os.path.join(self.tmp.name, "knowledge_checked.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_a_hold_that_changed_hands_names_its_new_jarl(self):
+        conversation(self.tmp.name, [("Camilla Valerius", "01347B")])
+        self.write_rulers({"Whiterun Hold": ("Vignar Gray-Mane", "Balgruuf the Greater", 35),
+                           "Eastmarch": ("Brunwulf Free-Winter", "Ulfric Stormcloak", -1)})
+        text = H.system_parts({"background": "Bio."}, {})["common_knowledge"]
+        self.assertIn("Jarl of Whiterun Hold now: Vignar Gray-Mane, in place of Balgruuf the Greater; the hold changed "
+                      "hands 5 days ago.", text)
+        self.assertIn("Jarl of Eastmarch now: Brunwulf Free-Winter, in place of Ulfric Stormcloak.", text)  # day unknown
+
+    def test_no_ruler_lines_while_every_hold_has_its_jarl_or_for_another_character(self):
+        conversation(self.tmp.name, [("Camilla Valerius", "01347B")])
+        self.assertNotIn("Jarl of", H.system_parts({"background": "Bio."}, {})["common_knowledge"])
+        self.write_rulers({"Whiterun Hold": ("Vignar Gray-Mane", "Balgruuf the Greater", 35)}, player="Someone Else")
+        self.assertNotIn("Jarl of", H.system_parts({"background": "Bio."}, {})["common_knowledge"])
+
+    def test_high_king_or_queen_after_the_war(self):
+        self.assertIn("High Queen", H.common_knowledge({"CWFinale": 2, "war_side": "Legion"}))
+        self.assertIn("High King", H.common_knowledge({"CWFinale": 2, "war_side": "Stormcloaks"}))
+        self.assertNotIn("High Queen at", H.common_knowledge(None))
+
+    def test_skills_and_spells_line_for_the_speaker(self):
+        conversation(self.tmp.name, [("Camilla Valerius", "01347B")])
+        with open(os.path.join(self.tmp.name, "knowledge_checked.json"), "w", encoding="utf-8") as f:
+            json.dump({"string": {"player": "Player"},
+                       "stringList": {"skills:01347B": ["Speech", "Alchemy"], "skills:0A1B2C": ["Sneak"]}}, f)
+        identity = H.system_parts({"background": "Bio."}, {})["identity"]
+        self.assertIn("Camilla Valerius is best at Speech and Alchemy, and knows no spells.", identity)
+        self.assertNotIn("Sneak", identity)  # another NPC's list
+
+    @unittest.skipUnless(HAS_DB, NO_DB)
+    def test_lines_naming_someone_dead_are_left_out(self):
+        conversation(self.tmp.name, [("Hulda", "013BA3")])
+        self.assertIn("Saadia", H.system_parts({"background": "Bio."}, {}).get("knows", ""))
+        with open(os.path.join(self.tmp.name, "knowledge_checked.json"), "w", encoding="utf-8") as f:
+            json.dump({"string": {"player": "Player"}, "int": {"dead:013BA2": 1, "dead:01A670": 0}}, f)
+        H.reset()
+        knows = H.system_parts({"background": "Bio."}, {}).get("knows", "")
+        self.assertNotIn("Saadia", knows)
+        self.assertIn("Ysolda", knows)  # the other lines stay
+        self.assertEqual(H.dead_people(), {"013ba2"})
 
     def write_world(self, data, day=None, player="Player"):
         with open(os.path.join(self.tmp.name, "world.json"), "w", encoding="utf-8") as f:
@@ -394,6 +526,28 @@ class Hookup(unittest.TestCase):
 
 
 class Helpers(unittest.TestCase):
+    def test_skills_text(self):
+        cases = [(["Smithing", "Archery"], [], "Hroki is best at Smithing and Archery, and knows no spells."),
+                 (["Destruction", "Alteration"], ["Fireball", "Ice Spike", "Flames"],
+                  "Hroki is best at Destruction and Alteration, and casts Fireball, Ice Spike and Flames."),
+                 (["Restoration"], [], "Hroki is best at Restoration."),  # leveled spells unread: never "no spells"
+                 ([], ["Healing"], "Hroki casts Healing."),
+                 ([], [], "Hroki knows no spells."),
+                 (None, ["Healing"], "")]  # the game side has not looked
+        for skills, spells, want in cases:
+            self.assertEqual(H.skills_text("Hroki", skills, spells), want, (skills, spells))
+
+    def test_days_ago(self):
+        cases = {(40, 40): "today", (39, 40): "yesterday", (35, 40): "5 days ago", (5, 40): "", (-1, 40): "",
+                 (41, 40): "", (None, 40): "", (35, None): "", (True, 40): ""}
+        for (day, today), want in cases.items():
+            self.assertEqual(H._days_ago(day, today), want, (day, today))
+
+    def test_ruler_lines_skip_empty_and_other_keys(self):
+        lines = H.ruler_lines({"ruler:the rift": "Maven Black-Briar", "ruler:the pale": " ", "ruler_was:the rift": "",
+                               "factions:01347b": ["x"], "day": 3})
+        self.assertEqual(lines, ["Jarl of The Rift now: Maven Black-Briar."])
+
     def test_base_ids(self):
         for good in ("01347B", "806", "FE000801", "abcdef"):
             self.assertTrue(H._is_base_id(good), good)

@@ -22,10 +22,14 @@ MODULES = {
     'src.ui.start_ui': 'src/ui/start_ui.py',
     'src.tts.xtts': 'src/tts/xtts.py',
     'src.config.definitions.tts_definitions': 'src/config/definitions/tts_definitions.py',
+    # vision captures only the game's own window, and only while it is in front
+    'src.image.image_manager': 'src/image/image_manager.py',
     # Mantella Dual Input 1.1, bundled
     'src.conversation.conversation': 'src/conversation/conversation.py',
     'src.game_manager': 'src/game_manager.py',
     'src.http.communication_constants': 'src/http/communication_constants.py',
+    # group talks: each action names the NPC who does it
+    'src.actions.function_manager': 'src/actions/function_manager.py',
 }
 # Modules this patch adds (not in stock Mantella)
 NEW_MODULES = {
@@ -33,6 +37,11 @@ NEW_MODULES = {
     'src.llm.reliability': 'src/llm/reliability.py',
     'src.extensions': 'src/extensions.py',
     'src.dual_input': 'src/dual_input.py',
+    'src.conversation.earshot': 'src/conversation/earshot.py',
+    # optional overrides of three settings, written by Mantella Living World's MCM
+    'src.conversation.annoyances': 'src/conversation/annoyances.py',
+    # clear Mantella voices: voice files also saved for the clear lines in Mantella - Direct AI Connect.esp
+    'src.clear_voices': 'src/clear_voices.py',
 }
 # Modules whose stock code compiles to different jump offsets on other 3.11
 # patch releases (match statements). Gated on everything but jump distances.

@@ -1,10 +1,12 @@
 Scriptname MLWW_Banter extends MLWW_Job
 {Mantella Living World - World: party banter. A party member may react to a voiced line said nearby (Serana Dialogue
-Add-On, idle chatter), to walking into an inn, or to the end of a fight. The reaction is a short Mantella talk between
+Add-On, idle chatter), to walking into an inn, to the end of a fight, to arriving in one of the big cities (once per
+city in CITY_DAYS) or to a party member coming back to their own town (once per member in CITY_DAYS). The arrivals are
+one-offs: no chance roll, but at most ARRIVALS_PER_DAY a game day. The reaction is a short Mantella talk between
 two NPCs (no player), ended after one line, two when the other one replies (20%).
 
 Guards: banter on, the chance roll (default 30%), player not sneaking, not fighting and not in a menu, nobody in combat,
-and the hub's pacing (MLW_Pace.TryClaim "banter", 2 minutes; at most the hourly limit for all ambient lines). The roll
+and the hub's pacing (MLW_Pace.TrySpeak "banter", priority 1, 2 minutes; the Chattiness setting decides the rest). The roll
 happens at once, the reaction 4-8 seconds later, re-checked then: a talk the player started in between wins and the
 reaction is dropped. What was said nearby reaches Mantella through said_nearby.json (the listener plugin); the reason
 for the talk goes in MantellaLivingWorld/banter.json for the Hub's extension.}
@@ -16,7 +18,13 @@ string Property BANTER_FILE = "MantellaLivingWorld/banter.json" AutoReadOnly
 string Property KEY_RECENT = "MLWW_BanterRecent" AutoReadOnly
 float Property RADIUS = 1024.0 AutoReadOnly
 float Property COOLDOWN = 120.0 AutoReadOnly
+float Property AFTER_LOAD_DELAY = 8.0 AutoReadOnly  ; extra seconds after a loading screen: past the Hub's quiet (10 s)
 float Property MAX_TALK = 45.0 AutoReadOnly
+string Property KEY_ARRIVED = "MLWW_BanterArrivedDay" AutoReadOnly  ; on a city or a party member: the day it was banter
+string Property KEY_ARRIVAL_DAY = "MLWW_BanterArrivalDay" AutoReadOnly
+string Property KEY_ARRIVALS = "MLWW_BanterArrivals" AutoReadOnly    ; arrival banters on that day
+float Property CITY_DAYS = 7.0 AutoReadOnly
+int Property ARRIVALS_PER_DAY = 2 AutoReadOnly
 
 Actor pendingA
 Actor pendingB
@@ -56,12 +64,92 @@ Event OnVoicedLine(string asEventName, string asText, float afDistance, Form akS
 	EndIf
 EndEvent
 
+; Location changes arrive while the loading screen is still up: the game counts as in a menu then, so Calm() was
+; false and every arrival and inn banter was dropped. Utility.Wait does not count menu time, so this returns once the
+; new place is on screen; the banter then starts after the Hub's quiet after a loading screen instead of into it.
 Function LocationChanged(Location akOldLoc, Location akNewLoc)
+	Utility.Wait(1.0)
+	bool planned = pendingA != None  ; a reaction already waiting keeps its own time
+	OnArrival(akOldLoc, akNewLoc)
+	If pendingA && !planned
+		pendingAt += AFTER_LOAD_DELAY
+		Schedule()
+	EndIf
+EndFunction
+
+Function OnArrival(Location akOldLoc, Location akNewLoc)
+	Location town = MLWW_Util.TownOf(akNewLoc)
+	If town && town != MLWW_Util.TownOf(akOldLoc) && Arrival(town)
+		Return
+	EndIf
 	Keyword inn = Game.GetFormFromFile(0x01CB87, "Skyrim.esm") as Keyword  ; LocTypeInn
 	If !akNewLoc || !inn || !akNewLoc.HasKeyword(inn) || (akOldLoc && akOldLoc.HasKeyword(inn))
 		Return
 	EndIf
 	TwoOfTheParty("The party just walked into " + akNewLoc.GetName() + ".")
+EndFunction
+
+; Walking into akTown from outside: a party member whose own town it is speaks of being back; else, in a big city
+; (LocTypeCity), two of the party speak of arriving. True when a banter was planned.
+bool Function Arrival(Location akTown)
+	If pendingA || talking || !MLWW_BanterOn || MLWW_BanterOn.GetValueInt() != 1 || !Calm() || !ArrivalAllowed()
+		Return false
+	EndIf
+	Actor local = HomeComer(akTown)
+	Actor other = PickPartyMember(local)
+	If local && other
+		Arrived(local)
+		Plan(local, other, local.GetDisplayName() + " is back in " + akTown.GetName() + ", the place " + local.GetDisplayName() + " calls home. Only " + local.GetDisplayName() + " speaks now: one short sentence to " + other.GetDisplayName() + " about being back.")
+		Return true
+	EndIf
+	Keyword city = Game.GetFormFromFile(0x013168, "Skyrim.esm") as Keyword  ; LocTypeCity
+	If !city || !akTown.HasKeyword(city) || !Due(akTown)
+		Return false
+	EndIf
+	Actor a = PickPartyMember(None)
+	Actor b = PickPartyMember(a)
+	If !a || !b
+		Return false
+	EndIf
+	Arrived(akTown)
+	Plan(a, b, "The party just arrived in " + akTown.GetName() + ". " + a.GetDisplayName() + " speaks to " + b.GetDisplayName() + " about the city. Only " + a.GetDisplayName() + " speaks now: one short sentence.")
+	Return true
+EndFunction
+
+; A party member here whose editor location lies in akTown and who has not had this banter in CITY_DAYS, or None.
+Actor Function HomeComer(Location akTown)
+	Actor[] party = MLWW_Native.Party()
+	int i = 0
+	While party && i < party.Length
+		Actor a = party[i]
+		If a && !a.IsInCombat() && Near(a) && Due(a) && MLWW_Util.TownOf(a.GetEditorLocation()) == akTown
+			Return a
+		EndIf
+		i += 1
+	EndWhile
+	Return None
+EndFunction
+
+; Not had an arrival banter in CITY_DAYS (akSubject: a city or a party member).
+bool Function Due(Form akSubject)
+	Return Utility.GetCurrentGameTime() - StorageUtil.GetFloatValue(akSubject, KEY_ARRIVED, -1000.0) >= CITY_DAYS
+EndFunction
+
+; Fewer than ARRIVALS_PER_DAY arrival banters today.
+bool Function ArrivalAllowed()
+	Return StorageUtil.GetIntValue(None, KEY_ARRIVAL_DAY, -1) != MLWW_Util.Today() || StorageUtil.GetIntValue(None, KEY_ARRIVALS) < ARRIVALS_PER_DAY
+EndFunction
+
+; Counts an arrival banter for today and dates it on akSubject. Counted when planned: a dropped one still counts, so a
+; busy day never retries.
+Function Arrived(Form akSubject)
+	int today = MLWW_Util.Today()
+	If StorageUtil.GetIntValue(None, KEY_ARRIVAL_DAY, -1) != today
+		StorageUtil.SetIntValue(None, KEY_ARRIVAL_DAY, today)
+		StorageUtil.SetIntValue(None, KEY_ARRIVALS, 0)
+	EndIf
+	StorageUtil.AdjustIntValue(None, KEY_ARRIVALS, 1)
+	StorageUtil.SetFloatValue(akSubject, KEY_ARRIVED, Utility.GetCurrentGameTime())
 EndFunction
 
 ; The player alias (MLWW_BanterAlias) passes hits on; while a fight lasts the quest checks every 5 seconds whether it
@@ -164,16 +252,18 @@ Function Fire()
 	string seed = pendingSeed
 	pendingA = None
 	pendingB = None
-	If !Calm() || !Near(a) || !Near(b) || a.IsInCombat() || b.IsInCombat() || a.GetCurrentScene() || b.GetCurrentScene()
-		MLWW_Util.Log("banter dropped: no longer calm")
+	string why = DropReason(a, b)
+	If why
+		MLWW_Util.Log("banter dropped: " + why)
 		Return
 	EndIf
-	If !MLW_Pace.TryClaim("banter", COOLDOWN)
+	If !MLW_Pace.TrySpeak("banter", 1, a, COOLDOWN)
 		MLWW_Util.Log("banter dropped by pacing")
 		Return
 	EndIf
 	MantellaConversation c = Game.GetFormFromFile(0x03D41A, "Mantella.esp") as MantellaConversation
 	If !c || c.IsRunning()
+		MLW_Pace.Release("banter")  ; no talk started: the claim goes back
 		Return
 	EndIf
 	JsonUtil.SetStringValue(BANTER_FILE, "seed", seed)
@@ -236,6 +326,20 @@ Event OnConversationEnded()
 EndEvent
 
 ; --- helpers ---------------------------------------------------------------------------------------------------------
+
+; Why a planned banter can no longer start, or "" when it can.
+string Function DropReason(Actor akA, Actor akB)
+	If !Calm()
+		Return "no longer calm (sneaking, fighting, a menu or a Mantella talk)"
+	ElseIf !Near(akA) || !Near(akB)
+		Return "a speaker is no longer near"
+	ElseIf akA.IsInCombat() || akB.IsInCombat()
+		Return "a speaker is fighting"
+	ElseIf akA.GetCurrentScene() || akB.GetCurrentScene()
+		Return "a speaker is in a scene"
+	EndIf
+	Return ""
+EndFunction
 
 bool Function Calm()
 	If PlayerRef.IsSneaking() || PlayerRef.IsInCombat() || Utility.IsInMenuMode()

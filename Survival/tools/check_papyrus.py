@@ -496,6 +496,8 @@ for path in sorted(glob.glob(ACTION_FILES)):
 for s in scripts.values():
     doc = read_text(s.path)
     stated = [float(x) for x in re.findall(r'every (\d+(?:\.\d+)?) real seconds', doc)]  # a slower one may follow
+    # a one-shot delay the docs name as such ("3 real seconds after waking (not repeated)") is no poll
+    stated += [float(x) for x in re.findall(r'(\d+(?:\.\d+)?) real seconds after \w+ \(not repeated\)', doc)]
     minimum = min(stated) if stated else DESIGN_POLL
     for fn, i, m, args in calls(s, r'\b(RegisterForSingleUpdate|RegisterForUpdate|RegisterForSingleUpdateGameTime|RegisterForUpdateGameTime)'):
         v = args[0]
@@ -505,7 +507,7 @@ for s in scripts.values():
         else:
             check('polling', f'{s.file}:{i} {m.group(1)}({v} = {val}) at least {minimum:g} s', val is not None and val >= minimum)
             check('polling', f'{s.file}:{i} single updates only (no repeating RegisterForUpdate)', m.group(1) == 'RegisterForSingleUpdate')
-        if stated:
+        if stated and 'GameTime' not in m.group(1):  # the docs state real-time intervals
             check('polling', f'{s.file}: the interval used ({val}) is one the docs give ({stated})', val in stated)
     for fn in s.funcs.values():
         depth = 0

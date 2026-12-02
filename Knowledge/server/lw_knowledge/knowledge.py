@@ -13,6 +13,7 @@ profile data gives level 1, never an exception inside Mantella.
 """
 import json
 import os
+import re
 
 MIN_LEVEL, MAX_LEVEL, MAX_WITHOUT_INSIDE = 1, 5, 4
 
@@ -461,3 +462,213 @@ def profile_for(name, race="", base_id=""):
         return dict(p) if p else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def with_visits(profile, visited):
+    """The profile with a first-hand tie (level 5, inside) for each place the NPC has been to with the player (Places
+    been with you). Its ready-made lines are dropped when a visit changes one of its ties, so the "never been inside"
+    line is worked out again without that place. Never raises; the profile as it was on bad input."""
+    try:
+        places_seen = [p.strip() for p in visited or [] if isinstance(p, str) and p.strip()]
+        if not isinstance(profile, dict) or not places_seen:
+            return profile
+        ties = [dict(t) for t in profile.get("ties") or [] if isinstance(t, dict)]
+        by_place = {t["place"].lower(): t for t in ties if isinstance(t.get("place"), str)}
+        changed = False
+        for place in places_seen:
+            tie = by_place.get(place.lower())
+            if tie is None:
+                tie = by_place[place.lower()] = {"place": place}
+                ties.append(tie)
+            elif not (tie.get("inside") and tie.get("level") == MAX_LEVEL):
+                changed = True
+            tie.update(level=MAX_LEVEL, inside=True)
+        out = dict(profile, ties=ties)
+        if changed:
+            out["lines"] = None
+        return out
+    except Exception:  # noqa: BLE001
+        return profile
+
+# ---------------------------------------------------------------- profiles from game data
+# NPCs profiles.json does not cover (most modded NPCs) get a rule-only profile from what the Integration Hub writes in
+# the game's npc file: hold, home_town, home, race, work (vanilla job faction), guard, follower, minor and groups. Such a
+# profile has no ties, and never gets knows lines, secrets or the wiki page of a namesake (own_name).
+GAME_SOURCE = "game"
+# the Hub writes these for every NPC (empty when unknown): their presence says the file holds who the NPC is
+GAME_WHO_KEYS = ("hold", "home", "home_town", "race", "work")
+# shared with tools/build_profiles.py
+RACE_ORIGIN = {
+    "nord": "Skyrim", "imperial": "Cyrodiil", "breton": "High Rock", "redguard": "Hammerfell",
+    "dunmer": "Morrowind", "dark elf": "Morrowind", "altmer": "Summerset Isles",
+    "high elf": "Summerset Isles", "bosmer": "Valenwood", "wood elf": "Valenwood",
+    "khajiit": "Elsweyr", "argonian": "Black Marsh", "orsimer": "Skyrim", "orc": "Skyrim",
+}
+EDUCATION = {"court_wizard": 5, "scholar": 5, "mage": 4, "priest": 4, "monk": 4, "court": 4,
+             "noble": 4, "necromancer": 4, "alchemist": 3, "merchant": 3, "innkeeper": 3,
+             "bard": 3, "vampire": 3, "courier": 3, "blacksmith": 2, "soldier": 2, "guard": 2,
+             "farmer": 2, "miner": 1, "laborer": 1, "beggar": 1, "child": 1, "bandit": 1,
+             "commoner": 2, "servant": 2, "hunter": 2, "sailor": 2, "thief": 2,
+             "mercenary": 2, "creature": 2, "cultist": 2, "caravan": 2, "adventurer": 2}
+SKILLED_TRAVEL = {"courier": "province", "caravan": "province", "soldier": "regional",
+                  "mercenary": "regional", "hunter": "regional", "bard": "regional",
+                  "adventurer": "regional", "bandit": "regional", "merchant": "home",
+                  "sailor": "province", "thief": "home", "carriage_driver": "province"}
+# the Integration Hub's "work" names (MLW_Channel SetWork) -> profession, and the court jobs' standing
+WORK_PROFESSIONS = {"jarl": "court", "steward": "court", "court wizard": "court_wizard", "housecarl": "court",
+                    "guard captain": "guard", "priest": "priest", "innkeeper": "innkeeper",
+                    "blacksmith": "blacksmith", "apothecary": "alchemist", "fletcher": "blacksmith",
+                    "fence": "thief", "bard": "bard", "merchant": "merchant", "inn server": "servant",
+                    "farmer": "farmer", "miner": "miner"}
+WORK_STANDING = {"jarl": "ruler", "steward": "high", "court wizard": "high", "housecarl": "high"}
+# the Hub's group names (MLW_Channel SetGroup), most telling first
+GROUP_PROFESSIONS = (("college of winterhold", "mage"), ("greybeards", "monk"), ("thieves guild", "thief"),
+                     ("dark brotherhood", "thief"), ("companions", "mercenary"), ("blades", "soldier"),
+                     ("legion", "soldier"), ("stormcloaks", "soldier"), ("thalmor", "soldier"))
+
+
+def _text(value):
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def is_game_built(profile):
+    return isinstance(profile, dict) and profile.get("source") == GAME_SOURCE
+
+
+def own_name(profile):
+    """The name secrets and the NPC's own wiki page go by; "" for a game-built profile (a modded "Astrid" is not the
+    Dark Brotherhood's)."""
+    if not isinstance(profile, dict) or is_game_built(profile):
+        return ""
+    return profile.get("name") or ""
+
+
+def _town_of(place):
+    """The town a place name belongs to (places.json), the name itself for a settlement, else None."""
+    info = places().get(place.lower(), {}) if place else {}
+    if info.get("town"):
+        return info["town"]
+    return place if info.get("kind") in TRADE_KINDS else None
+
+
+def _game_home(npc):
+    """Their town: the town of their home when places.json knows it (a spouse moved into Breezehome lives in
+    Whiterun), else the town of their editor location, else the home's own name; None when the game gave neither."""
+    home, home_town = _text(npc.get("home")), _text(npc.get("home_town"))
+    return _town_of(home) or home_town or home or None
+
+
+def _game_hold(npc, home):
+    """The hold they belong to: the game's, else the hold of their home in places.json or by town name (Raven Rock is
+    Solstheim, which the game's hold list lacks)."""
+    for candidate in (npc.get("hold"), places().get((home or "").lower(), {}).get("hold"), home):
+        hold = norm_hold(_text(candidate))
+        if hold:
+            return hold
+    return None
+
+
+def _game_profession(npc):
+    work = _text(npc.get("work")).lower()
+    if work in WORK_PROFESSIONS:
+        return WORK_PROFESSIONS[work]
+    if npc.get("minor") == 1:
+        return "child"
+    if npc.get("guard") == 1:
+        return "guard"
+    groups = {_text(g).lower() for g in npc.get("groups") if _text(g)} if isinstance(npc.get("groups"), list) else set()
+    return next((prof for group, prof in GROUP_PROFESSIONS if group in groups), "commoner")
+
+
+def _game_travel(npc, profession):
+    """As far as a vanilla NPC of the same job travels; a follower at least around their hold (they go where the
+    player goes)."""
+    travel = SKILLED_TRAVEL.get(profession, "home")
+    return "regional" if travel == "home" and npc.get("follower") == 1 else travel
+
+
+def game_profile(name, base_id, npc):
+    """A rule-only profile for an NPC without one in profiles.json, from their game npc file (flattened, lower-case
+    keys): home 4, own hold 3, neighbouring holds 2, the profession bonus, origin province from race. None without a
+    name, or before the Hub has written who they are (an older Hub, or the file not written yet). Never raises."""
+    try:
+        name = _text(name)
+        if not name or not isinstance(npc, dict) or not any(key in npc for key in GAME_WHO_KEYS):
+            return None
+        home = _game_home(npc)
+        profession = _game_profession(npc)
+        work = _text(npc.get("work")).lower()
+        race = _text(npc.get("race"))
+        return {"name": name, "base_id": (base_id or "").strip().upper()[-6:], "race": race,
+                "home": home, "hold": _game_hold(npc, home),
+                "origin_province": RACE_ORIGIN.get(race.lower()), "profession": profession,
+                "standing": WORK_STANDING.get(work, "common"),
+                "travel": _game_travel(npc, profession), "era": "current", "ties": [],
+                "education": EDUCATION.get(profession, 2), "source": GAME_SOURCE}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# ---------------------------------------------------------------- people a line names (dead people stay true)
+# Words that make a line about someone's death, which stays true after it (kept even when that person is dead).
+# "the late Jarl" names the dead; a bare "late" ("it's late") does not.
+DEATH_WORDS = re.compile(r"\b(dead|died|dies|death|killed|murdered|executed|slain|the late|buried|grave|funeral|ghost)\b",
+                         re.I)
+_RACE_WORDS = {"nord", "imperial", "breton", "redguard", "khajiit", "argonian", "orc", "elf", "dunmer", "altmer",
+               "bosmer", "orsimer", "dark", "high", "wood", "old", "young", "little", "big"}
+# a name for many people of one record ("Solitude Guard"): its dead count says nothing about a person
+_GENERIC_NAME = re.compile(r"\b(guard|guards|soldier|legionnaire|stormcloak|bandit|hunter|vampire|courier|farmer|miner|"
+                           r"agent|mage|necromancer|warlock|thug|mercenary|citizen|child|beggar|prisoner|woman|man|"
+                           r"captain|priest|priestess|servant|worker|traveler|traveller|adventurer|assassin|thief)\b",
+                           re.I)
+_PEOPLE = {"table": None, "index": {}, "pattern": None}
+
+
+def _people_index(table):
+    """{name as lines write it: base id} for named people with a base id: full names, and first names that belong to
+    one base record only and are no place, hold or race word ("Solitude Guard" never makes "Solitude" a person)."""
+    full, first = {}, {}
+    for profile in table.values():
+        name, base = _text(profile.get("name")), _text(profile.get("base_id")).upper()
+        if not name or len(base) < 6 or profile.get("profession") == "creature" or _GENERIC_NAME.search(name):
+            continue
+        full.setdefault(name, set()).add(base)
+        first.setdefault(name.split()[0], set()).add(base)
+    not_people = set(places()) | set(HOLD_ALIASES) | _RACE_WORDS
+    index = {n: next(iter(ids)) for n, ids in full.items() if len(ids) == 1}
+    for n, ids in first.items():
+        if len(ids) == 1 and len(n) > 3 and n.lower() not in not_people and n not in index:
+            index[n] = next(iter(ids))
+    return index
+
+
+def people_named(text, speaker=""):
+    """[(name, base id)] of the people with a profile the text names (longest name first, each person once), the
+    speaker left out. Never raises."""
+    try:
+        table = profiles()
+        if _PEOPLE["table"] is not table:
+            index = _people_index(table)
+            names = sorted(index, key=len, reverse=True)
+            pattern = re.compile(r"\b(" + "|".join(re.escape(n) for n in names) + r")\b(?![-'])") if names else None
+            _PEOPLE.update(table=table, index=index, pattern=pattern)
+        if not isinstance(text, str) or _PEOPLE["pattern"] is None:
+            return []
+        own = {w.lower() for w in _text(speaker).split()[:1]} | {_text(speaker).lower()}
+        out, seen = [], set()
+        for found in _PEOPLE["pattern"].findall(text):
+            base = _PEOPLE["index"][found]
+            if found.lower() in own or base in seen:
+                continue
+            seen.add(base)
+            out.append((found, base))
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def names_the_dead(text, dead, speaker=""):
+    """True when the text names someone in dead (base ids) and is not about their death."""
+    if not dead or not isinstance(text, str) or DEATH_WORDS.search(text):
+        return False
+    return any(any(same_base(base, d) for d in dead) for _, base in people_named(text, speaker))

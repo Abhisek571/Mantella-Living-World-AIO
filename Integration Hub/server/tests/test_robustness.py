@@ -520,8 +520,12 @@ OVERRIDES['Bandit 2'] = {'talk': 1, 'deeds': 1, 'care': 1, 'gifts': 1, 'physical
 summ = FakeSummaries({}, '', GAME)
 out = living_world._memory_text('stock', {'characters': [Char('Bandit', '012345'), Char('Bandit 2', '000999')], 'world_id': 'P1', 'summaries': summ})
 got = blocks(out)
-check('regression: same-named NPCs from mods and light plugins each get their own facts',
-      'First bandit fact' in got.get('Bandit', '') and 'Second' not in got.get('Bandit', '') and 'Second bandit fact' in got.get('Bandit 2', ''), out[:600])
+# the modules' facts are on each NPC's character sheet now (characters.module_facts), never in the memory block
+check('same-named NPCs: no module fact in either memory block (they are on the sheet)',
+      'bandit fact' not in out, out[:600])
+check('same-named NPCs: each sheet carries its own module fact', [
+    [l for l in living_world.characters.fact_lines(s, {}, 'Player', installed=None, today=5) if 'bandit fact' in l]
+    for s in lw_state.load_conversation()] == [['- First bandit fact'], ['- Second bandit fact']], lw_state.load_conversation())
 profiles = json.loads((Path(lw_state.DATA_DIR) / lw_state.PROFILES).read_text(encoding='utf-8'))['int']
 check('regression: a profile goes to that NPC, not to one with the same name', profiles.get('000aaaa2_physical') == 3
       and not any(k.startswith('000aaaa1') for k in profiles), profiles)
@@ -550,7 +554,8 @@ memory.add_promises(big, json.dumps({'promises': [{'text': f'Promise number {k} 
 sstore.save('Serana', '00A2C9', big)
 out = living_world._memory_text('stock', {'characters': [Char('Serana', '00A2C9')], 'world_id': 'P1', 'summaries': summ})
 check('one close NPC stays under the hard cap of 2000 tokens', memory.HARD_CAP_TOKENS - 300 < memory.tokens(out) <= memory.HARD_CAP_TOKENS + HEAD + 2, memory.tokens(out))
-check('and the facts come first, the memories still fit beside a long feeling', out.index('What you know for certain') < out.index('Day ') and out.count('[Day ') >= 5, out[:300])
+# a follower gets no "last talked" line: the promises are the facts that come first here
+check('and the facts come first, the memories still fit beside a long feeling', out.index('Promises as you remember them') < out.index('Day ') and out.count('[Day ') >= 5, out[:300])
 
 def hook_ctx(chars, reply, timestamp, radiant=False, lines=None):
     lines = lines if lines is not None else [f'line {k}' for k in range(rng.choice([0, 1, 3, 8]))]

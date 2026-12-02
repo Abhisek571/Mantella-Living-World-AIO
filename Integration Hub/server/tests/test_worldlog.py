@@ -244,6 +244,51 @@ check('a dragon fight is a big fight event', f_ev is not None and f_ev['size'] =
 check('a non-hostile killed by the player is a killing, witnessed', k_ev is not None and k_ev['size'] == 'big' and k_ev.get('player_named'), k_ev)
 check('fighters count as knowing (battle.py gives their memory)', knows(f_ev, '01A69E'), f_ev['known'])
 
+# --- a fight only the player's party saw stays with those who fought ---------------------------------------------------
+pst = memory.MemoryStore(str(tmp / 'conv'), 'party')
+MISSING = object()
+def party_fight(fid, *extra, foes=None, bystanders=True):
+    """The player and Sigrid (a follower, so Alvor is her family) against three bandits away from any town; bystanders:
+    World's "bystanders" key (its "Include bystanders" setting), MISSING for an older World that writes none."""
+    bandits = foes or [fighter(f'Bandit {i}', f'FF00070{i}', 'enemy', 1, dead=1) for i in range(3)]
+    fight = {'id': fid, 'active': 0, 'end': 46.0, 'seconds': 60, 'place': 'Bleak Falls Barrow',
+             'fighters': [fighter(PLAYER, PLAYER_REF, 'player', 0), fighter('Sigrid', '00013BA1', 'party', 0)] + list(extra) + bandits}
+    return fight if bystanders is MISSING else dict(fight, bystanders=bystanders)
+def reached_alvor(event_id):
+    return [d for d in catch(ALVOR, 49.0, st=pst) if d['id'] == event_id]
+
+W.from_battle(pst, party_fight('p0', bystanders=False), PLAYER)
+off_ev = W.find(pst, 'fight-p0')
+check('bystanders off (World default): a fight only the party fought stays private',
+      off_ev is not None and off_ev['public_text'] == '' and off_ev.get('party_only'), off_ev)
+W.from_battle(pst, party_fight('p0b', fighter('Hod', '000BBB02', 'ally', 0, hostile=0), bystanders=False), PLAYER)
+ally_ev = W.find(pst, 'fight-p0b')
+check('...bystanders off but a non-party fighter who was no enemy is listed: public',
+      ally_ev is not None and ally_ev['public_text'] and not ally_ev.get('party_only'), ally_ev)
+W.from_battle(pst, party_fight('p0c', bystanders=MISSING), PLAYER)
+old_ev = W.find(pst, 'fight-p0c')
+check('an older World without the bystanders key: the fight spreads as before',
+      old_ev is not None and old_ev['public_text'] and not old_ev.get('party_only'), old_ev)
+
+W.from_battle(pst, party_fight('p1'), PLAYER)
+p_ev = W.find(pst, 'fight-p1')
+check('party-only bandit fight: logged, private (no public text)', p_ev is not None and p_ev['public_text'] == '' and p_ev.get('party_only'), p_ev)
+check('party-only bandit fight: Sigrid still knows it', p_ev is not None and knows(p_ev, '013BA1'), p_ev and p_ev['known'])
+check("party-only bandit fight: never told to the companion's family", reached_alvor('fight-p1') == [])
+W.from_battle(pst, party_fight('p2', fighter('Hod', '000BBB01', 'bystander', 0, hostile=0)), PLAYER)
+o_ev = W.find(pst, 'fight-p2')
+check('an outsider saw it: public', o_ev is not None and o_ev['public_text'] and not o_ev.get('party_only'), o_ev)
+check("an outsider saw it: told to the companion's family", len(reached_alvor('fight-p2')) == 1)
+W.from_battle(pst, party_fight('p3', foes=[fighter('Dragon', 'FF000901', 'enemy', 1, dragon=1, dead=1)]), PLAYER)
+d_ev = W.find(pst, 'fight-p3')
+check('party-only dragon fight: public', d_ev is not None and d_ev['public_text'] and not d_ev.get('party_only'), d_ev)
+check("party-only dragon fight: told to the companion's family", len(reached_alvor('fight-p3')) == 1)
+W.from_battle(pst, party_fight('p4', fighter('Lydia', '000A2C94', 'party', 0, dead=1)), PLAYER)
+check('party-only fight with a death on the player side: public', W.find(pst, 'fight-p4')['public_text'] != '')
+dead_victim = fighter('Sven', '0001A6A1', 'enemy', 1, hostile=0, dead=1)
+W.from_battle(pst, party_fight('p5', dead_victim), PLAYER)
+check('a dead non-hostile on the other side tells nobody: still private', W.find(pst, 'fight-p5')['public_text'] == '')
+
 # --- reputation --------------------------------------------------------------------------------------------------------
 line = R.reputation_line(LEMKIL, store, PLAYER, 60, ctx(LEMKIL))
 check('reputation: built from what reached Lemkil (killing, dragon)', 'no threat' in line and 'dragon' in line and line.startswith('(What people around Whiterun'), line)

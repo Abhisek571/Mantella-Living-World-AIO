@@ -2,11 +2,18 @@
 # ("goodbye <name>" in a one-on-one talk ends it).
 # Source baseline: Mantella v0.14 (c5449f3c8b081c722212c496c298c16277394ae1).
 # Distributed under AGPL-3.0-or-later; see SOURCE-AND-LICENSES.txt.
+from datetime import datetime, timezone
 from enum import Enum
 from threading import Thread, Lock
+from types import SimpleNamespace
+import json
+import os
+import re
+import tempfile
 import time
 import traceback
 from typing import Any
+from src.games.equipment import Equipment
 from src.llm.ai_client import AIClient
 from src.llm.sentence_content import SentenceTypeEnum, SentenceContent
 from opentelemetry import context as OpenTelemetryContext
@@ -27,7 +34,9 @@ from src.http.communication_constants import communication_constants as comm_con
 from src.stt.stt import Transcriber
 from src.dual_input import capture_dual_input_once, dual_input_silence_timeout
 import src.utils as utils
-from src.actions.function_manager import FunctionManager
+from src.actions.function_manager import FunctionManager, SPEAKER_ARGUMENT
+from src.conversation.earshot import hearing, parse_whisper, marker as earshot_marker
+from src.conversation.annoyances import setting_on
 
 logger = utils.get_logger()
 
@@ -108,6 +117,406 @@ def goodbye_kind(dismisses_npc: bool, says_goodbye: bool, multiple_npcs: bool) -
     return 'continue'
 
 
+def named_addressee(text: str, npcs: list):
+    """The one NPC of npcs that the player's line names, by full name or by one word of their name ("Bjorlam",
+    "Bjorlam the Driver"), ignoring case and punctuation; None when it names nobody or more than one of them."""
+    words = utils.clean_text(text or '').split()
+    padded_text = f" {' '.join(words)} "
+    def is_named(npc) -> bool:
+        name_words = [w for w in utils.clean_text(npc.name).split() if len(w) > 2 and w != 'the']
+        return f" {utils.clean_text(npc.name)} " in padded_text or any(w in words for w in name_words)
+    named = [npc for npc in npcs if is_named(npc)]
+    return named[0] if len(named) == 1 else None
+
+
+# the player asks the NPC to look: "look at this", "see these", "check out my armor", "what do you think of this"
+LOOK_REQUEST = re.compile(r"\b(?:look|see|watch|check)\b(?:\W+(?:out|over|closely|carefully))?\W+(?:at|this|that|these|those|here|my)\b"
+                          r"|\bwhat do you (?:think|make) of (?:this|that|these|those|my)\b", re.IGNORECASE)
+
+
+def image_reason(location: str, image_location: str | None, player_text: str) -> str:
+    """Vision on request (the Look action enabled): why the next reply should still get an image, or ''. An image
+    goes with the first reply in a place (the talk's start, or after the place changed) and when the player asks
+    the NPC to look."""
+    if location != image_location:
+        return 'new place'
+    if player_text and LOOK_REQUEST.search(player_text):
+        return 'asked to look'
+    return ''
+
+
+BUSY_SENTENCE_CAP = 2  # in a fight each NPC says at most this many sentences per reply
+COMBAT_SETTING = 'combat_short_replies'  # the "Fights: Short Replies" setting (or its annoyances.json override)
+
+
+def is_busy(npc) -> bool:
+    """An NPC in combat (the game's fresh lw_in_combat fact, else the combat state it sent with the actor)."""
+    facts = _hearing_facts(npc) or {}
+    return bool(facts.get('lw_in_combat', getattr(npc, 'is_in_combat', False)))
+
+
+def beyond_busy_cap(sentence, spoken_counts: dict, cap_on: bool = True) -> bool:
+    """Counts a spoken NPC sentence of the current reply in spoken_counts ({name: count}); True when the cap is on
+    (cap_on), its NPC is in a fight and already said BUSY_SENTENCE_CAP sentences. A sentence that carries actions,
+    the player's own, a system one or an empty one (the end of a reply) is never cut."""
+    speaker = getattr(sentence, 'speaker', None)
+    if (not speaker or speaker.is_player_character or sentence.is_system_generated_sentence
+            or not sentence.text.strip() or sentence.actions):
+        return False
+    spoken_counts[speaker.name] = spoken_counts.get(speaker.name, 0) + 1
+    return cap_on and is_busy(speaker) and spoken_counts[speaker.name] > BUSY_SENTENCE_CAP
+
+
+EARSHOT_SETTING = 'group_earshot'
+
+
+def earshot_enabled(config) -> bool:
+    """The "Group Talks: Earshot and Whispers" setting (or its annoyances.json override); on when it cannot be read."""
+    return setting_on(config, EARSHOT_SETTING)
+
+
+def _hearing_facts(npc) -> dict | None:
+    facts = getattr(npc, 'custom_character_values', None)
+    return facts if isinstance(facts, dict) else None
+
+
+def hear_player(text: str, npcs: list, multiple_npcs: bool, earshot_on: bool) -> dict:
+    """The player's line in a talk: {'words': what the NPCs are told was said, 'addressee': the NPC named or
+    whispered to (or None), 'marker': the earshot event for the stored message ('' for none), 'hearing': the
+    earshot.hearing result (None outside group talks or with the setting off)}."""
+    named = named_addressee(text, npcs)
+    heard = {'words': text, 'addressee': named.name if named else None, 'marker': '', 'hearing': None}
+    if not multiple_npcs or not earshot_on:
+        return heard
+    whisper = parse_whisper(text, [npc.name for npc in npcs])
+    if whisper:
+        heard['addressee'], heard['words'] = whisper
+    heard['hearing'] = hearing({npc.name: _hearing_facts(npc) for npc in npcs}, heard['addressee'], whisper is not None)
+    heard['marker'] = earshot_marker(heard['hearing'])
+    return heard
+
+
+def _publish_hearing(result: dict | None) -> None:
+    """Puts who heard the player's last line on the extensions registry (registry.hearing); never stops the talk."""
+    try:
+        import src.extensions as src_extensions
+        src_extensions.registry().hearing = result
+    except Exception as e:
+        logger.debug(f"Could not note who heard the player: {e}")
+
+
+def fill_action_speakers(actions: list[dict], addressee: str | None, reply_first_speaker: str | None) -> None:
+    """Group talks: an action that does not name its NPC (its "speaker") gets the NPC the player spoke to, else
+    the first NPC who spoke in this reply; with neither it stays unnamed and the game picks, as before."""
+    fallback = addressee or reply_first_speaker
+    if not fallback:
+        return
+    for action in actions:
+        if isinstance(action, dict) and not action.get(SPEAKER_ARGUMENT):
+            action[SPEAKER_ARGUMENT] = fallback
+
+
+def checked_actions(actions: list[dict], default_speaker: str | None) -> list[dict]:
+    """Every talk: the actions after the check_actions extensions, which can drop one (in a group, one the NPC doing it
+    may not use; in any talk, one the player turned off).
+    default_speaker: who does an action that names nobody (a spoken line's speaker), or None. Any failure keeps them."""
+    try:
+        import src.extensions as src_extensions
+        extensions = src_extensions.registry()
+        if not actions or not extensions.has('check_actions'):
+            return actions
+        checked = extensions.filter('check_actions', list(actions), {'default_speaker': default_speaker})
+        return checked if isinstance(checked, list) else actions
+    except Exception as e:
+        logger.warning(f"Could not run the check_actions extensions ({e}); actions kept as they are")
+        return actions
+
+
+# Talk recovery: a running talk lives only in memory until it is saved, so a server that dies with the game loses it.
+# unfinished_talk.json, next to the conversation logs, holds the talk so far (rewritten after each message, removed
+# once the talk is saved); the first talk start after the next launch saves a leftover one (save_recovered_talk).
+JOURNAL_FILE = 'unfinished_talk.json'
+JOURNAL_ARCHIVE_FILE = 'unfinished_talk.archive.json'
+RECOVERING_FILE = 'unfinished_talk.recovering.json'  # talks taken at a launch, kept until their save finishes
+ARCHIVE_LIMIT = 20  # talks kept in unfinished_talk.archive.json
+RECOVERY_TRIES = 3  # failed saves of a cut-off talk before it is archived instead of tried again
+CUT_OFF_EVENT = 'The conversation was cut off.'  # the last line of a recovered talk, so its summary reads naturally
+PLAYER_REF_ID = '000014'  # the player's ids in Skyrim (a recovered talk keeps only the player's name)
+PLAYER_BASE_ID = '000007'
+_journal_lock = Lock()
+
+
+def journal_path(conversation_folder: str, name: str = JOURNAL_FILE) -> str:
+    return os.path.join(conversation_folder, name)
+
+
+def journal_messages(thread, player_name: str | None, npc_names: list[str]) -> list[dict]:
+    """The talk's player lines and replies as [{role, speaker, text}], as the summary reads them (system prompt and
+    system-made lines left out). A reply in a group talk names its speakers in its text; speaker is then empty."""
+    reply_speaker = npc_names[0] if len(npc_names) == 1 else ''
+    lines = []
+    for index in range(len(thread)):
+        message = thread[index]
+        if not isinstance(message, (UserMessage, AssistantMessage)) or message.is_system_generated_message:
+            continue
+        text = message.get_formatted_content()
+        if not text:
+            continue
+        is_player = isinstance(message, UserMessage)
+        lines.append({'role': 'user' if is_player else 'assistant', 'speaker': (player_name or '') if is_player else reply_speaker,
+                      'text': text})
+    return lines
+
+
+def talk_journal(world_id: str, player_name: str | None, npcs: list, thread, started: str, game_days: float | None = None) -> dict:
+    """The unfinished_talk.json content for a running talk."""
+    return {'world_id': world_id, 'player': player_name or '',
+            'npcs': [{'name': npc.name, 'ref_id': npc.ref_id, 'base_id': _speaker_base_id(npc)} for npc in npcs],
+            'messages': journal_messages(thread, player_name, [npc.name for npc in npcs]),
+            'started': started, 'game_days': game_days}
+
+
+def _write_json_file(conversation_folder: str, name: str, data) -> None:
+    """Replaces a file in the conversation folder in one step (temporary file, then rename), so a crash never leaves
+    half a file."""
+    with _journal_lock:
+        handle, temporary = tempfile.mkstemp(prefix='.unfinished_talk-', suffix='.tmp', dir=conversation_folder)
+        try:
+            with os.fdopen(handle, 'w', encoding='utf-8') as stream:
+                json.dump(data, stream, ensure_ascii=False)
+            os.replace(temporary, journal_path(conversation_folder, name))
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
+
+
+def _remove_file(conversation_folder: str, name: str) -> None:
+    """Removes a journal file; a failure is logged (the next launch may then save its talk twice)."""
+    with _journal_lock:
+        try:
+            os.remove(journal_path(conversation_folder, name))
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            logger.warning(f"Could not remove {name} ({e}); the next launch may save its talk twice")
+
+
+def write_journal(conversation_folder: str, journal: dict) -> None:
+    """Rewrites unfinished_talk.json. Makes the talk's world folder if needed: a missing one later means the world's
+    memories were deleted."""
+    if not conversation_folder:
+        return
+    os.makedirs(os.path.join(conversation_folder, journal['world_id']), exist_ok=True)
+    _write_json_file(conversation_folder, JOURNAL_FILE, journal)
+
+
+def remove_journal(conversation_folder: str) -> None:
+    """Removes unfinished_talk.json once its talk is saved."""
+    if not conversation_folder:
+        return
+    _remove_file(conversation_folder, JOURNAL_FILE)
+
+
+def _read_archive(conversation_folder: str) -> list:
+    """The archived talks so far (oldest first); an older archive that is not a list is kept as one entry."""
+    path = journal_path(conversation_folder, JOURNAL_ARCHIVE_FILE)
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8', errors='replace') as stream:
+        text = stream.read()
+    try:
+        entries = json.loads(text)
+    except ValueError:
+        return [{'reason': 'an earlier archive that could not be read', 'text': text}]
+    return entries if isinstance(entries, list) else [{'reason': 'an earlier archive', 'talk': entries}]
+
+
+def _append_archive(conversation_folder: str, entry: dict, reason: str) -> bool:
+    """Adds one talk that is not saved to unfinished_talk.archive.json (newest last, the last ARCHIVE_LIMIT kept) and
+    says why. Returns False (logged) when the archive cannot be written."""
+    archive = journal_path(conversation_folder, JOURNAL_ARCHIVE_FILE)
+    entry = {'archived': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'reason': reason, **entry}
+    try:
+        entries = (_read_archive(conversation_folder) + [entry])[-ARCHIVE_LIMIT:]
+        _write_json_file(conversation_folder, JOURNAL_ARCHIVE_FILE, entries)
+    except OSError as e:
+        logger.error(f"A talk left from the last game was not saved ({reason}) nor kept in {archive} ({e})")
+        return False
+    logger.warning(f"A talk left from the last game was not saved: {reason}. Kept in {archive}")
+    return True
+
+
+def _archive_journal(conversation_folder: str, name: str, reason: str) -> None:
+    """Moves a journal file that cannot be read into the archive (its text as it is)."""
+    try:
+        with open(journal_path(conversation_folder, name), encoding='utf-8', errors='replace') as stream:
+            text = stream.read()
+    except OSError as e:
+        logger.error(f"A talk left from the last game ({name}) was not saved ({reason}) and could not be read for the archive ({e})")
+        return
+    if _append_archive(conversation_folder, {'file': name, 'text': text}, f'{name}: {reason}'):
+        _remove_file(conversation_folder, name)
+
+
+def _archive_journal_data(conversation_folder: str, journal, reason: str) -> None:
+    """Adds a talk that is not saved to the archive."""
+    _append_archive(conversation_folder, {'talk': journal}, reason)
+
+
+def _journal_problem(journal, conversation_folder: str) -> str:
+    """Why a leftover journal cannot be saved, or '' when it can."""
+    if not isinstance(journal, dict) or not isinstance(journal.get('messages'), list) or not journal.get('npcs') \
+            or not isinstance(journal.get('npcs'), list):
+        return 'it is not a talk with NPCs'
+    if not all(isinstance(npc, dict) and npc.get('name') for npc in journal['npcs']):
+        return 'an NPC in it has no name'
+    world_id = journal.get('world_id')
+    if not isinstance(world_id, str) or not world_id.isalnum():
+        return f'its world id {world_id!r} is not a world folder name'
+    if not os.path.isdir(os.path.join(conversation_folder, world_id)):
+        return f'its world folder {world_id} is gone'
+    return ''
+
+
+def _load_journal_file(conversation_folder: str, name: str) -> list[dict]:
+    """The talks a journal file holds (one talk, or a list in unfinished_talk.recovering.json); [] when there is none.
+    A file that cannot be read is moved to the archive; a talk that cannot be saved is written there."""
+    path = journal_path(conversation_folder, name)
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding='utf-8') as stream:
+            data = json.load(stream)
+    except (OSError, ValueError) as e:
+        _archive_journal(conversation_folder, name, f'it cannot be read ({e})')
+        return []
+    talks = []
+    for talk in data if isinstance(data, list) else [data]:
+        problem = _journal_problem(talk, conversation_folder)
+        if problem:
+            _archive_journal_data(conversation_folder, talk, problem)
+            continue
+        talks.append(talk)
+    return talks
+
+
+def _talk_key(journal: dict) -> tuple:
+    npcs = journal.get('npcs') if isinstance(journal.get('npcs'), list) else []
+    return journal.get('world_id'), journal.get('started'), tuple(str(npc.get('name') if isinstance(npc, dict) else npc) for npc in npcs)
+
+
+def _set_recovering(conversation_folder: str, talks: list[dict]) -> None:
+    """unfinished_talk.recovering.json holds the talks still to save (removed when none are left)."""
+    if talks:
+        _write_json_file(conversation_folder, RECOVERING_FILE, talks)
+        return
+    _remove_file(conversation_folder, RECOVERING_FILE)
+
+
+def take_unfinished_talk(conversation_folder: str) -> list[dict]:
+    """The talks left unsaved by the last game: those whose save did not finish (unfinished_talk.recovering.json) and
+    the talk that was running (unfinished_talk.json). They move to unfinished_talk.recovering.json before the new talk
+    writes its own unfinished_talk.json, and stay there until saved. A file that cannot be read, or a talk that cannot
+    be saved, goes to the archive (logged)."""
+    if not conversation_folder:
+        return []
+    talks = {}
+    for talk in _load_journal_file(conversation_folder, RECOVERING_FILE) + _load_journal_file(conversation_folder, JOURNAL_FILE):
+        talks.setdefault(_talk_key(talk), talk)  # a crash between the two steps below leaves one talk in both files
+    _set_recovering(conversation_folder, list(talks.values()))
+    _remove_file(conversation_folder, JOURNAL_FILE)
+    return list(talks.values())
+
+
+def _journal_character(name: str, ref_id: str, base_id: str, is_player: bool):
+    """A Character with what a recovered talk kept: name and ids (the summary needs no voice, bio or equipment)."""
+    character = Character(base_id, ref_id, name, 0, '', is_player, '', False, False, 0, False, '', '', '', '', '', Equipment({}), {})
+    character.hub_base_id = base_id
+    return character
+
+
+def rebuild_talk(journal: dict, config) -> tuple[Any, Any]:
+    """The message thread and characters of a recovered talk, ending on a line that says it was cut off.
+    Every NPC heard the whole talk (they join at its first message)."""
+    player_name = str(journal.get('player') or '')
+    npcs = Characters()
+    if player_name:
+        npcs.add_or_update_character(_journal_character(player_name, PLAYER_REF_ID, PLAYER_BASE_ID, True), 0)
+    by_name = {}
+    for entry in journal['npcs']:
+        npc = _journal_character(str(entry['name']), str(entry.get('ref_id') or ''), str(entry.get('base_id') or ''), False)
+        by_name[npc.name] = npc
+        npcs.add_or_update_character(npc, 0)
+    first_npc = next(iter(by_name.values()))
+    thread = message_thread(config, None)
+    for line in journal['messages']:
+        text = str(line.get('text') or '')
+        if line.get('role') == 'user':
+            thread.add_message(UserMessage(config, text, player_name))
+            continue
+        reply = AssistantMessage(config)
+        speaker = by_name.get(line.get('speaker'), first_npc)
+        reply.add_sentence(SimpleNamespace(content=SentenceContent(speaker, text, SentenceTypeEnum.SPEECH)))
+        thread.add_message(reply)
+    cut_off = UserMessage(config, '', player_name)
+    cut_off.add_event([CUT_OFF_EVENT])
+    thread.add_message(cut_off)
+    return thread, npcs
+
+
+def store_talk(rememberer, thread, npcs_to_summarize: list, npcs, world_id: str, is_reload: bool, pending_shares,
+               end_timestamp: float | None, is_radiant: bool, departed: bool, stock_summary: bool) -> None:
+    """The save path of a talk: each NPC's conversation log, then the memory (the summarize extensions, then the stock
+    summary unless stock_summary is off)."""
+    for npc in npcs_to_summarize:
+        conversation_log.save_conversation_log(npc, thread.transform_to_openai_messages(thread.get_talk_only()), world_id)
+    rememberer.save_conversation_state(thread, npcs_to_summarize, npcs, world_id, is_reload, pending_shares, end_timestamp, is_radiant,
+                                       departed=departed, stock_summary=stock_summary)
+
+
+def save_recovered_talk(journal: dict, rememberer, config) -> bool:
+    """Saves one talk left from the last game through the normal save path. It is saved as the NPCs' last save of a
+    talk that goes on (departed), so the memory extensions save it as finished for them without resetting the new
+    talk's state. Returns False (logged) when the save fails."""
+    names = ', '.join(str(entry.get('name')) for entry in journal['npcs'])
+    try:
+        thread, npcs = rebuild_talk(journal, config)
+        store_talk(rememberer, thread, npcs.get_non_player_characters(), npcs, journal['world_id'], is_reload=True,
+                   pending_shares=None, end_timestamp=journal.get('game_days'), is_radiant=False, departed=True,
+                   stock_summary=config.conversation_summary_enabled)
+    except Exception as e:
+        logger.error(f"The talk with {names} that was cut off when the game closed could not be saved ({type(e).__name__}: {e})")
+        return False
+    logger.log(23, f"Saved the talk with {names} that was cut off when the game closed")
+    return True
+
+
+def _kept_for_retry(conversation_folder: str, talk: dict) -> bool:
+    """A talk whose save failed counts one more try; after RECOVERY_TRIES it goes to the archive instead of being
+    tried at every launch. True when it stays to be tried again."""
+    tries = talk.get('tries') if isinstance(talk.get('tries'), int) and not isinstance(talk.get('tries'), bool) else 0
+    talk['tries'] = tries + 1
+    if talk['tries'] < RECOVERY_TRIES:
+        return True
+    _archive_journal_data(conversation_folder, talk, f"its save failed {talk['tries']} times")
+    return False
+
+
+def save_recovered_talks(talks: list[dict], rememberer, config, conversation_folder: str) -> None:
+    """Saves the talks take_unfinished_talk returned, once each; those that fail stay in unfinished_talk.recovering.json
+    for the next launch, up to RECOVERY_TRIES failed saves each, then they are archived."""
+    failed = [talk for talk in talks if not save_recovered_talk(talk, rememberer, config)]
+    failed = [talk for talk in failed if _kept_for_retry(conversation_folder, talk)]
+    try:
+        _set_recovering(conversation_folder, failed)
+    except OSError as e:
+        logger.error(f"Could not update {RECOVERING_FILE} after saving the cut-off talks ({e})")
+        return
+    if failed:
+        logger.error(f"{len(failed)} cut-off talk(s) could not be saved; tried again at the next launch "
+                     f"({journal_path(conversation_folder, RECOVERING_FILE)})")
+
+
 class conversation_continue_type(Enum):
     NPC_TALK = 1
     PLAYER_TALK = 2
@@ -162,6 +571,14 @@ class Conversation:
         self.last_sentence_start_time = time.time()
         self.__end_conversation_keywords = utils.parse_keywords(context_for_conversation.config.end_conversation_keyword)
         self.__awaiting_action_result: bool = False
+        # group talks: who does an action that does not name its NPC (fill_action_speakers)
+        self.__addressee: str | None = None  # the NPC the player's last line named
+        self.__reply_first_speaker: str | None = None  # the first NPC who spoke in the current reply
+        self.__image_location: str | None = None  # vision on request: the place the last image was sent for
+        self.__reply_sentence_counts: dict[str, int] = {}  # spoken sentences per NPC in the current reply
+        self.__busy_cap_on: bool = True  # short replies in a fight, read when each reply starts
+        self.__journal_started: str = datetime.now(timezone.utc).isoformat(timespec='seconds')  # for unfinished_talk.json
+        self.__first_reply_finished: bool = False  # an NPC reply of this talk has ended (game_manager saves a cut-off talk then)
 
     @property
     def has_already_ended(self) -> bool:
@@ -187,6 +604,10 @@ class Conversation:
     def awaiting_player_input(self) -> bool:
         return self.__awaiting_player_input
 
+    @property
+    def first_reply_finished(self) -> bool:
+        return self.__first_reply_finished
+
     @utils.time_it
     def add_or_update_character(self, new_character: list[Character]):
         """Adds or updates a character in the conversation.
@@ -210,6 +631,7 @@ class Conversation:
             self.__awaiting_player_input = False
             greeting = self.update_game_events(greeting)
             self.__messages.add_message(greeting)
+            self.__request_image_when_useful('')
             self.__start_generating_npc_sentences()
             return comm_consts.KEY_REPLYTYPE_NPCTALK, None
         else:
@@ -249,6 +671,9 @@ class Conversation:
         
         # Check if this is an action-only sentence (no text, but has actions)
         if next_sentence and len(next_sentence.text.strip()) == 0 and len(next_sentence.actions) > 0:
+            if self.__context.npcs_in_conversation.contains_multiple_npcs():
+                fill_action_speakers(next_sentence.actions, self.__addressee, self.__reply_first_speaker)
+            next_sentence.actions[:] = checked_actions(next_sentence.actions, None)
             if FunctionManager.any_action_requires_response(next_sentence.actions):
                 self.__awaiting_action_result = True
             return comm_consts.KEY_REPLYTYPE_NPCACTION, next_sentence
@@ -257,6 +682,11 @@ class Conversation:
                 departing_npc = next_sentence.speaker
                 self.__context.remove_character(departing_npc, len(self.__messages))
                 self.__save_conversation(is_reload=True, departed_npcs=[departing_npc])
+            if next_sentence.actions:
+                next_sentence.actions[:] = checked_actions(next_sentence.actions, next_sentence.speaker.name)
+            if self.__context.npcs_in_conversation.contains_multiple_npcs():
+                if self.__reply_first_speaker is None and not next_sentence.speaker.is_player_character:
+                    self.__reply_first_speaker = next_sentence.speaker.name
             #if there is a next sentence and it actually has content, return it as something for an NPC to say
             if self.last_sentence_audio_length > 0:
                 logger.debug(f'Waiting {round(self.last_sentence_audio_length, 1)} seconds for last voiceline to play')
@@ -381,25 +811,36 @@ class Conversation:
                     elif player_text:
                         # Player spoke -> reset the silence counter
                         self.__silence_auto_response_count = 0
-                    
+
+                # Stop listening once input has been detected to give the NPC a chance to speak
+                # This also needs to apply when interruptions are allowed,
+                # otherwise the player could constantly speak over the NPC and never hear a response.
+                # Also before the events refresh below: the game sends the text back, which skips this branch, so
+                # the microphone would otherwise stay open and the next turn would never start listening again.
+                self.__stt.stop_listening()
+
                 if time.time() - input_wait_start_time >= self.__events_refresh_time:
                     # If too much time has passed, in-game events need to be updated
                     events_need_updating = True
                     logger.debug('Updating game events...')
                     return player_text, events_need_updating, None
-                
-                # Stop listening once input has been detected to give the NPC a chance to speak
-                # This also needs to apply when interruptions are allowed, 
-                # otherwise the player could constantly speak over the NPC and never hear a response
-                self.__stt.stop_listening()
-            
-            new_message: UserMessage = UserMessage(self.__context.config, player_text, player_character.name, False)
-            new_message.is_multi_npc_message = self.__context.npcs_in_conversation.contains_multiple_npcs()
+
+            npcs = self.__context.npcs_in_conversation
+            heard = hear_player(player_text, npcs.get_non_player_characters(), npcs.contains_multiple_npcs(),
+                                earshot_enabled(self.__context.config))
+            new_message: UserMessage = UserMessage(self.__context.config, heard['words'], player_character.name, False)
+            new_message.is_multi_npc_message = npcs.contains_multiple_npcs()
             new_message = self.update_game_events(new_message)
+            if heard['marker']:
+                new_message.add_event([heard['marker']])
+                logger.log(23, f"Earshot: {heard['marker']}")
             self.__messages.add_message(new_message)
-            player_voiceline = self.__get_player_voiceline(player_character, player_text)
+            self.__write_journal()
+            player_voiceline = self.__get_player_voiceline(player_character, heard['words'])
             text = new_message.text
             logger.log(23, f"Text passed to NPC: {text}")
+            self.__addressee = heard['addressee']
+            _publish_hearing(heard['hearing'])
 
         ejected_npc = self.__does_dismiss_npc_from_conversation(text)
         kind = goodbye_kind(ejected_npc is not None, self.__has_conversation_ended(text),
@@ -410,14 +851,38 @@ class Conversation:
             new_message.is_system_generated_message = True # Flag message containing goodbye as a system message to exclude from summary
             self.initiate_end_sequence()
         else:
+            self.__request_image_when_useful(text)
             self.__start_generating_npc_sentences()
 
         return player_text, events_need_updating, player_voiceline
 
+    def __request_image_when_useful(self, player_text: str):
+        """Vision on request (Mantella's on-demand mode, with the Look action enabled): asks for an image on the next
+        reply when image_reason gives one. Other vision modes are left as they are."""
+        try:
+            client = self.__llm_client
+            if getattr(getattr(client, '_vision_mode', None), 'value', '') != 'on_demand':
+                return
+            location = self.__context.location
+            reason = image_reason(location, self.__image_location, player_text)
+            if not reason:
+                return
+            self.__image_location = location
+            client.enable_vision_for_next_call()
+            logger.log(23, f"Vision on request: image on this reply ({reason})")
+        except Exception as e:
+            logger.debug(f"Vision on request: no image asked for ({e})")
+
     def __get_mic_prompt(self):
         mic_prompt = f"This is a conversation with {self.__context.get_character_names_as_text(False)} in {self.__context.location}."
         #logger.log(23, f'Context for mic transcription: {mic_prompt}')
-        return mic_prompt
+        import src.extensions as src_extensions
+        extensions = src_extensions.registry()
+        if not extensions.has('mic_prompt'):
+            return mic_prompt
+        names = [c.name for c in self.__context.npcs_in_conversation.get_non_player_characters()]
+        extended = extensions.filter('mic_prompt', mic_prompt, {'names': names, 'location': str(self.__context.location or '')})
+        return extended if isinstance(extended, str) and extended.strip() else mic_prompt
     
     @utils.time_it
     def __get_player_voiceline(self, player_character: Character | None, player_text: str) -> Sentence | None:
@@ -554,6 +1019,10 @@ class Conversation:
             sentence | None: The next sentence from the queue or None if the queue is empty
         """
         next_sentence: Sentence | None = self.__sentences.get_next_sentence() #This is a blocking call. Execution will wait here until queue is filled again
+        while next_sentence and beyond_busy_cap(next_sentence, self.__reply_sentence_counts, self.__busy_cap_on):
+            # in a fight: clipped lines, not three polished sentences (the end of the reply still comes, never cut)
+            logger.log(23, f"In a fight: {next_sentence.speaker.name} keeps it short; left out: {next_sentence.text.strip()}")
+            next_sentence = self.__sentences.get_next_sentence()
         if not next_sentence:
             return None
         
@@ -564,7 +1033,24 @@ class Conversation:
                 last_message.is_multi_npc_message = self.__context.npcs_in_conversation.contains_multiple_npcs()
                 self.__messages.add_message(last_message)
             last_message.add_sentence(next_sentence)
+        elif next_sentence.is_system_generated_sentence and not next_sentence.text.strip():
+            self.__first_reply_finished = True  # the empty end of the reply: the NPC reply is finished
+            self.__write_journal()
         return next_sentence
+
+    def __write_journal(self):
+        """Rewrites unfinished_talk.json with the talk so far; a failure is logged and never stops the talk."""
+        if self.__has_already_ended:
+            return
+        try:
+            npcs = self.__context.npcs_in_conversation
+            others = npcs.get_non_player_characters()
+            if not others:
+                return
+            write_journal(conversation_log.game_path, talk_journal(self.__context.world_id, npcs.get_player_name(), others,
+                                                                   self.__messages, self.__journal_started, self.__context.game_days))
+        except Exception as e:
+            logger.warning(f"Could not write {JOURNAL_FILE} ({e}); a crash now would lose this talk's memory")
    
     @utils.time_it
     def initiate_end_sequence(self):
@@ -635,6 +1121,9 @@ class Conversation:
                     _end_sentence_queue(self.__sentences, npcs.get_player_character())
                     return
                 speaker = npcs.last_added_character
+                self.__reply_first_speaker = None
+                self.__reply_sentence_counts = {}
+                self.__busy_cap_on = setting_on(self.__context.config, COMBAT_SETTING)
                 self.__sentences.is_more_to_come = True
                 # Generate tools if advanced actions are enabled
                 tools = None
@@ -698,9 +1187,6 @@ class Conversation:
         else:
             npcs_to_summarize = npcs.get_non_player_characters()
 
-        for npc in npcs_to_summarize:
-            conversation_log.save_conversation_log(npc, self.__messages.transform_to_openai_messages(self.__messages.get_talk_only()), self.__context.world_id)
-        
         # Skip the stock summary if disabled (but always allow reloads to save state). The summarize extensions still
         # run: they keep their own memory and reset their per-talk state there.
         stock_summary = is_reload or self.__context.config.conversation_summary_enabled
@@ -718,8 +1204,9 @@ class Conversation:
             end_timestamp = self.__context.game_days
 
         is_radiant = isinstance(self.__conversation_type, radiant)
-        self.__rememberer.save_conversation_state(self.__messages, npcs_to_summarize, npcs, self.__context.world_id, is_reload, pending_shares, end_timestamp, is_radiant,
-                                                  departed=departed_npcs is not None, stock_summary=stock_summary)
+        store_talk(self.__rememberer, self.__messages, npcs_to_summarize, npcs, self.__context.world_id, is_reload, pending_shares,
+                   end_timestamp, is_radiant, departed=departed_npcs is not None, stock_summary=stock_summary)
+        remove_journal(conversation_log.game_path)  # saved: the next message writes the talk anew
 
     @utils.time_it
     def __initiate_reload_conversation(self):

@@ -128,3 +128,69 @@ string Function Id6(int aiFormId) Global
 	EndWhile
 	Return out
 EndFunction
+
+; A form's full FormID as 8 hex digits (uppercase), as the console takes it (prid).
+string Function Hex8(int aiFormId) Global
+	string digits = "0123456789ABCDEF"
+	int v = aiFormId
+	string out = ""
+	int i = 0
+	While i < 8
+		out = StringUtil.GetNthChar(digits, Math.LogicalAnd(v, 15)) + out
+		v = Math.RightShift(v, 4)
+		i += 1
+	EndWhile
+	Return out
+EndFunction
+
+; A child, as the Integration Hub tells them apart: the child flag or a child race.
+bool Function IsMinor(Actor akActor) Global
+	If akActor.IsChild()
+		Return true
+	EndIf
+	Race actorRace = akActor.GetRace()
+	Return actorRace && StringUtil.Find(MiscUtil.GetRaceEditorID(actorRace), "Child") >= 0
+EndFunction
+
+; A Mantella talk the player is in is running (Mantella also sends NPC_Added for radiant talks between NPCs).
+bool Function PlayerInTalk() Global
+	MantellaConversation talk = Game.GetFormFromFile(0x03D41A, "Mantella.esp") as MantellaConversation
+	Return talk && talk.IsRunning() && talk.IsPlayerInConversation()
+EndFunction
+
+; The MRB_Losses setting (0 by default): 1 lets NPCs think less of the player through the newer paths (offences
+; counted, angry touch scenes, a resentful ex, the partner left behind, the no-show at the altar). Read from the plugin
+; rather than a property, so a save made before the setting existed sees it too; a missing form counts as off.
+bool Function LossesOn() Global
+	GlobalVariable setting = Game.GetFormFromFile(0x000803, "Mantella Living World - Relationships.esp") as GlobalVariable
+	Return setting && setting.GetValueInt() == 1
+EndFunction
+
+; Relationships' player switch in MantellaLivingWorld/relationships_settings.json, set by the Integration Hub's
+; Annoyances group "Grudges": 0 = a relative's recent death or a hit on them is not brought up. A missing key or file is on.
+bool Function FamilyGriefOn() Global
+	Return JsonUtil.GetIntValue("MantellaLivingWorld/relationships_settings.json", "family_grief", 1) != 0
+EndFunction
+
+; A HUD line, unless the Integration Hub's "Action notifications" (its global 0x80D) is off; without the Hub it shows.
+Function Hud(string asText) Global
+	If asText == ""
+		Return
+	EndIf
+	GlobalVariable on = None
+	If Game.GetModByName("Mantella Living World - Integration Hub.esp") != 255 || Game.GetLightModByName("Mantella Living World - Integration Hub.esp") != 65535
+		on = Game.GetFormFromFile(0x00080D, "Mantella Living World - Integration Hub.esp") as GlobalVariable
+	EndIf
+	If !on || on.GetValueInt() != 0
+		Debug.Notification(asText)
+	EndIf
+EndFunction
+
+; One event line for the running Mantella conversation.
+Function AddEvent(string asText) Global
+	int handle = ModEvent.Create("MantellaAddEvent")
+	If handle
+		ModEvent.PushString(handle, asText)
+		ModEvent.Send(handle)
+	EndIf
+EndFunction

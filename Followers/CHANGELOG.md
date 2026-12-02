@@ -2,6 +2,19 @@
 
 Every change to Mantella Living World - Followers. The Nexus page lists only the main changes for each version.
 
+## 1.3.0
+
+### New
+- A follower no longer walks out of the party on their own: a leave order now goes through only when your own words send them away (leave the party, go home, part ways, you are dismissed and the like), and one who travelled with you before is told they may join again when you ask. This follows the Integration Hub's Annoyances switch Losing favour, which is off by default; turn it on to let followers walk out on their own again (setting own_leave in followers_settings.json; needs this Integration Hub and Direct AI Connect). Children, guards, Jarls and stewards still cannot join.
+- Follower messages on screen (joining, leaving, orders, outfits) now follow the Hub's Action notifications switch.
+- Followers remember their standing orders: staying out of fights, healer or tank, combat style, follow distance, no torch, and the party's looting and relax mode. Orders given in NFF's own menu count too. Said once as a fact, not every reply.
+- A follower you left waiting says how long when you come back for them ("I waited at Riverwood for 12 days"), and one you sent away remembers it when rejoining. Told once, then gone after two days. Waits and dismissals given in NFF's menu are noticed when a talk starts.
+- Followers know who else is in the party, how long they have been with it, their role, and who is waiting where, even when those followers are not in the talk.
+- Followers know how many days they have traveled with you in all (the fights and dungeons World records are not repeated).
+- Followers notice how they have grown since joining you: level and their best skills, said once when they rise by 5 levels or 10 skill points.
+- After 7 days together, followers know what they have seen you do, from the game's own counters: locks picked, pockets picked, items stolen, books read, potions mixed, sneak attacks.
+- Each of these can be switched off in Data/SKSE/Plugins/StorageUtilData/MantellaLivingWorld/followers_settings.json (orders, party, history, waited, habits set to 0).
+- Followers already with you when you update are counted from that day ("at least").
 ## 1.2.2 (2026-11-24)
 
 ### Changed

@@ -8,7 +8,8 @@ G = [('000800', 'MLW_QuietLoads', 'GlobalShort', 1), ('000801', 'MLW_QuietSecond
      ('000804', 'MLW_NeverForceStart', 'GlobalShort', 1), ('000805', 'MLW_Hotkey', 'GlobalShort', 199),
      ('000806', 'MLW_SetupReminder', 'GlobalShort', 1), ('000807', 'MLW_SetupDone', 'GlobalShort', 0),
      ('000808', 'MLW_QuietScenes', 'GlobalShort', 1), ('000809', 'MLW_DebugLog', 'GlobalShort', 0),
-     ('00080A', 'MLW_PaceHourly', 'GlobalShort', 6), ('00080B', 'MLW_SetupPowerOn', 'GlobalShort', 1)]
+     ('00080A', 'MLW_PaceHourly', 'GlobalShort', 6), ('00080B', 'MLW_SetupPowerOn', 'GlobalShort', 1),
+     ('000818', 'MLW_Chattiness', 'GlobalShort', 1)]  # 00080A stays in the plugin for old saves; the MCM shows Chattiness
 gid = {n: f for f, n, _, _ in G}
 PROPS = {
     'MLW_Hub': ['MLW_DebugLog', 'MLW_QuietLoads', 'MLW_QuietSeconds'],
@@ -146,9 +147,9 @@ MCM = {
             {'text': 'Come over to talk', 'type': 'toggle', 'valueOptions': world_g('812'),
              'help': 'An NPC with something to tell you (a promise, a job, news) walks up and starts a talk.'},
             {'text': 'Pacing', 'type': 'header'},
-            {'text': 'Ambient lines per hour', 'type': 'slider', 'help': 'Most banter and walk-up talks per real hour, all together.',
-             'valueOptions': dict(g('MLW_PaceHourly'), min=1, max=20, step=1, formatString='{0}')},
-            {'text': 'Reset pacing', 'type': 'text', 'help': 'Forget the cooldowns and the count for this hour.',
+            {'text': 'Chattiness', 'type': 'enum', 'help': "How often NPCs start a talk on their own (banter, walk-ups, after a scene). Quiet: 5-10 min after such a talk ends, 4 an hour, the same NPC every 30 min. Normal: 2.5-5 min, 8 an hour, 15 min. Chatty: 1-2.5 min, 16 an hour, 5 min. Shorter in an inn, your house or a camp, longer in the wild and in dungeons; never in combat, sneaking, sprinting, riding or a menu. Talks you walk away from quickly make them wait longer. Urgent warnings always get through.",
+             'valueOptions': dict(g('MLW_Chattiness'), options=['Quiet', 'Normal', 'Chatty'])},
+            {'text': 'Reset pacing', 'type': 'text', 'help': 'Forget the waits, cooldowns and the count for this hour.',
              'valueOptions': {'value': 'Click'}, 'action': {'type': 'CallFunction', 'function': 'ResetPace'}},
         ],
     }, {

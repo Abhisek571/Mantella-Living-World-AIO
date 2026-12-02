@@ -9,6 +9,18 @@
  "Arngeir|Nord|02C6C7": {
   "hold": "Whiterun Hold"
  },
+ "Asta|Nord|015D2B": {
+  "add_ties": [
+   {
+    "inside": true,
+    "level": 5,
+    "place": "Eldergleam Sanctuary"
+   }
+  ],
+  "hold": "Eastmarch",
+  "note": "Kynareth pilgrim who lives in Eldergleam Sanctuary, not a bandit",
+  "profession": "commoner"
+ },
  "Aventus Aretino|Nord|014132": {
   "add_ties": [
    {
@@ -55,5 +67,16 @@
  },
  "Sibbi Black-Briar|Nord|01337B": {
   "profession": "noble"
+ },
+ "Sond|Nord|015CC4": {
+  "add_ties": [
+   {
+    "inside": true,
+    "level": 5,
+    "place": "Eldergleam Sanctuary"
+   }
+  ],
+  "note": "Kynareth pilgrim who lives in Eldergleam Sanctuary, not a bandit",
+  "profession": "commoner"
  }
 }

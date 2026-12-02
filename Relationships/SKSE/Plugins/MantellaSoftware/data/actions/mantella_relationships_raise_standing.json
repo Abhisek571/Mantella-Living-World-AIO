@@ -1,0 +1,19 @@
+{
+    "identifier": "mantella_relationships_raise_standing",
+    "name": "RaiseStanding",
+    "description": "Your regard for the player truly rises one step (acquaintance to friend, friend to confidant), earned by what they have done for you or by heartfelt words; never for small talk or a favour merely asked for. Never name this action.",
+    "note": "Needs Mantella Living World - Relationships and Mantella's Advanced Actions. Moves the game's relationship rank one step up, at most once a game day per NPC, only between rival (-1) and confidant (2); never for a child or an NPC with a M.A.R.A.S status. Every change is written to standing_changes.txt with the console line that undoes it.",
+    "key": "RaiseStanding",
+    "enabled": true,
+    "lw_gate": "mrb_standing=1",
+    "prompt": "When the player has truly earned a warmer place in your regard, begin your response with '{key}:'",
+    "allowed_games": [
+        "skyrim"
+    ],
+    "requires_response": false,
+    "is-interrupting": false,
+    "allow_repeat": false,
+    "one-on-one": true,
+    "multi-npc": true,
+    "radiant": false
+}

@@ -23,3 +23,11 @@ EndFunction
 ; Called by the player alias when the player puts on or takes off armour or clothing.
 Function PlayerGearChanged()
 EndFunction
+
+; Called by the player alias when the player casts a spell (OnSpellCast: spells, staves, scrolls, potions).
+Function PlayerCast(Form akSpell)
+EndFunction
+
+; Called by the player alias when the player's race switch finished (beast form in or out).
+Function PlayerRaceChanged()
+EndFunction

@@ -93,10 +93,9 @@ def _path(store) -> str:
 
 def _stamp(path: str):
     try:
-        st = os.stat(path)
+        return lw_state.file_stamp(path)
     except OSError:
         return None
-    return st.st_mtime_ns, st.st_size
 
 
 def load(store) -> dict:

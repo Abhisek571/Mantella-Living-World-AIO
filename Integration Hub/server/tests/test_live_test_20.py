@@ -55,6 +55,7 @@ REFUSED_GERDUR = ("(Nothing happened: Gerdur does not know Brom well and hands o
 
 # Hod's talk: the gold box moved 10 gold (World's line plus the game's own pick-up lines), no beef was handed over
 PAID_LINE = '(Brom handed Hod 10 gold; it was handed over.)'
+LOAN_LINE = '((Hod lent Brom 50 gold, to be repaid within 7 days; it was handed over.))'
 HOD_TALK = [
     user("(Hod's ties: child Frodnar; wife Gerdur.)\nCould you spare me something to eat, Hod? I'm famished."),
     npc("Famished, are ya? I ain't runnin' a charity, friend, but I'll sell ya a bit of cooked beef if ya got coin. Ten "
@@ -117,6 +118,12 @@ def part_ledger():
     rec = trade.ledger(['(Brom handed Hod 1,200 gold (all Brom had) instead of the 1500 gold asked for; it was handed over.)'],
                        'Hod', PLAYER)
     check('a custom answer and "all he had": the gold that really moved', rec['paid'] == 1200, rec)
+    rec = trade.ledger([LOAN_LINE], 'Hod', PLAYER)
+    check('a loan counts as gold handed over', rec['back'] == 50 and not rec['paid'] and not rec['goods_out'], rec)
+    rec = trade.ledger(['(Hod lent Brom 50 gold at 10% interest, 55 gold to be repaid within 7 days; it was handed over.)'], 'Hod', PLAYER)
+    check('a loan with interest counts as the gold lent', rec['back'] == 50 and not rec['goods_out'], rec)
+    check('a loan is told in the record of the talk', trade.ledger_sentence(rec, 'Hod', PLAYER) == 'Brom handed Hod nothing; Hod handed Brom 50 gold',
+          trade.ledger_sentence(rec, 'Hod', PLAYER))
     rec = trade.ledger(['(Hod handed Brom 2 Cooked Beef (only 2 were there); it was handed over.)'], 'Hod', PLAYER)
     check('goods handed to the player, the "only" note left out', rec['goods_out'] == ['2 Cooked Beef'], rec)
     rec = trade.ledger(['(Brom bought Potion of Minor Healing from Lucan Valerius for 52 gold; the goods and the gold were '

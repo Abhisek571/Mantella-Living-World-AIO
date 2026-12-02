@@ -35,6 +35,15 @@
     "reason": {
       "type": "string",
       "description": "A few words, in the NPC's own words."
+    },
+    "place": {
+      "type": "string",
+      "enum": [
+        "here",
+        "bed",
+        "chair"
+      ],
+      "description": "Where the NPC wants it: a nearby bed or chair, or right here."
     }
   },
   "required": [

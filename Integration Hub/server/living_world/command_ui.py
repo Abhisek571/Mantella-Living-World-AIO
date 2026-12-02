@@ -43,12 +43,19 @@ SETTING_HELP = {
     'command_forget_limit': ('Memories one command can hide', "Per NPC: the memories that fit what they must forget best."),
 }
 
+# hover text of the Absolute commands buttons (ui_help.button_tips), by elem_id
+BUTTON_TIPS = {
+    'lw-b-commands-refresh': "Reads the absolute commands of the picked save again. Changes nothing.",
+    'lw-b-save-command-settings': "Saves the three command settings above. Used from the next command you give.",
+}
+
 
 def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, settings_path: str = settings.PATH) -> None:
     worlds = memory_ui.saves(conversations_dir)
     store_for = lambda w: memory.MemoryStore(conversations_dir, w) if w else None
     records = lambda w: command.load(store_for(w))['commands'] if w else []
     now = lambda: settings.load(settings_path)
+    gr.HTML(ui_help.button_tips(BUTTON_TIPS))
     with gr.Accordion('Absolute commands', open=False):
         gr.HTML(ui_help.about('Orders given with the Absolute Command hotkey (G), per save. Release them on the NPCs page.', "Orders you gave with the Absolute Command hotkey (Living World's MCM, "
                               "G by default) during a conversation. Each NPC in that talk must accept it and act on it, "
@@ -58,7 +65,7 @@ def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, settings_path: 
         with gr.Row():
             world = gr.Dropdown(choices=worlds, value=worlds[0] if worlds else None, label='Save (your character)',
                                 interactive=True, scale=3)
-            refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120)
+            refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120, elem_id='lw-b-commands-refresh')
         listing = gr.HTML(ui_help.safe(lambda: commands_html(records(worlds[0] if worlds else None))))
         said = gr.Markdown('')
         with gr.Row():
@@ -68,7 +75,7 @@ def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, settings_path: 
                               info=SETTING_HELP['command_forget_limit'][1], precision=0, minimum=1)
         check = gr.Checkbox(value=lambda: now()['command_model_check'], label=SETTING_HELP['command_model_check'][0],
                             info=SETTING_HELP['command_model_check'][1])
-        save_btn = gr.Button('Save command settings', scale=0, min_width=160)
+        save_btn = gr.Button('Save command settings', scale=0, min_width=160, elem_id='lw-b-save-command-settings')
 
     def save(h, l, c):
         values = dict(now(), command_hours=max(0, int(h or 0)), command_forget_limit=max(1, int(l or 1)), command_model_check=bool(c))

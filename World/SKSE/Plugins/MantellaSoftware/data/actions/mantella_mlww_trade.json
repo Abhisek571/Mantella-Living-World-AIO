@@ -14,15 +14,16 @@
                 "give_item",
                 "ask_item",
                 "offer_trade",
-                "take_gift"
+                "take_gift",
+                "more_time"
             ],
-            "description": "give_*: you hand over what you carry; ask_*: the player hands it to you; offer_trade: a merchant sells a ware asked for from the shop; take_gift: opens the gift menu."
+            "description": "give_*: you hand over what you carry; ask_*: the player hands it to you; offer_trade: a merchant sells a ware asked for from the shop; take_gift: opens the gift menu; more_time: you give the player loan_days longer to repay a loan, as soon as you agree to it."
         },
         "amount": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 100000,
-            "description": "Gold, for give_gold and ask_gold."
+            "maximum": 250000,
+            "description": "Gold, for give_gold and ask_gold; for more_time the new total owed, if you named one."
         },
         "item": {
             "type": "string",
@@ -37,8 +38,20 @@
         "price": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 100000,
+            "maximum": 250000,
             "description": "offer_trade: the agreed gold for all of it; leave out for the shop price."
+        },
+        "loan_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90,
+            "description": "Only for a loan: give_gold when you lend to the player, ask_gold when the player lends to you; days until it is to be repaid, as agreed."
+        },
+        "interest": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "For a loan (give_gold) or more_time from a lender: the interest in percent you two agreed on."
         }
     },
     "required": [

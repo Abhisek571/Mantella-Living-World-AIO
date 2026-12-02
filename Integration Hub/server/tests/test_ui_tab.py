@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('sections explain themselves', 'what the model received' in text.lower() and 'order the model reads it' in text.lower(), text[:400])
     check('module map section', 'Module map' in text and 'Integration Hub' in text, text[:200])
     check('tokens section', 'Tokens and cost' in text)
-    check('later sections built', all(s in text for s in ('Prompt preview', 'Personality', 'Facts history', 'NPC overrides', 'Custom events', 'Prompt rules and settings', 'Export and import')), text[-300:])
+    check('later sections built', all(s in text for s in ('Prompt preview', 'Personality', 'Facts history', 'All NPCs at once', 'Custom events', 'Settings apply from the next reply', 'Export and import')), text[-300:])
     check('short bios: the switch and the override buttons are on the pages', 'Short bios' in text and 'Short bio' in text
           and any(c.kind == 'Button' and c.args and c.args[0] == 'Optimise all my overrides now' for c in gr.made)
           and any(c.kind == 'Button' and c.args and c.args[0] == 'Use original for this NPC' for c in gr.made), text[-200:])
@@ -93,11 +93,11 @@ check('player box value read on page load', callable(box.kwargs['value']) and bo
 gr = FakeGradio()
 ui_tab.build_pages(gr, FakeApi([]), _C, lambda: None)
 tabs = [c.args[0] for c in gr.made if c.kind == 'Tab']
-check('one tab, its pages, named', tabs == ['Living World', 'Status', 'NPCs', 'Player', 'Events', 'Settings'], tabs)
+check('one tab, its pages, named', tabs == ['Living World', 'Status', 'NPCs', 'Player', 'Annoyances', 'Events', 'Settings', 'Help'], tabs)
 check('pages in their own Tabs', [c.kind for c in gr.made].count('Tabs') == 1)
 gr = FakeGradio()
 ui_tab.build(gr, FakeApi([]))
-check('old exe: the same pages', [c.args[0] for c in gr.made if c.kind == 'Tab'] == ['Status', 'NPCs', 'Player', 'Events', 'Settings'])
+check('old exe: the same pages, no Player page (it has no player setting)', [c.args[0] for c in gr.made if c.kind == 'Tab'] == ['Status', 'NPCs', 'Annoyances', 'Events', 'Settings', 'Help'])
 
 # installed modules come from the action files each module ships
 with tempfile.TemporaryDirectory() as tmp:
@@ -111,6 +111,9 @@ with tempfile.TemporaryDirectory() as tmp:
     rules = Path(tmp) / 'data' / 'prompt_rules'; rules.mkdir()
     (rules / '40_missives.txt').write_text('x', encoding='utf-8')
     check('Missives found by its prompt rule', 'Missives' in ui_tab.installed_modules(str(actions), str(Path(tmp) / 'extensions')))
+    check('Touch not found without its prompt rule', 'Touch' not in ui_tab.installed_modules(str(actions), str(Path(tmp) / 'extensions')))
+    (rules / '50_touch.txt').write_text('x', encoding='utf-8')
+    check('Touch found by its prompt rule', 'Touch' in ui_tab.installed_modules(str(actions), str(Path(tmp) / 'extensions')))
     check('Survival not found without its action files', 'Survival' not in ui_tab.installed_modules(str(actions), str(Path(tmp) / 'extensions')))
     (actions / 'mantella_mlws_share_food.json').write_text('{}', encoding='utf-8')
     found = ui_tab.installed_modules(str(actions), str(Path(tmp) / 'extensions'))
@@ -158,7 +161,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('model box shows the model', 'claude-sonnet-5-5, replying' in with_model)
     check('idle model is not listed as needing attention', 'AI model</b>' not in ui_tab.start_here_html(str(Path(tmp) / 'actions'), str(ext), {'knowledge_mode': 'full'}, str(data), advanced=True))
     check('map lists what needs attention', 'What needs attention' in page and 'Advanced Actions' in page, page[-600:])
-    check('legend names all four colours', all(w in page for w in ('Working', 'Needs a step', 'Problem', 'Not installed')))
+    check('legend names all four colours', all(w in page for w in ('Working', 'Needs your attention', 'Problem', 'Not installed')))
     check('details table kept', '<table' in ui_tab.details_html() and 'What to set' in ui_tab.details_html())
 check('Knowledge set in this tab, not the MCM', 'MCM' not in dict((m[0], m[3]) for m in ui_tab.MODULES)['Knowledge'])
 
@@ -217,6 +220,28 @@ with tempfile.TemporaryDirectory() as tmp:
     (plugins.parent.parent / 'nwsFollowerFramework.esp').write_bytes(b'x')
     check('esp found in Data', miss('Followers', str(plugins)) == [])
     check('module with no list', miss('Knowledge', str(plugins)) == [])
+    st = lambda n: ui_tab.module_status(n, False, {}, plugins_dir=str(plugins))
+    check('Touch missing, Awwww absent: grey', st('Touch')[0] == 'off', st('Touch'))
+    (plugins / 'Awww.dll').write_bytes(b'x')
+    check('Awwww installed, Touch missing: still grey on the map', st('Touch')[0] == 'off', st('Touch'))
+    gone = ui_tab.missing_mods(set(), str(plugins))
+    check('Awwww installed, Touch missing: listed under Missing mods', any(l.startswith('Touch: Awwww') and 'Touch module is not' in l for l in gone), gone)
+    check('installed Touch is not flagged as missing', ui_tab.module_status('Touch', True, {}, plugins_dir=str(plugins))[0] == 'ok')
+    check('NFF present, Followers missing: listed, map grey', st('Followers')[0] == 'off' and any(l.startswith('Followers:') for l in gone), gone)
+    gone = ui_tab.missing_mods({'Survival', 'Knowledge'}, str(plugins))
+    check('Survival without Sleep in Bed and Survival Mode: both listed', sum('Survival: without' in l for l in gone) == 3, gone)
+    check('Knowledge without World: listed', any(l.startswith('Knowledge: without the World module') for l in gone), gone)
+    (plugins / 'SleepInBedSKSE.dll').write_bytes(b'x')
+    (plugins.parent.parent / 'ccqdrsse001-survivalmode.esl').write_bytes(b'x')
+    gone = ui_tab.missing_mods({'Survival', 'Knowledge', 'World'}, str(plugins))
+    check('installed optional mods are not listed', [l for l in gone if 'Survival' in l] == ['Survival: without Survival Mode Improved - SKSE, no cold, tiredness and WarmYou'], gone)
+    check('helper module installed: not listed', not any(l.startswith('Knowledge:') for l in gone), gone)
+    check('outside the game folder: nothing listed', ui_tab.missing_mods({'Survival'}, tmp) == [])
+    page = ui_tab.missing_html(['A: <b>x</b>'])
+    check('Missing mods list is closed, counted and escaped', '<details' in page and 'Missing mods (1)' in page and '&lt;b&gt;' in page, page)
+    check('no missing mods: no section', ui_tab.missing_html([]) == '')
+    check('Address Library alone does not flag World or Survival', st('World')[0] == 'off' and st('Survival')[0] == 'off')
+    check('outside the game folder nothing is flagged', ui_tab.partner_without_module('Touch', tmp) == '')
 
 # test_status_fills_after_replies: the Status page's tokens and prompt preview are drawn from functions on every page
 # load (and every few seconds), so replies made after Mantella started show without a Refresh click (live test 3)
@@ -224,7 +249,9 @@ from living_world import preview as P
 log = []
 gr = FakeGradio()
 ui_tab.build_status(gr, FakeApi(log))
-marks = [c for c in gr.made if c.kind in ('Markdown', 'Dataframe') and (callable(c.args[0] if c.args else None) or callable(c.kwargs.get('value')))]
+drawn = [c for c in gr.made if c.kind in ('Markdown', 'Dataframe') and (callable(c.args[0] if c.args else None) or callable(c.kwargs.get('value')))]
+cost_marks = [c for c in drawn if c.kwargs.get('visible') is True]  # Simple only: the one cost line
+marks = [c for c in drawn if c not in cost_marks]
 fn = lambda c: c.args[0] if c.args and callable(c.args[0]) else c.kwargs['value']
 texts = lambda: [fn(c)() for c in marks]
 # live test 7: no every= timer (in Gradio 4 it runs forever on the event loop and holds a queue slot per open page)
@@ -238,6 +265,11 @@ P.record_tools(19, ['Gerdur'])
 shown = texts()
 check('status after a reply: the tokens and the prompt parts show without Refresh', '1 replies' in shown[0] and shown[1] and '| 8,266 | 95 | 840 |' in shown[1]
       and 'Gerdur' in shown[2] and 'prompt_rules' in shown[2] and '19 actions' in shown[2], shown)
+check('Simple: one cost line after a reply', len(cost_marks) == 1 and cost_marks[0].args[0]() == 'Cost this session: $0.0010 for 1 replies.',
+      [c.args[0]() for c in cost_marks])
+check('cost line before any reply', ui_tab.cost_line([]) == 'Cost this session: no replies yet.')
+again = next(c for c in gr.made if c.kind == 'Button' and c.args and c.args[0] == 'Check again')
+check('Check again also redraws the cost line', len(again.kwargs['on_click']()) == 2)
 refresh = next(c for c in gr.made if c.kind == 'Button' and c.kwargs.get('on_click') and c.args and c.args[0] == 'Refresh')
 check('status: Refresh still works', '1 replies' in refresh.kwargs['on_click']()[0])
 P.record_sections(['Gerdur'], {'Gerdur': [('bio sent', 120, 'original 400'), ('Background', 30, ''), ('actions offered', None, '19, size not counted here')]})

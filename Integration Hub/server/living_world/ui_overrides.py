@@ -13,7 +13,7 @@ import re
 import shutil
 import time
 
-from . import lw_state, ui_help
+from . import lw_state, ui_help, ui_mode
 
 FIELDS = ('bio', 'voice_model')
 PLAYER_SETTING = 'player_character_description'
@@ -560,15 +560,18 @@ def reset_all(overrides_dir, backup_root=None) -> int:
     return len(files)
 
 
-def save_override(overrides_dir, current, changes, csv_path=DEFAULT_CSV):
+def save_override(overrides_dir, current, changes, csv_path=DEFAULT_CSV, race='', gender=''):
     """Writes <name>.json with the fields that differ from what Mantella has now; returns its path, or None when
-    nothing changed. base_id is written only for NPCs in Mantella's csv (mod NPCs match by name and race)."""
+    nothing changed. base_id is written only for NPCs in Mantella's csv (mod NPCs match by name and race). race and
+    gender (from Fill everything) are written only when Mantella has none for them: a mod NPC it has never seen."""
     changed = {k: v for k, v in changes.items() if k in FIELDS and isinstance(v, str) and v.strip() and v != current.get(k, '')}
     if not changed:
         return None
     keys = {'name': current['name']}
-    if current.get('race'):
-        keys['race'] = current['race']
+    if current.get('race') or str(race or '').strip():
+        keys['race'] = current.get('race') or str(race).strip()
+    if not current.get('gender') and str(gender or '').strip():
+        changed['gender'] = str(gender).strip().capitalize()
     in_csv = any(r.get('name') == current['name'] and r.get('base_id') == current.get('base_id') for r in _base_rows(csv_path))
     if in_csv and current.get('base_id'):
         keys['base_id'] = current['base_id']
@@ -695,7 +698,9 @@ OVERRIDE_HELP = ("An override is your own version of a character for Mantella. F
                  "(and voice) completely: the model only ever sees your version. For the player it is the description "
                  "every NPC reads when you talk. Overrides are your own files; Mantella's character list and your "
                  "game files are never changed, and Reset puts the default back.")
-CHARACTERS_INTRO = ('How NPCs see you, and every NPC override at once. Each NPC has their own part on the NPCs page.', OVERRIDE_HELP)
+CHARACTERS_INTRO = ('How NPCs see you. Each NPC has their own part on the NPCs page.', OVERRIDE_HELP)
+ALL_NPCS_HELP = ("Tools that work on every NPC together: load or reset all overrides, short bios for all of them, facts "
+                 "from your dialogue mods and speed tests. One NPC's own parts are above.")
 PLAYER_HELP = ("How NPCs see your character, sent with every conversation. When this is set it is used instead of the "
                "text in the MCM. It is the same setting as Other > Player Character Description.\n\n"
                "Presets: picking one puts it in the box; edit it, then Save. "
@@ -715,18 +720,50 @@ def _state_html(state):
     return f'<div class="lw-state lw-state-{level}">{html.escape(text)}</div>'
 
 
+# hover text of the Player page's buttons (ui_help.button_tips), by elem_id
+PLAYER_BUTTON_TIPS = {
+    'lw-b-save-player': "Saves the description in the box. Every NPC sees you this way from the next conversation.",
+    'lw-b-optimize-player': "Turns rough notes into a description. You see the proposal first; press Use this, then "
+                            "Save player description.",
+    'lw-b-my-preset': "Keeps the description in the box as your own preset, on this PC only.",
+    'lw-b-reset-player': "Goes back to the default description (Traveller).",
+    'lw-b-use-player': "Puts the proposal in the box above. Nothing is saved until you press Save player "
+                       "description.",
+}
+# hover text of the All NPCs at once tools (ui_help.button_tips), by elem_id
+GLOBAL_BUTTON_TIPS = {
+    'lw-b-apply-all': "Loads every saved override into the running Mantella now. Before your first conversation this "
+                      "session it cannot: Mantella reads them at its next start.",
+    'lw-b-reset-all': "Asks first, then moves every override file to a dated folder in character_overrides_removed. "
+                      "Every NPC uses Mantella's default from the next conversation; copy the files back to undo.",
+}
+SHORT_BIOS_BUTTON_TIPS = {
+    'lw-b-short-all': "Writes a short bio for every override now (one request per NPC), with a summary. They are kept "
+                      "in living_world_bios.json; your override files are not changed.",
+    'lw-b-short-write': "Asks first, then copies every override file to a dated backup folder, writes the short bios "
+                        "into the files and loads them into the running Mantella.",
+}
+MOD_FACTS_BUTTON_TIPS = {
+    'lw-b-scan-mods': "Saves the folders above and reads your plugins, writing one fact file per dialogue mod. Only "
+                      "the scanned facts folder is changed; no AI, no cost.",
+    'lw-b-scan-result': "Shows the table of the last scan, also after a restart. Changes nothing.",
+}
+
+
 def build_page(gr, config, game_fn):
-    """The Player page: the player's description, then Apply now / Reset ALL overrides for NPCs."""
+    """The Player page: the player's description (the tools for all NPCs are on the NPCs page)."""
     gr.HTML(ui_help.intro(*CHARACTERS_INTRO))
-    gr.HTML(ui_help.heading('Player', PLAYER_HELP, 'How NPCs see you. Set here, it wins over the MCM.'))
+    gr.HTML(ui_help.heading('Player', PLAYER_HELP, 'How NPCs see you.'))
+    gr.HTML(ui_help.button_tips(PLAYER_BUTTON_TIPS))
     # functions: Gradio calls them on every page load, so nothing shows a stale description
     active = gr.HTML(value=ui_help.safe(lambda: active_player_html(config)))
-    preset = gr.Dropdown(choices=list(all_presets()), value=ui_help.safe(lambda: matching_preset(player_description(config), all_presets()), None),
-                         label='Presets', info='Picking one puts it in the box below. Edit it if you like, then Save.')
+    preset = gr.Dropdown(choices=list(all_presets()),
+                              value=ui_help.safe(lambda: matching_preset(player_description(config), all_presets()), None),
+                              label='Presets', info='Picking one puts it in the box below. Edit it if you like, then Save.')
     text = gr.Textbox(show_label=False, lines=6, value=ui_help.safe(lambda: player_description(config)), placeholder='Describe your character, or rough notes for Optimize with AI.')
     proposal = gr.Textbox(label='AI proposal (not saved until you press Use this and Save)', lines=6, visible=False, interactive=True)
     with gr.Row():
-        use_proposal = gr.Button('Use this', visible=False, scale=0, min_width=160)
+        use_proposal = gr.Button('Use this', visible=False, scale=0, min_width=160, elem_id='lw-b-use-player')
     said = gr.Markdown('')
     sure = gr.Checkbox(visible=False)
     ask = model_asker(config)
@@ -765,24 +802,29 @@ def build_page(gr, config, game_fn):
     use_proposal.click(lambda p: (p, gr.update(visible=False), gr.update(visible=False), 'Copied. Press Save player description to keep it.'),
                        inputs=[proposal], outputs=[text, proposal, use_proposal, said])
     with gr.Row():
-        gr.Button('Save player description', variant='primary', scale=0, min_width=230).click(save_player, inputs=[text], outputs=[said, active])
-        gr.Button('Optimize with AI', scale=0, min_width=160).click(optimize, inputs=[text], outputs=[proposal, use_proposal, said])
+        gr.Button('Save player description', variant='primary', scale=0, min_width=230, elem_id='lw-b-save-player').click(save_player, inputs=[text], outputs=[said, active])
+        gr.Button('Optimize with AI', scale=0, min_width=160, elem_id='lw-b-optimize-player').click(optimize, inputs=[text], outputs=[proposal, use_proposal, said])
     with gr.Row():
         preset_name = gr.Textbox(show_label=False, placeholder='Name for your own preset, e.g. My Dragonborn', scale=3)
-        gr.Button('Save as my preset', scale=0, min_width=160).click(save_preset, inputs=[preset_name, text], outputs=[preset, said]) \
+        gr.Button('Save as my preset', scale=0, min_width=160, elem_id='lw-b-my-preset').click(save_preset, inputs=[preset_name, text], outputs=[preset, said]) \
             .then(lambda: active_player_html(config), outputs=[active])
-        gr.Button('Reset player description', variant='stop', size='sm', elem_classes=['lw-danger'], scale=0, min_width=160).click(
+        gr.Button('Reset player description', variant='stop', size='sm', elem_classes=['lw-danger'], scale=0, min_width=160, elem_id='lw-b-reset-player').click(
             reset_player, inputs=[sure], outputs=[text, said],
             js=_confirm_js('Reset your player description to the default (Traveller)?')) \
             .then(lambda: (active_player_html(config), matching_preset(player_description(config), all_presets())), outputs=[active, preset])
-    build_global(gr, game_fn, config)
 
 
 def build_global(gr, game_fn, config=None):
-    """What is left here for NPCs: Apply now and Reset ALL overrides. Each NPC's own bio, Background, Now and memories
-    are on the NPCs page."""
-    gr.HTML(ui_help.heading('NPC overrides', OVERRIDE_HELP, "Each NPC's bio, Background, Now and memories are on the "
-                            "NPCs page. Here: load every saved override now, or reset them all."))
+    """All NPCs at once, at the end of the NPCs page (Advanced only): Apply now, Reset ALL overrides, short bios for all,
+    mod facts and speed testing."""
+    with ui_mode.advanced(gr, 'Column'):
+        _build_global(gr, game_fn, config)
+
+
+def _build_global(gr, game_fn, config=None):
+    gr.HTML('<hr style="margin:18px 0 0;border:none;border-top:1px solid rgba(128,128,128,.35)">')
+    gr.HTML(ui_help.heading('All NPCs at once', ALL_NPCS_HELP, 'Load every saved override now, or reset them all.'))
+    gr.HTML(ui_help.button_tips(GLOBAL_BUTTON_TIPS))
     said = gr.Markdown('')
     sure = gr.Checkbox(visible=False)
 
@@ -796,8 +838,9 @@ def build_global(gr, game_fn, config=None):
         request_reload(config)
         return _notify(gr, f"{count} override file(s) moved to character_overrides_removed. Every NPC uses Mantella's default from the next conversation.")
     with gr.Row():
-        gr.Button('Apply now', scale=0, min_width=160).click(apply, outputs=[said])
-        gr.Button('Reset ALL overrides', variant='stop', size='sm', elem_classes=['lw-danger'], scale=0, min_width=160).click(
+        gr.Button('Apply now', scale=0, min_width=160, elem_id='lw-b-apply-all').click(apply, outputs=[said])
+        gr.Button('Reset ALL overrides', variant='stop', size='sm', elem_classes=['lw-danger'], scale=0, min_width=160,
+                  elem_id='lw-b-reset-all').click(
             reset_every, inputs=[sure], outputs=[said],
             js=_confirm_js("Reset EVERY NPC override to Mantella's defaults? The files are moved to character_overrides_removed."))
     gr.HTML(ui_help.label('About resets', 'Reset never deletes: the files move to character_overrides_removed (next to your '
@@ -925,6 +968,7 @@ def build_mod_facts(gr):
     from . import mod_facts_scan, settings
     gr.HTML(ui_help.heading('Facts from your dialogue mods', MOD_FACTS_HELP, 'Write fact files for your dialogue mods '
                             'from their own plugins. No AI, no cost.'))
+    gr.HTML(ui_help.button_tips(MOD_FACTS_BUTTON_TIPS))
     values = settings.load()
     found = values.get('mod_facts_mo2') or ('' if values.get('mod_facts_data') else mod_facts_scan.find_instance())
     with gr.Row():
@@ -937,9 +981,9 @@ def build_mod_facts(gr):
     use = gr.Checkbox(label='Use scanned mod facts (experimental)', value=bool(values.get('mod_facts_generated')),
                       info='Off: only your own files and the ones that come with the Hub are used.')
     with gr.Row():
-        gr.Button('Scan my dialogue mods', scale=0, min_width=240).click(scan_mod_facts, inputs=[mo2, data, plugins], outputs=[said],
+        gr.Button('Scan my dialogue mods', scale=0, min_width=240, elem_id='lw-b-scan-mods').click(scan_mod_facts, inputs=[mo2, data, plugins], outputs=[said],
                                                                          api_name='lw_scan_mod_facts')
-        gr.Button('Show the last scan result', size='sm', scale=0, min_width=200).click(last_scan_result, outputs=[said],
+        gr.Button('Show the last scan result', size='sm', scale=0, min_width=200, elem_id='lw-b-scan-result').click(last_scan_result, outputs=[said],
                                                                                          api_name='lw_scan_result')
     use.change(use_scanned_facts, inputs=[use], outputs=[said], show_api=False)
 
@@ -959,6 +1003,7 @@ def build_short_bios(gr, game_fn, sure):
     from . import bio_optimise
     gr.HTML(ui_help.heading('Short bios for your overrides', SHORT_BIOS_HELP, 'Shorten every override bio now, with a '
                             'summary. Each NPC page shows the original and the short version side by side.'))
+    gr.HTML(ui_help.button_tips(SHORT_BIOS_BUTTON_TIPS))
     said = gr.Markdown('')
 
     def optimise_all(progress=gr.Progress()):
@@ -980,9 +1025,9 @@ def build_short_bios(gr, game_fn, sure):
         return _notify(gr, f"Wrote {done['bios']} short bio(s) into {done['files']} override file(s). The originals were "
                            f"copied to {done['backup']} first.")
     with gr.Row():
-        gr.Button('Optimise all my overrides now', scale=0, min_width=240).click(
+        gr.Button('Optimise all my overrides now', scale=0, min_width=240, elem_id='lw-b-short-all').click(
             optimise_all, outputs=[said], api_name='lw_optimise_overrides')
         gr.Button('Write short bios into my override files', variant='stop', size='sm', elem_classes=['lw-danger'], scale=0,
-                  min_width=260).click(write_all, inputs=[sure], outputs=[said], show_api=False,
+                  min_width=260, elem_id='lw-b-short-write').click(write_all, inputs=[sure], outputs=[said], show_api=False,
                                        js=_confirm_js('Write the short bios into your override files? Every override '
                                                       'file is copied to a dated backup folder next to them first.'))

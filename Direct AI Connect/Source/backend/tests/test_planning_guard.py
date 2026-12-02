@@ -49,12 +49,23 @@ check('a group reply: the planning part goes, the next speaker keeps their line'
       run("Haelga: Haelga is a devoted follower of Dibella. Lucan is only a bystander. Lucan Valerius: By the Nine, not here!",
           ['Haelga', 'Lucan Valerius']) == 'Lucan Valerius: By the Nine, not here!')
 
+# plans told about "the player" or with an action's own words
+for text in ("The player is dismissing me, so I'll leave the party.",
+             "The player is offering to repay. I should take the gold using the Trade action with ask_gold.",
+             "The player says they're repaying, but I should check whether any gold actually changes hands. I have no Trade "
+             "action that fits receiving it unless I ask for it, so I'll ask for the fifty gold the player is handing over."):
+    check(f'left out: {text[:40]}', run(text, ['Lydia']) == '', run(text, ['Lydia']))
+check('the spoken part after such a plan stays',
+      run("The player is offering to repay. I'll take it, my thane, and gladly.", ['Lydia']) == "I'll take it, my thane, and gladly.",
+      run("The player is offering to repay. I'll take it, my thane, and gladly.", ['Lydia']))
+
 # ordinary speech is never touched, also with names, third persons and quotes in it
 for text, speakers in (
         ("Well, look who found me again, handsome. Keep your voice low, Alvor is standing right there. What brings you out?", ['Haelga']),
         ("Sven is a fool, and his lute is worse. The mill's been busy since spring.", ['Camilla Valerius']),
         ("Haelga: Oh... right there... don't stop!\nLucan Valerius: By the Nine, I'm staring at that cart until this is over!", ['Haelga', 'Lucan Valerius']),
         ("I'll have him bring the sword tomorrow. It's good steel.", ['Alvor']),
+        ("The player of that lute is Mikael. He thinks every woman here is his.", ['Hulda']),
         ("Lucan says the claw was stolen. \"Find it,\" he told me.", ['Camilla Valerius'])):
     for lookahead in (True, False):
         check(f'speech unchanged (lookahead {lookahead}): {text[:40]}', run(text, speakers, lookahead=lookahead) == text,

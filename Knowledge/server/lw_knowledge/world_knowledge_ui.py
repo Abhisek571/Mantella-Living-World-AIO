@@ -24,12 +24,33 @@ CONDITIONS_HELP = ('Who knows it. Empty: everyone. Join with and, or, not and br
                    'Plugin.esp|0xFormID)\ngroup: a named group of this pack\n'
                    'quest: MQ104 >= 90, quest: MQ104 <= 160, quest: MQ104 done\n'
                    'global: Skyrim.esm|0x000039 >= 30\n'
-                   'Factions by form id, globals and quests are read in game by the Knowledge plugin when an NPC joins a talk.')
+                   'owned: Skyrim.esm|0x0165A8 (the player owns this house cell)\n'
+                   'Factions by form id, globals, owned cells and quests are read in game by the Knowledge plugin when an '
+                   'NPC joins a talk.')
 MODE_HELP = 'Always: in the prompt whenever the conditions pass. Relevant: only when the player\'s line mentions its keywords.'
 KEYWORDS_HELP = 'For relevant facts, comma separated. Empty: the names in the text are used.'
 GROUPS_HELP = 'One group per line: "Group name: Name, Name, 0001347B" (NPC names or base ids). Used by "group:" conditions.'
 BUDGET_HELP = (f'The most tokens of "always" facts in one prompt ({WK.MAX_BUDGET} at most). Relevant facts share the '
                'Lore per reply budget of the Settings tab and come before lore.')
+# hover text of the page's buttons (_button_tips), by elem_id
+BUTTON_TIPS = {
+    'lw-b-wk-pack-toggle': 'Turns the picked pack on or off at once. A pack that is off adds nothing. Used from the '
+                           'next reply.',
+    'lw-b-wk-export': 'Writes the picked pack, with your on/off choices, to one JSON file in knowledge_pack_exports, '
+                      'ready to download. Changes nothing else.',
+    'lw-b-wk-pack-delete': 'Asks first, then moves the file of your own pack to knowledge_packs_deleted (put it back '
+                           'by hand to undo). A mod\'s pack is never deleted here.',
+    'lw-b-wk-make': 'Makes a new, empty pack of your own with this name. Add its facts below.',
+    'lw-b-wk-import': 'Copies the chosen pack file into the packs folder under a new id. Your other packs are not '
+                      'changed.',
+    'lw-b-wk-fact-save': 'Saves the picked fact of your own pack, or adds a new one; a fact with problems is not saved. '
+                         'For a mod\'s fact only On is kept. Used from the next reply.',
+    'lw-b-wk-fact-toggle': 'Turns the picked fact on or off at once. Used from the next reply.',
+    'lw-b-wk-fact-delete': 'Asks first, then deletes the picked fact from your own pack; this cannot be undone here. '
+                           'A mod\'s fact is turned off instead.',
+    'lw-b-wk-groups': 'Saves the named groups of your own pack. A mod\'s pack keeps its groups.',
+    'lw-b-wk-budget': 'Saves how many tokens of "always" facts one prompt may use. Used from the next reply.',
+}
 
 
 def _tip(text: str) -> str:
@@ -47,6 +68,24 @@ def _heading(title: str, text: str, about: str = '') -> str:
 def _intro(text: str, help_text: str) -> str:
     return (f'<div style="display:flex;align-items:center;gap:6px;margin:4px 0 10px;opacity:.85">'
             f'{html.escape(text)}{_tip(help_text)}</div>')
+
+
+def _button_tips(tips: dict) -> str:
+    """Hover text for buttons, as a <style> block: {elem_id: text}; the same CSS as the Integration Hub's
+    ui_help.button_tips (copied, so this module never needs the Hub). Gradio 4.28 buttons take no tooltip and gr.HTML
+    runs no scripts, so the text lives in the stylesheet."""
+    quote = lambda text: '"' + (str(text).replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+                                .replace('<', '\\3c ')) + '"'  # CSS string: escaped quotes, no tag can close <style>
+    rules = ''.join(f'#{elem_id}:hover::after{{content:{quote(text)}}}' for elem_id, text in tips.items())
+    shared = ','.join(f'#{elem_id}' for elem_id in tips)
+    hovered = ','.join(f'#{elem_id}:hover::after' for elem_id in tips)
+    return ('<style>' + (f'{shared}{{position:relative;overflow:visible}}'
+                         f'{hovered}{{position:absolute;left:0;top:calc(100% + 6px);z-index:60;width:max-content;'
+                         'max-width:min(360px,80vw);white-space:normal;text-align:left;font-weight:400;font-size:13px;'
+                         'line-height:1.35;padding:7px 10px;border-radius:6px;pointer-events:none;'
+                         'background:var(--background-fill-primary,#fff);color:var(--body-text-color,#111);'
+                         'border:1px solid var(--border-color-primary,rgba(128,128,128,.5));'
+                         'box-shadow:0 4px 14px rgba(0,0,0,.25)}' if tips else '') + rules + '</style>')
 
 
 def _confirm_js(question: str) -> str:
@@ -154,6 +193,7 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
                 '\n\n'.join(n for n in notes if n))
 
     gr.HTML(_intro(*INTRO))
+    gr.HTML(_button_tips(BUTTON_TIPS))
     gr.HTML(_heading('Knowledge packs', 'Every JSON file in data/living_world/knowledge_packs. Mods can ship packs '
                      'there. A pack that is off adds nothing.', 'Pick a pack to see and change its facts.'))
     packs_table = gr.Dataframe(headers=PACK_HEADERS, value=lambda: pack_rows(load(), state()), interactive=False, height=240)
@@ -161,18 +201,18 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
     first_pack = lambda: WK.find_pack(load(), first())
     with gr.Row(equal_height=False):
         pack_pick = gr.Dropdown(choices=pack_choices(load()), value=first, label='Pack')
-        toggle_pack = gr.Button('Turn pack on/off', scale=0, min_width=160)
-        export = gr.Button('Export pack', scale=0, min_width=140)
-        delete_pack = gr.Button('Delete pack', scale=0, min_width=140, elem_classes=['lw-danger'])
+        toggle_pack = gr.Button('Turn pack on/off', scale=0, min_width=160, elem_id='lw-b-wk-pack-toggle')
+        export = gr.Button('Export pack', scale=0, min_width=140, elem_id='lw-b-wk-export')
+        delete_pack = gr.Button('Delete pack', scale=0, min_width=140, elem_classes=['lw-danger'], elem_id='lw-b-wk-pack-delete')
     said = gr.Markdown(lambda: '\n\n'.join(n for n in (pack_note(first_pack()), checks_note(load(), state())) if n))
     export_file = gr.File(label='Exported pack', interactive=False, visible=False)
     with gr.Accordion('New pack', open=False):
         with gr.Row(equal_height=False):
             new_name = gr.Textbox(label='Name', placeholder='e.g. Riverwood news')
-            create = gr.Button('Make pack', variant='primary', scale=0, min_width=140)
+            create = gr.Button('Make pack', variant='primary', scale=0, min_width=140, elem_id='lw-b-wk-make')
     with gr.Accordion('Import a pack', open=False):
         import_file = gr.File(label='Knowledge pack (.json)', file_types=['.json'], type='filepath')
-        do_import = gr.Button('Import', scale=0, min_width=140)
+        do_import = gr.Button('Import', scale=0, min_width=140, elem_id='lw-b-wk-import')
 
     gr.HTML(_heading('Facts', 'The facts of the picked pack. A fact with problems is never used; the Problems column '
                      'says why.', 'Pick a fact to change it, or "New entry" to add one to your own pack.'))
@@ -187,16 +227,16 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
     gr.HTML(f'<div style="opacity:.8;font-size:.9em;white-space:pre-line;margin:-4px 0 8px">'
             f'{html.escape(chr(10).join(CONDITIONS_HELP.split(chr(10))[1:]))}</div>')
     with gr.Row():
-        save_entry = gr.Button('Save fact', variant='primary', scale=0, min_width=140)
-        toggle_entry = gr.Button('Turn fact on/off', scale=0, min_width=160)
-        delete_entry = gr.Button('Delete fact', scale=0, min_width=140, elem_classes=['lw-danger'])
+        save_entry = gr.Button('Save fact', variant='primary', scale=0, min_width=140, elem_id='lw-b-wk-fact-save')
+        toggle_entry = gr.Button('Turn fact on/off', scale=0, min_width=160, elem_id='lw-b-wk-fact-toggle')
+        delete_entry = gr.Button('Delete fact', scale=0, min_width=140, elem_classes=['lw-danger'], elem_id='lw-b-wk-fact-delete')
     with gr.Accordion('Named groups of this pack', open=False):
         groups = gr.Textbox(label='Groups', lines=4, info=GROUPS_HELP)
-        save_groups = gr.Button('Save groups', scale=0, min_width=140)
+        save_groups = gr.Button('Save groups', scale=0, min_width=140, elem_id='lw-b-wk-groups')
     with gr.Accordion('Budget', open=False):
         budget = gr.Number(value=lambda: state()['budget'], label='"Always" facts per prompt (tokens)', info=BUDGET_HELP,
                            precision=0, minimum=0)
-        save_budget = gr.Button('Save budget', scale=0, min_width=140)
+        save_budget = gr.Button('Save budget', scale=0, min_width=140, elem_id='lw-b-wk-budget')
     sure = gr.Checkbox(visible=False)
 
     outs = [packs_table, pack_pick, entries_table, entry_pick, text, mode, keywords, conditions, enabled, groups, said]

@@ -39,6 +39,15 @@ string _location = ""
 int _initialTime = 0
 bool _useNarrator = False
 int _lastTopicInfo = 0
+; Clear voices: copies of Mantella's two dialogue lines in Mantella - Direct AI Connect.esp that play a voice equally in
+; both ears, fading only with distance. Looked up at each conversation start; None without the plugin (stock lines).
+; The backend saves each voice line for them too when its setting is on, and answers with topic 3 or 4.
+string CLEAR_PLUGIN = "Mantella - Direct AI Connect.esp"
+string KEY_CLEAR_TOPICS = "mdac_clear_topics"
+int CLEAR_TOPIC1_ID = 0x801
+int CLEAR_TOPIC2_ID = 0x803
+Topic _clearTopic1 = None
+Topic _clearTopic2 = None
 float httpReceivedTime = 0.0
 string lineToSpeakError = "Error: No line transmitted for actor to speak"
 bool microphoneEnabledLastKnownStatus = false
@@ -57,6 +66,7 @@ string _mdiSessionInputType = ""
 int _mdiState = 0
 int _mdiSessionGeneration = 0
 bool _mdiTextMenuOwned = false
+bool _teammatesJoinOnStart = false ; the start key began this talk: add teammates when the start is confirmed
 
 event OnInit()
     RegisterForConversationEvents()
@@ -88,6 +98,7 @@ endEvent
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 function StartConversation(Actor[] actorsToStartConversationWith)
+    LoadClearTopics()
     int handle = SKSE_HTTP.createDictionary()
     SKSE_HTTP.setString(handle, mConsts.KEY_REQUESTTYPE, mConsts.KEY_REQUESTTYPE_INIT)
     ; send request to initialize Mantella settings (set LLM connection, start up TTS service, load character_df etc) 
@@ -102,6 +113,7 @@ function StartConversation(Actor[] actorsToStartConversationWith)
     If _actorBuilds == buildsBefore
         BuildNpcsInConversationArray()
     EndIf
+    UpdateHearing()
 
     if(actorsToStartConversationWith.Length < 2)
         Debug.Notification("Not enough characters to start a conversation.")
@@ -173,10 +185,42 @@ int Function GetNextTopicID()
 EndFunction
 
 Topic Function GetTopicToUse(int transmittedID)
-    If (transmittedID == 2)
+    If (transmittedID == 4 && _clearTopic2)
+        return _clearTopic2
+    ElseIf (transmittedID == 3 && _clearTopic1)
+        return _clearTopic1
+    ElseIf (transmittedID == 2 || transmittedID == 4)
         return MantellaDialogueLine2
     Else
         return MantellaDialogueLine1
+    EndIf
+EndFunction
+
+; The stock line of a clear one (3 -> 1, 4 -> 2): the backend saves every voice line under the stock name too.
+int Function StockTopicID(int transmittedID)
+    If (transmittedID > 2)
+        return transmittedID - 2
+    EndIf
+    return transmittedID
+EndFunction
+
+Function LoadClearTopics()
+    _clearTopic1 = None
+    _clearTopic2 = None
+    If Game.IsPluginInstalled(CLEAR_PLUGIN)
+        _clearTopic1 = Game.GetFormFromFile(CLEAR_TOPIC1_ID, CLEAR_PLUGIN) as Topic
+        _clearTopic2 = Game.GetFormFromFile(CLEAR_TOPIC2_ID, CLEAR_PLUGIN) as Topic
+    EndIf
+EndFunction
+
+bool Function ClearTopicsLoaded()
+    return _clearTopic1 != None && _clearTopic2 != None
+EndFunction
+
+; Tells the backend it may answer with the clear lines (it still checks its own setting).
+Function AddClearTopicsFlag(int handle)
+    If ClearTopicsLoaded()
+        SKSE_HTTP.setBool(handle, KEY_CLEAR_TOPICS, true)
     EndIf
 EndFunction
 
@@ -220,6 +264,13 @@ function ContinueConversation(string nextAction, int handle)
         if(SKSE_HTTP.hasKey(handle,mConsts.KEY_STARTCONVERSATION_USENARRATOR))
             _useNarrator = SKSE_HTTP.getBool(handle, mConsts.KEY_STARTCONVERSATION_USENARRATOR, false)
         endif
+        if _teammatesJoinOnStart
+            _teammatesJoinOnStart = false
+            ; "Group Talks: Followers Join" (or the Living World MCM's override); an exe without it: yes
+            if SKSE_HTTP.getBool(handle, "lw_group_followers", true)
+                AddTeammatesInEarshot()
+            endIf
+        endIf
         ;Debug.Notification("Conversation started.")
         RequestContinueConversation()
     elseIf(nextAction == mConsts.KEY_REPLYTYPE_NPCTALK)
@@ -263,6 +314,7 @@ function RequestContinueConversation(bool updateInGameEvents = false)
         int nextTopicInfo = GetNextTopicID()
         SKSE_HTTP.setInt(handle, mConsts.KEY_CONTINUECONVERSATION_TOPICINFOFILE, nextTopicInfo)
         _lastTopicInfo = nextTopicInfo
+        AddClearTopicsFlag(handle)
 
         if(_extraRequestActions && _extraRequestActions.Length > 0)
             ;Debug.Notification("_extraRequestActions contains items. Sending them along with continue!")
@@ -342,6 +394,9 @@ function ProcessNpcSpeak(int handle)
         string lineToSpeak = SKSE_HTTP.getString(handle, mConsts.KEY_ACTOR_LINETOSPEAK, lineToSpeakError)
         ; Debug.Trace((Utility.GetCurrentRealTime() - httpReceivedTime) + " seconds to prepare response data", 2)
         int topicID = SKSE_HTTP.getInt(handle, mConsts.KEY_CONTINUECONVERSATION_TOPICINFOFILE, 1)
+        if isNarration
+            topicID = StockTopicID(topicID) ; a narration plays in the player's head: keep the stock line
+        endIf
 
         if lineToSpeak != lineToSpeakError
             Topic topicToUse = GetTopicToUse(topicID)
@@ -504,6 +559,7 @@ EndFunction
 
 Function CleanupConversation()
     MDI_ResetSessionState()
+    _teammatesJoinOnStart = false
     int i = 0
     ClearParticipants()
     ClearRepeatingMessage()
@@ -545,10 +601,12 @@ function sendRequestForPlayerInput(string playerInput, bool updateContext)
         int handle = SKSE_HTTP.createDictionary()
         SKSE_HTTP.setString(handle, mConsts.KEY_REQUESTTYPE, mConsts.KEY_REQUESTTYPE_PLAYERINPUT)
         SKSE_HTTP.setString(handle, mConsts.KEY_REQUESTTYPE_PLAYERINPUT, playerinput)
+        AddClearTopicsFlag(handle)
 
         if repository.targetTrackingAngerState ; only the anger state of the NPCs is updated by UpdateNpcsInConversationArray()
             UpdateNpcsInConversationArray()
         endIf
+        UpdateHearing()
         SKSE_HTTP.setNestedDictionariesArray(handle, mConsts.KEY_ACTORS, _actorHandles)
 
         if updateContext ; if context has not been refreshed recently
@@ -794,7 +852,7 @@ Function RaiseActionEvent(Actor speaker, int[] actionsHandles)
             ; Check for special handling (eg inventory action timing)
             if (actionIdentifier == mConsts.ACTION_NPC_INVENTORY) || (actionIdentifier == mConsts.ACTION_NPC_BARTER)
                 Utility.Wait(0.5)
-                WaitForNpcToFinishSpeaking(speaker, _lastNpcToSpeak)
+                WaitForNpcToFinishSpeaking(ActionActor(actionHandle, speaker), _lastNpcToSpeak)
             endIf
             
             if actionIdentifier == mConsts.KEY_REQUESTTYPE_ENDCONVERSATION
@@ -806,7 +864,7 @@ Function RaiseActionEvent(Actor speaker, int[] actionsHandles)
                     string eventName = EventInterface.EVENT_ADVANCED_ACTIONS_PREFIX + actionIdentifier
                     int eventHandle = ModEvent.Create(eventName)
                     if eventHandle
-                        ModEvent.PushForm(eventHandle, _lastNpcToSpeak)
+                        ModEvent.PushForm(eventHandle, ActionActor(actionHandle, _lastNpcToSpeak))
                         ModEvent.PushForm(eventHandle, Self as Quest)  ; For name resolution
                         ModEvent.PushInt(eventHandle, argumentsHandle)
                         ModEvent.Send(eventHandle)
@@ -829,7 +887,7 @@ Function RaiseActionEvent(Actor speaker, int[] actionsHandles)
                     ;   2. Built-in actions when LLM forgets arguments (fallback to speaker-only)
                     int eventHandle = ModEvent.Create(eventName)
                     if eventHandle
-                        ModEvent.PushForm(eventHandle, speaker)
+                        ModEvent.PushForm(eventHandle, ActionActor(actionHandle, speaker))
                         ModEvent.Send(eventHandle)
                     endIf
                 endIf
@@ -840,6 +898,19 @@ Function RaiseActionEvent(Actor speaker, int[] actionsHandles)
         
         i += 1
     EndWhile
+EndFunction
+
+Actor Function ActionActor(int actionHandle, Actor fallback)
+    ; The actor who does an action: in a group talk the server names the NPC in the action's "speaker" key.
+    ; An action without it (one-to-one talks, older servers) or with a name not in the conversation uses fallback.
+    string namedSpeaker = SKSE_HTTP.getString(actionHandle, "speaker", "")
+    if namedSpeaker != ""
+        Actor namedActor = GetActorInConversation(namedSpeaker)
+        if namedActor
+            return namedActor
+        endIf
+    endIf
+    return fallback
 EndFunction
 
 Function AddExtraRequestAction(string extraAction)
@@ -1116,7 +1187,69 @@ int[] function UpdateNpcsInConversationArray()
     EndWhile
 endFunction
 
-int function buildActorSetting(Actor actorToBuild)  
+Function SetTeammatesJoinOnStart(bool join)
+    ; MantellaRepository's start key: the talk it is starting adds teammates once Mantella.exe confirms the start
+    _teammatesJoinOnStart = join
+EndFunction
+
+Function AddTeammatesInEarshot()
+    ; The group start key picks NPCs by the picker quest's own conditions, which skip a follower who is sneaking,
+    ; talking or in a scene. Adds up to 3 of the player's teammates in the player's cell, within the radiant distance
+    ; and awake, who are not in the talk yet.
+    Cell playerCell = PlayerRef.GetParentCell()
+    if !playerCell
+        return
+    endIf
+    float maxDistance = repository.radiantDistance * 71.0210
+    int added = 0
+    int refCount = playerCell.GetNumRefs(62) ; 62 = actor references
+    int i = 0
+    While i < refCount && added < 3
+        Actor candidate = playerCell.GetNthRef(i, 62) as Actor
+        if candidate && candidate != PlayerRef && candidate.IsPlayerTeammate() && !Participants.HasForm(candidate) && !candidate.IsDead() && !candidate.IsUnconscious() && candidate.GetSleepState() != 3 && PlayerRef.GetDistance(candidate) <= maxDistance
+            Actor[] teammate = new Actor[1]
+            teammate[0] = candidate
+            AddActors(teammate)
+            added += 1
+        endIf
+        i += 1
+    EndWhile
+EndFunction
+
+Function UpdateHearing()
+    ; Raw facts for who can hear the player's line, per NPC in the conversation (the server decides from them):
+    ; same cell (interior) or worldspace (exterior), distance in metres, line of sight either way, asleep or out.
+    ; Sent in each NPC's custom values, which the server reads with the actor; the player's own values are left alone.
+    if !_actorHandles || _actorHandles.Length != Participants.GetSize()
+        return
+    endIf
+    float toMeters = 1.0 / 71.0210
+    bool playerInside = PlayerRef.IsInInterior()
+    int i = 0
+    While i < Participants.GetSize()
+        Actor npc = Participants.GetAt(i) as Actor
+        if npc && npc != PlayerRef
+            int hearingHandle = SKSE_HTTP.createDictionary()
+            bool sameSpace = false
+            if playerInside
+                sameSpace = npc.IsInInterior() && npc.GetParentCell() == PlayerRef.GetParentCell()
+            else
+                sameSpace = !npc.IsInInterior() && npc.GetWorldSpace() == PlayerRef.GetWorldSpace()
+            endIf
+            SKSE_HTTP.setBool(hearingHandle, "lw_same_space", sameSpace)
+            if sameSpace
+                SKSE_HTTP.setFloat(hearingHandle, "lw_distance_m", PlayerRef.GetDistance(npc) * toMeters)
+                SKSE_HTTP.setBool(hearingHandle, "lw_los", npc.HasLOS(PlayerRef) || PlayerRef.HasLOS(npc))
+            endIf
+            SKSE_HTTP.setBool(hearingHandle, "lw_asleep", npc.GetSleepState() == 3 || npc.IsUnconscious() || npc.IsDead())
+            SKSE_HTTP.setBool(hearingHandle, "lw_in_combat", npc.IsInCombat()) ; short replies in a fight
+            SKSE_HTTP.setNestedDictionary(_actorHandles[i], mConsts.KEY_ACTOR_CUSTOMVALUES, hearingHandle)
+        endIf
+        i += 1
+    EndWhile
+EndFunction
+
+int function buildActorSetting(Actor actorToBuild)
     int handle = SKSE_HTTP.createDictionary()
     SKSE_HTTP.setInt(handle, mConsts.KEY_ACTOR_BASEID, (actorToBuild.getactorbase() as form).getformid())
     SKSE_HTTP.setInt(handle, mConsts.KEY_ACTOR_REFID, (actorToBuild as form).getformid())

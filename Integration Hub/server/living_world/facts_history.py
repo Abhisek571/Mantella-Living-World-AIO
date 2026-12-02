@@ -33,14 +33,17 @@ import threading
 import time
 import uuid
 
-from . import action_filter, characters, contracts, lw_state, memory
+from . import action_filter, characters, contracts, lw_state, memory, sheet_talk
 
 logger = logging.getLogger('Mantella')
 
 FILE = 'facts_history.json'
 GAME_OWNED = characters.GAME_OWNED
-GAME_FACTS = ('home', 'follower', 'role', 'member_of')  # game lines kept as lines (the partner is a link)
-LABELS = {'partner': 'Partner', 'home': 'Home', 'follower': 'Follower', 'role': 'Role', 'member_of': 'Member of'}
+GAME_FACTS = ('home', 'follower', 'role', 'member_of', 'standing', 'alive')  # game lines kept as lines (the partner is a link)
+FIRST_GAME_FACTS = ('home', 'follower', 'role', 'member_of')  # what records written before standing and alive followed
+LABELS = {'partner': 'Partner', 'home': 'Home', 'follower': 'Follower', 'role': 'Role', 'member_of': 'Member of',
+          'standing': 'Standing', 'alive': 'Alive'}
+DIED = 'died'  # why a link ends when one of its two people died
 PLAYER = 'player'
 PLAYER_KINDS = ('married', 'engaged', 'eloped', 'dating', 'lover')
 NPC_KINDS = ('spouse', 'courting')
@@ -291,6 +294,43 @@ def _end_link(data: dict, link: dict, day: int, why: str) -> None:
             other.pop('displaced_link', None)
 
 
+def _is_dead(npc: dict) -> bool:
+    return characters.live_alive(npc) == 'dead'
+
+
+def _side_dead(side, dead=frozenset()) -> bool:
+    """The other person on a link died: the world log says so (dead: worldlog.dead_bases) or their own npc file (npc/<last
+    6 base digits>.json, which most people nobody talked to do not have). Never the player."""
+    if not isinstance(side, dict) or not side.get('base'):
+        return False
+    from . import worldlog  # not at the top: worldlog.py reads this module's links
+    if worldlog.base_key(side['base']) in dead:
+        return True
+    return _is_dead(lw_state.load_npc(side['base'][-6:], side.get('name') or None))
+
+
+def _dead_link(data: dict, person: dict, self_dead: bool, dead=frozenset()):
+    """A current link of this NPC to end: they died, or the other person on it did."""
+    for link in data['links']:
+        if link['status'] != 'current' or not (_is(link['a'], person) or _is(link['b'], person)):
+            continue
+        other = link['b'] if _is(link['a'], person) else link['a']
+        if self_dead or _side_dead(other, dead):
+            return link
+    return None
+
+
+def _end_deaths(data: dict, person: dict, self_dead: bool, player: str, day: int, changes: list, dead=frozenset()) -> None:
+    """Every current link of this NPC whose NPC or other person died ends, why 'died'. Ending one brings back what it
+    put on hold, so this looks again until none is left."""
+    link = _dead_link(data, person, self_dead, dead)
+    while link is not None:
+        _end_link(data, link, day, DIED)
+        if link['kind'] in PLAYER_KINDS:
+            changes.append({'fact': 'partner', 'old': kind_text(link['kind'], player), 'new': ''})
+        link = _dead_link(data, person, self_dead, dead)
+
+
 def _sync_partner(data: dict, person: dict, speaker: dict, player: str, day: int, first: bool, marriages, commands,
                   changes: list) -> None:
     kind = player_kind(speaker)
@@ -351,11 +391,19 @@ def _same_side(side, other: dict) -> bool:
     return bool(side.get('name')) and side.get('name', '').lower() == other.get('name', '').lower()
 
 
+def _synced_facts(record: dict) -> set:
+    """The game facts this record has followed already: its own list, else (a record from before the list) the first
+    GAME_FACTS."""
+    known = record.get('game_facts')
+    return set(known) if isinstance(known, list) else set(FIRST_GAME_FACTS)
+
+
 def sync_one(data: dict, speaker: dict, player: str, entry: dict | None, today, marriages=None, ties=None,
-             commands=None) -> list[dict]:
+             commands=None, dead=frozenset()) -> list[dict]:
     """One NPC at the start of a talk: the first time in this save their Characters page lines are taken over
     (migration), then the user's lines follow the Characters page and the game's lines follow the live game values.
-    Returns the changes [{fact, old, new}] (empty the first time: nothing changed, it was only written down)."""
+    Returns the changes [{fact, old, new}] (empty the first time: nothing changed, it was only written down). dead: the
+    base ids the world log says died (worldlog.dead_bases)."""
     person = _person(speaker)
     if not person['name']:
         return []
@@ -370,11 +418,19 @@ def sync_one(data: dict, speaker: dict, player: str, entry: dict | None, today, 
     for k in LABELS:
         _sync_lines(record, k, [beliefs[k]] if k in beliefs else [], 'user', 'original' if first else 'user', day, changes)
     live = game_values(speaker, player)
+    synced = _synced_facts(record)
     cause_now = 'original' if first else (_command_cause(commands, speaker, None) or 'game')
     for k in GAME_FACTS:
+        if not first and k not in synced:  # a game fact newer than this record: only written down, no change
+            _set_game_line(record, k, live[k], 'original', day, visible=k not in beliefs, changes=[])
+            continue
         _set_game_line(record, k, live[k], cause_now, day, visible=k not in beliefs, changes=changes)
-    _sync_partner(data, person, speaker, player, day, first, marriages, commands, changes)
+    record['game_facts'] = list(GAME_FACTS)
+    self_dead = _is_dead(speaker)
+    if not self_dead:  # a dead spouse keeps the game's spouse values: no new link is made for them
+        _sync_partner(data, person, speaker, player, day, first, marriages, commands, changes)
     _sync_ties(data, person, ties or {}, day)
+    _end_deaths(data, person, self_dead, player, day, changes, dead)
     if first:
         record['migrated'] = True
         record['first_day'] = day
@@ -389,16 +445,18 @@ def sync_talk(store, speakers: list[dict], player: str, today, commands=None, da
             from . import command  # not at the top: command.py uses this module
             commands = command.load(store)['commands']
         marriages, ties = contracts.load_marriages(player=player or None), contracts.load_ties()
+        from . import worldlog  # not at the top: worldlog.py reads this module's links
+        dead = worldlog.dead_bases(store, today if isinstance(today, (int, float)) else None)
         out = {}
         with _lock:
             data = load(store)
             before = json.dumps(data, sort_keys=True)
-            chars = characters.load(data_path)
+            chars, talk = characters.load(data_path), sheet_talk.load(store)
             for s in speakers or []:
                 if action_minor(s):
                     continue
-                entry = characters.entry_for(str(s.get('name') or ''), s.get('race', ''), data=chars)
-                changes = sync_one(data, s, player, entry, today, marriages, ties, commands)
+                entry = characters.entry_for_save(str(s.get('name') or ''), s.get('race', ''), store, data=chars, talk=talk)
+                changes = sync_one(data, s, player, entry, today, marriages, ties, commands, dead)
                 if changes:
                     out[_person(s)['key']] = changes
             if json.dumps(data, sort_keys=True) != before:
@@ -534,77 +592,78 @@ def link_lines(data: dict, speaker: dict, player: str) -> list[str]:
     return out
 
 
-def family_line(speaker: dict, ties: dict | None = None) -> str:
+def family_names(speaker: dict, ties: dict | None = None) -> list[str]:
+    """The game's family ties of this NPC as "Name (kind)"."""
     base = contracts.base_key(speaker.get('base_id'))
     if not base:
-        return ''
-    names = [f"{t['name']} ({t['kind']})" for t in contracts.ties_of(base, ties) if t['kind'] in contracts.FAMILY and t['name']]
+        return []
+    return [f"{t['name']} ({t['kind']})" for t in contracts.ties_of(base, ties) if t['kind'] in contracts.FAMILY and t['name']]
+
+
+def family_line(speaker: dict, ties: dict | None = None) -> str:
+    names = family_names(speaker, ties)
     return f"- Family: {', '.join(names)}" if names else ''
 
 
-def background_lines(store, speaker: dict, player: str, entry: dict | None = None, world: dict | None = None,
-                     values: str = '', data: dict | None = None, ties: dict | None = None) -> list[str]:
-    """The Background lines of one NPC: race and sex, partners, home, follower, role, memberships, family, religion,
-    values, feelings toward groups, the user's own lines. Only current, visible lines; a value the user typed over a
-    game-owned one is what the NPC believes and takes its place."""
-    data = load(store) if data is None else data
-    entry = entry or {}
-    speaker = speaker or {}
-    person = _person(speaker)
-    record = data['npcs'].get(person['key']) or {'lines': []}
-    lines = []
-    for k, label in characters.LOCKED:
-        value = (entry.get('locked') or {}).get(k) or str(speaker.get(k) or '').strip()
-        if value:
-            lines.append(f"- {label}: {value.capitalize() if k == 'race' and value.isupper() else value}")
-    beliefs = {l['fact']: l['value'] for l in record['lines'] if l['owner'] == 'user' and l['status'] == 'current'
-               and l['fact'] in LABELS and l.get('visible', True)}
-    if 'partner' in beliefs:
-        lines.append(f"- Partner (as {speaker.get('name')} sees it): {beliefs['partner']}")
-    elif record['lines'] or data['links']:
-        lines += link_lines(data, speaker, player)
-    else:  # nothing written down yet (no save folder): the live value
+def _current(record: dict, owner_is_game: bool) -> list[dict]:
+    return [l for l in record['lines'] if (l['owner'] == 'game') == owner_is_game and l['status'] == 'current']
+
+
+def _game_value(record: dict, fact: str, live: dict) -> str:
+    """A game fact as the history holds it: its current line (empty when hidden), else the live value."""
+    game = next((l for l in _current(record, True) if l['fact'] == fact), None)
+    if game is None:
+        return live[fact]
+    return game['value'] if game.get('visible', True) else ''
+
+
+def _partner_links(data: dict, record: dict, speaker: dict, player: str) -> tuple[list[str], list[str]]:
+    """(partner lines with the player, spouse and courting lines with others) from the links; with nothing written
+    down yet (no save folder), the live partner only."""
+    if not (record['lines'] or data['links']):
         kind = player_kind(speaker)
-        if kind:
-            lines.append(f"- Partner: {kind_text(kind, player)}")
-    live = game_values(speaker, player)
-    for k in GAME_FACTS:
-        if k in beliefs:
-            label = LABELS[k] if k == 'role' else f"{LABELS[k]} (as {speaker.get('name')} sees it)"
-            lines.append(f"- {label}: {beliefs[k]}")
-            continue
-        game = next((l for l in record['lines'] if l['fact'] == k and l['owner'] == 'game' and l['status'] == 'current'), None)
-        if game is not None:
-            if game.get('visible', True) and game['value']:
-                lines.append(f"- {LABELS[k]}: {game['value']}")
-        elif live[k]:
-            lines.append(f"- {LABELS[k]}: {live[k]}")
-    family = family_line(speaker, ties)
-    if family:
-        lines.append(family)
-    members = characters.live_members(speaker)
-    religion = characters.religion_for(members, entry)
-    if religion:
-        lines.append(f"- Religion: {religion}")
-    values = (entry.get('values') or values or '').strip()
-    if values:
-        lines.append(f"- Cares about and will not do: {values}")
-    stances = characters.stances_for(entry, speaker, world)
-    if stances:
-        parts = []
-        for stance in characters.STANCES:
-            names = sorted(f for f, s in stances.items() if s == stance)
-            if names:
-                parts.append(f"{stance} {', '.join(names)}")
-        lines.append(f"- Feelings toward groups: {'; '.join(parts)}")
-    custom = [l['value'] for l in record['lines'] if l['fact'] == 'custom' and l['owner'] == 'user'
-              and l['status'] == 'current' and l.get('visible', True)]
+        return ([f"- Partner: {kind_text(kind, player)}"] if kind else []), []
+    links = link_lines(data, speaker, player)
+    with_player = [l for l in links if l.startswith('- Partner:')]
+    return with_player, [l for l in links if l not in with_player]
+
+
+def _own_lines(record: dict, entry: dict) -> list[str]:
+    """The user's custom lines (the entry's until anything is written down) and every other line a cause made."""
+    visible = [l for l in _current(record, False) if l.get('visible', True)]
+    custom = [l['value'] for l in visible if l['fact'] == 'custom']
     if not record['lines']:
         custom = characters.custom_lines(entry.get('custom', ''))
-    lines += [f"- {c}" for c in custom]
-    lines += [f"- {l['value']}" for l in record['lines'] if l['owner'] != 'game' and l['fact'] not in LABELS
-              and l['fact'] != 'custom' and l['status'] == 'current' and l.get('visible', True)]
-    return lines
+    return custom + [l['value'] for l in visible if l['fact'] not in LABELS and l['fact'] != 'custom']
+
+
+def known_facts(data: dict, speaker: dict, player: str, entry: dict, values: str = '', ties: dict | None = None) -> dict:
+    """What this save's facts history holds for one NPC, in the shape characters.fact_lines takes as known."""
+    record = data['npcs'].get(_person(speaker)['key']) or {'lines': []}
+    live = game_values(speaker, player)
+    partner, links = _partner_links(data, record, speaker, player)
+    return {
+        'live': {k: _game_value(record, k, live) for k in GAME_FACTS},
+        'beliefs': {l['fact']: l['value'] for l in _current(record, False) if l['owner'] == 'user'
+                    and l['fact'] in LABELS and l.get('visible', True)},
+        'partner': partner, 'links': links, 'family': family_names(speaker, ties),
+        'custom': _own_lines(record, entry), 'values': (values or '').strip(),
+    }
+
+
+def background_lines(store, speaker: dict, player: str, entry: dict | None = None, world: dict | None = None,
+                     values: str = '', data: dict | None = None, ties: dict | None = None,
+                     memory_dict: dict | None = None, known_as: str | None = None, today: int | None = None,
+                     speakers: int = 1) -> list[str]:
+    """The Background lines of one NPC: the character sheet (characters.fact_lines, by group) filled from this save's
+    facts history. Only current, visible lines; a value the user typed over a game-owned one is what the NPC believes
+    (the game's partner and standing win over it). memory_dict: the NPC's memory, for the ties to the player kept in
+    memory (None: none). known_as: how the NPC knows the player when they never learned the name (sheet.player_lines).
+    today, speakers: the talk's start day and how many NPCs are in it, for the modules' lines (characters.fact_lines)."""
+    data = load(store) if data is None else data
+    speaker = speaker or {}
+    known = known_facts(data, speaker, player, entry or {}, values, ties)
+    return characters.fact_lines(speaker, entry, player, world, memory_dict, known, known_as, today=today, speakers=speakers)
 
 
 # --- for the NPC page ------------------------------------------------------------------------------------------------------

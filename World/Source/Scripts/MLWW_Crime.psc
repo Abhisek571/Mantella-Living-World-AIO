@@ -20,7 +20,9 @@ teammate) struck by the player within a day (trespassing and lockpicking need no
 reported: the game already charges them when the player is caught. Each crime counts once per conversation and once per game day per hold,
 so reports never add more than one vanilla bounty per crime per day. When the murdered or struck person was Thalmor,
 the report line says so (MLWW_Util.ThalmorClause: folk outside the big walled cities do not much care); the bounty is
-the same.}
+the same.
+What a guard was paid or talked into, and who reported the player, is kept on that guard or witness (their own reference,
+so one generic guard is not every guard of that base) for MLWW_Personal's line: 30 days. A repeat bribe costs the same as the first.}
 
 MLWW_State Property World Auto
 
@@ -38,6 +40,15 @@ string Property KEY_WAIVE = "MLWW_WaiveDay_" AutoReadOnly
 int Property PERSUADE_MAX = 100 AutoReadOnly
 int Property WAIVE_MAX = 40 AutoReadOnly
 int Property FAME_WAIVE = 5 AutoReadOnly
+; On the guard: the last deal (bribe or persuade), its day and gold, and bribes counted within DEAL_DAYS of each other.
+string Property KEY_DEAL_DAY = "MLWW_DealDay" AutoReadOnly
+string Property KEY_DEAL_KIND = "MLWW_DealKind" AutoReadOnly
+string Property KEY_DEAL_GOLD = "MLWW_DealGold" AutoReadOnly
+string Property KEY_BRIBES = "MLWW_Bribes" AutoReadOnly
+; On the witness: the day they reported the player, and for what.
+string Property KEY_REPORTED_DAY = "MLWW_ReportedDay" AutoReadOnly
+string Property KEY_REPORTED_CRIME = "MLWW_ReportedCrime" AutoReadOnly
+float Property DEAL_DAYS = 30.0 AutoReadOnly
 
 Function Register()
 	RegisterForModEvent(ADVANCED + ACTION_SETTLE, "OnSettleAdvanced")
@@ -137,6 +148,7 @@ string Function Settle(Actor akSpeaker, string asMethod, bool abAsk = false)
 		EndIf
 		StorageUtil.SetIntValue(None, waiveKey, MLWW_Util.Today())
 		ClearTakingGoods(crime, nonViolent, violent)
+		RememberDeal(akSpeaker, "persuade", nonViolent)
 		Notify("Bounty of " + nonViolent + " forgiven in " + where)
 		Return Tell(who + " let " + player + "'s " + nonViolent + " gold bounty in " + where + " go; any stolen goods were taken." + rest)
 	ElseIf asMethod == "bribe"
@@ -152,6 +164,7 @@ string Function Settle(Actor akSpeaker, string asMethod, bool abAsk = false)
 		EndIf
 		PlayerRef.RemoveItem(gold, cost, true)  ; not to the guard: World would see gold handed to an NPC as a gift
 		Clear(crime)
+		RememberDeal(akSpeaker, "bribe", cost)
 		Notify("Bribe of " + cost + " gold: bounty cleared in " + where)
 		Return Tell(who + " took a " + cost + " gold bribe and cleared " + player + "'s " + nonViolent + " gold bounty in " + where + "." + rest)
 	EndIf
@@ -182,6 +195,24 @@ int Function BribeCost(int aiBounty)
 		speech = 100.0
 	EndIf
 	Return Math.Ceiling(aiBounty * 1.5 - speech / 100.0 * aiBounty * 0.5)
+EndFunction
+
+; Bribes akGuard took from the player, counted while each came within DEAL_DAYS of the one before; 0 after a quiet month.
+int Function RecentBribes(Actor akGuard)
+	If !akGuard || Utility.GetCurrentGameTime() - StorageUtil.GetFloatValue(akGuard, KEY_DEAL_DAY, -1000.0) > DEAL_DAYS
+		Return 0
+	EndIf
+	Return StorageUtil.GetIntValue(akGuard, KEY_BRIBES)
+EndFunction
+
+; Keeps what akGuard was paid (asKind bribe) or talked into (persuade) for MLWW_Personal's line.
+Function RememberDeal(Actor akGuard, string asKind, int aiGold)
+	If asKind == "bribe"
+		StorageUtil.SetIntValue(akGuard, KEY_BRIBES, RecentBribes(akGuard) + 1)
+	EndIf
+	StorageUtil.SetFloatValue(akGuard, KEY_DEAL_DAY, Utility.GetCurrentGameTime())
+	StorageUtil.SetStringValue(akGuard, KEY_DEAL_KIND, asKind)
+	StorageUtil.SetIntValue(akGuard, KEY_DEAL_GOLD, aiGold)
 EndFunction
 
 ; Non-violent gold only; SetCrimeGold leaves violent gold untouched.
@@ -218,6 +249,9 @@ string Function Report(Actor akSpeaker, MantellaConversation akConversation, str
 	If !IsAuthority(akSpeaker) || !akSpeaker.GetCrimeFaction()
 		Return Tell("Only a guard, steward or Jarl can take a crime report; " + Name(akSpeaker) + " cannot.")
 	EndIf
+	If !MLWW_Util.SettingOn("crime_report")  ; Annoyances, "Money and bounties" off: no bounty on a witness's word
+		Return Tell(Name(akSpeaker) + " takes note of the report but adds no bounty for " + asCrime + ".")
+	EndIf
 	int gold = CrimeGold(asCrime)
 	If gold <= 0
 		Return Tell("The report named no crime a guard can act on; nothing was reported.")
@@ -245,6 +279,8 @@ string Function Report(Actor akSpeaker, MantellaConversation akConversation, str
 	StorageUtil.StringListAdd(None, KEY_REPORTED_TALK, reportKey, false)
 	StorageUtil.SetIntValue(None, dayKey, MLWW_Util.Today())
 	crime.ModCrimeGold(gold, asCrime == "assault" || asCrime == "murder")
+	StorageUtil.SetFloatValue(witness, KEY_REPORTED_DAY, Utility.GetCurrentGameTime())
+	StorageUtil.SetStringValue(witness, KEY_REPORTED_CRIME, asCrime)
 	Notify(gold + " bounty added in " + where)
 	string thalmor = ""
 	If ThalmorVictim(asCrime, akSpeaker, akConversation)

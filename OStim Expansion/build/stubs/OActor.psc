@@ -8,3 +8,5 @@ float Function GetExcitement(Actor Act) Global Native
 int Function GetThreadID(Actor Act) Global Native
 
 bool Function VerifyActors(Actor[] Actors) Global Native
+
+Function ModifyExcitement(Actor Act, float Excitement, bool RespectMultiplier = false) Global Native

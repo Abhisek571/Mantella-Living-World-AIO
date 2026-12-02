@@ -26,6 +26,7 @@ string Property ACTION_CRISIS = "mantella_maras_resolve_crisis" AutoReadOnly
 string Property ACTION_AFFECTION = "mantella_maras_affection" AutoReadOnly
 string Property DIR = "MantellaLivingWorld/npc/" AutoReadOnly
 string Property MARAS_ESP = "TT_MARAS.esp" AutoReadOnly
+string Property TOUCH_ESP = "Mantella Living World - Touch.esp" AutoReadOnly  ; scores touch scenes itself
 string Property FACT_WEDDING = "fact_maras_wedding" AutoReadOnly
 string Property KEY_WEDDING_DAY = "MRB_WeddingDay" AutoReadOnly
 string Property KEY_WEDDING_DATE = "MRB_WeddingDate" AutoReadOnly
@@ -42,6 +43,26 @@ string Property RESULTS_FILE = "MantellaLivingWorld/request_results.json" AutoRe
 string Property FLAGS_FILE = "MantellaLivingWorld/npc_flags.json" AutoReadOnly  ; the Hub's per-NPC switches
 string Property KEY_REQUESTS_DONE = "MRB_RequestsDone" AutoReadOnly
 int Property MAX_RESULTS = 50 AutoReadOnly  ; results kept in request_results.json (the Hub keeps its newest 50 requests)
+; Marriage facts in the NPC's file (see WriteMarasFacts): FACT_PREFIX + the name
+string Property FACT_PREFIX = "fact_maras_" AutoReadOnly
+string Property FACT_BAND = "band" AutoReadOnly  ; after FACT_PREFIX
+string Property FACT_TEMPERAMENT = "temperament" AutoReadOnly  ; after FACT_PREFIX
+string Property FACT_HOUSEHOLD = "household" AutoReadOnly  ; after FACT_PREFIX
+string Property FACT_RANK_CHANGE = "rank_change" AutoReadOnly  ; after FACT_PREFIX
+string Property FACT_INCOME = "income" AutoReadOnly  ; after FACT_PREFIX
+string Property FACT_ANNIVERSARY = "anniversary" AutoReadOnly  ; after FACT_PREFIX
+string Property FACT_OSTIM_LOVER = "ostim_lover" AutoReadOnly  ; after FACT_PREFIX; kept with or without M.A.R.A.S
+string Property KEY_RANK_DAY = "MRB_RankChangeDay" AutoReadOnly
+string Property KEY_RANK_UP = "MRB_RankChangeUp" AutoReadOnly
+string Property KEY_ENGAGED_DAY = "MRB_EngagedDay" AutoReadOnly
+string Property KEY_NO_SHOW = "MRB_WeddingNoShow" AutoReadOnly  ; 1: jilted because the player missed the wedding
+string Property FACT_WEDDING_PLAN = "wedding_plan" AutoReadOnly  ; after FACT_PREFIX
+string Property KEY_LEFT_TOLD = "MRB_LeftBehindTold" AutoReadOnly  ; 1 once the left-behind partners were told
+string Property FACT_LEFT_BEHIND = "fact_maras_left_behind" AutoReadOnly  ; in the left-behind partner's file
+int Property LEFT_BEHIND_DAYS = 30 AutoReadOnly  ; then the left-behind partner stops bringing it up
+int Property RANK_FACT_DAYS = 3 AutoReadOnly  ; a promotion or demotion is a fact this many game days
+int Property INCOME_MIN_DAYS = 3 AutoReadOnly  ; household income is told from this many days of it
+int Property DAYS_PER_YEAR = 365 AutoReadOnly  ; the Tamrielic calendar: twelve months of fixed length
 
 bool maras2x = false  ; set by ProbeMaras when an NPC joins a talk
 bool scoring = false  ; one score change at a time, see LockScore
@@ -66,7 +87,9 @@ Function Register()
 	RegisterForModEvent("MantellaConversation_Action_" + ACTION_CRISIS, "OnCrisisNoDecision")
 	RegisterForModEvent("MantellaConversation_Advanced_Action_" + ACTION_AFFECTION, "OnChangeAffection")
 	RegisterForModEvent("maras_status_changed", "OnMarasStatusChanged")
+	RegisterForModEvent("maras_hierarchy_changed", "OnHierarchyChanged")
 	RegisterForModEvent("MLW_ScoreEvent", "OnScoreEvent")
+	RegisterForModEvent("Awww_SceneEnded", "OnTouchSceneEnded")
 	RegisterForModEvent("MLW_Cheat", "OnCheat")
 	RegisterForModEvent("MantellaConversation_Started", "OnTalkStarted")
 	RegisterForModEvent("MantellaConversation_Ended", "OnTalkEnded")
@@ -75,7 +98,7 @@ Function Register()
 EndFunction
 
 ; Raised when Register() gains an event: a join re-registers only on a save made before that, not on every join.
-int Property REGISTER_VERSION = 2 AutoReadOnly
+int Property REGISTER_VERSION = 3 AutoReadOnly
 int registeredVersion = 0
 
 ; The Integration Hub MCM's cheats page (testing): a M.A.R.A.S status (0 candidate, 1 engaged, 2 married) or affection
@@ -270,12 +293,12 @@ Event OnNpcAdded(Form akActor)
 	If !npc || npc == PlayerRef
 		Return
 	ElseIf !MarasLoaded()
-		StorageUtil.UnsetIntValue(npc, "MRB_Close")  ; left from before M.A.R.A.S was removed from this save
 		; The NPC's file is shared by every save: drop the gates and wedding fact another save wrote.
 		string path = DIR + BaseId(npc) + ".json"
 		If JsonUtil.HasStringValue(path, FACT_WEDDING) || JsonUtil.GetIntValue(path, "maras") != 0 \
-			|| JsonUtil.GetIntValue(path, "maras_tracked") != 0 || JsonUtil.GetIntValue(path, "maras_on") != 0 			|| JsonUtil.HasStringValue(path, "maras_status") || JsonUtil.HasStringValue(path, "marriage_note")
+			|| JsonUtil.GetIntValue(path, "maras_tracked") != 0 || JsonUtil.GetIntValue(path, "maras_on") != 0 			|| JsonUtil.HasStringValue(path, "maras_status") || JsonUtil.HasStringValue(path, "marriage_note") || HasAnyFact(path)
 			JsonUtil.UnsetStringValue(path, FACT_WEDDING)
+			ClearFacts(path)
 			JsonUtil.UnsetStringValue(path, "maras_status")
 			JsonUtil.UnsetStringValue(path, "marriage_note")
 			JsonUtil.SetIntValue(path, "maras", 0)
@@ -288,6 +311,7 @@ Event OnNpcAdded(Form akActor)
 				ModEvent.Send(handle)
 			EndIf
 		EndIf
+		WriteOStimLoverOnly(npc, path)  ; also drops an MRB_Close left from before M.A.R.A.S was removed
 		Return
 	ElseIf !PlayerInTalk()
 		; No lines in a talk between NPCs, but the shared file may hold another save's wedding fact: refresh that.
@@ -315,6 +339,9 @@ Event OnNpcAdded(Form akActor)
 		MRB_MarasCalls2x.CountTalk(npc)
 	EndIf
 	string line = StatusLine(name, status)
+	If status == "Jilted" && StorageUtil.GetIntValue(npc, KEY_NO_SHOW) == 1 && MRB_Text.LossesOn()
+		line = name + " was engaged to the player, but the player never came to the wedding and left " + name + " waiting at the altar."
+	EndIf
 	line = Join(line, CoSpouseLine(npc, status))
 	line = Join(line, PolygamyLine(name, status))
 	line = Join(line, CrisisLine(npc, name))
@@ -566,6 +593,7 @@ Function WriteGate(Actor akNpc)
 	JsonUtil.SetIntValue(path, "maras_tracked", (unique && Tracked(akNpc) && !CrisisRunning(akNpc)) as int)  ; gates the affection action
 	WriteWeddingFact(akNpc, path)
 	string status = MARAS.GetNpcStatusName(akNpc)
+	WriteMarasFacts(akNpc, path, status, unique)
 	; the status name with the player (Married, Engaged, Dating, Lover, ...), for the Hub's Characters page
 	; facts; a generic NPC shares the file with every actor of that base, so theirs stays empty
 	If unique
@@ -576,7 +604,7 @@ Function WriteGate(Actor akNpc)
 	If GateSnapshot(path) != before
 		JsonUtil.Save(path)
 	EndIf
-	int close = (gate >= 2 || status == "Dating" || status == "Lover") as int
+	int close = (gate >= 2 || status == "Dating" || status == "Lover" || OStimLover(akNpc)) as int
 	bool changed = StorageUtil.GetIntValue(akNpc, "MRB_Close", -1) != close || StorageUtil.GetIntValue(akNpc, "MRB_GateSent", -1) != gate
 	StorageUtil.SetIntValue(akNpc, "MRB_Close", close)
 	If changed  ; the Hub rewrites its part of the file only when what it reads from here changed
@@ -593,7 +621,475 @@ EndFunction
 string Function GateSnapshot(string asPath)
 	Return JsonUtil.GetIntValue(asPath, "maras", -1) + "|" + JsonUtil.GetIntValue(asPath, "maras_on", -1) + "|" + JsonUtil.GetIntValue(asPath, "maras_tracked", -1) \
 		+ "|" + JsonUtil.HasStringValue(asPath, "maras_status") + "|" + JsonUtil.GetStringValue(asPath, "maras_status") \
-		+ "|" + JsonUtil.HasStringValue(asPath, FACT_WEDDING) + "|" + JsonUtil.GetStringValue(asPath, FACT_WEDDING)
+		+ "|" + JsonUtil.HasStringValue(asPath, FACT_WEDDING) + "|" + JsonUtil.GetStringValue(asPath, FACT_WEDDING) \
+		+ "|" + FactSnapshot(asPath)
+EndFunction
+
+; ---- Marriage facts for the Hub (fact_maras_*: "day|expires_day|priority|text", read by the Hub as definite facts) ----
+; Each is written into the NPC's file when they join a talk or their status changes, and left as it is until it
+; changes, so the Hub keeps it cached; "" removes it. A generic NPC shares the file with every actor of that base:
+; none of these are written for them.
+
+string Function FactSnapshot(string asPath)
+	Return JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_BAND) + "|" \
+		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_TEMPERAMENT) + "|" \
+		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_HOUSEHOLD) + "|" \
+		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_RANK_CHANGE) + "|" \
+		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_INCOME) + "|" \
+		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY) + "|" 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_OSTIM_LOVER) + "|" 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN)
+EndFunction
+
+Function WriteMarasFacts(Actor akNpc, string asPath, string asStatus, bool abUnique)
+	If !abUnique
+		ClearFacts(asPath)
+		Return
+	EndIf
+	SetFact(asPath, FACT_BAND, BandFact(akNpc, asStatus))
+	SetFact(asPath, FACT_TEMPERAMENT, TemperamentFact(akNpc, asStatus))
+	SetFact(asPath, FACT_HOUSEHOLD, HouseholdFact(akNpc, asStatus))
+	SetFact(asPath, FACT_RANK_CHANGE, RankChangeFact(akNpc, asStatus))
+	SetFact(asPath, FACT_INCOME, IncomeFact(akNpc, asStatus))
+	SetFact(asPath, FACT_ANNIVERSARY, AnniversaryFact(akNpc, asStatus))
+	SetFact(asPath, FACT_WEDDING_PLAN, WeddingPlanFact(akNpc, asStatus))
+	If StatusGroup(asStatus) == 1  ; a M.A.R.A.S partner: the status line already says what they are
+		SetFact(asPath, FACT_OSTIM_LOVER, "")
+	Else
+		SetFact(asPath, FACT_OSTIM_LOVER, OStimLoverFact(akNpc))
+	EndIf
+EndFunction
+
+bool Function HasAnyFact(string asPath)
+	Return JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_BAND) \
+		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_TEMPERAMENT) \
+		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_HOUSEHOLD) \
+		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_RANK_CHANGE) \
+		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_INCOME) \
+		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY) 		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN)
+EndFunction
+
+Function ClearFacts(string asPath)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_BAND)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_TEMPERAMENT)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_HOUSEHOLD)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_RANK_CHANGE)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_INCOME)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN)
+EndFunction
+
+; ---- OStim Lovers ----
+; OStim Lovers adds an NPC to its LoverDialogueFaction in the same dialogue fragment that starts their first scene with
+; the player (OStimLoverDialogueScript.NewLover), so membership means the affair really began, not only that the lover
+; dialogue was unlocked. Such an NPC counts as close (MRB_Close: close and intimate for the Hub, Arousal and Survival),
+; like a M.A.R.A.S lover, and is told they are the player's lover.
+bool Function OStimLover(Actor akNpc)
+	Faction lovers = Game.GetFormFromFile(0x03B3CF, "OStim Lovers.esp") as Faction  ; LoverDialogueFaction
+	Return lovers && akNpc.IsInFaction(lovers) && !IsMinor(akNpc)
+EndFunction
+
+string Function OStimLoverFact(Actor akNpc)
+	If !OStimLover(akNpc) || !akNpc.GetActorBase().IsUnique()
+		Return ""
+	EndIf
+	Return "-1|-1|2|" + akNpc.GetDisplayName() + " and the player are lovers; it is an affair between the two of them."
+EndFunction
+
+; Without M.A.R.A.S only the OStim Lovers part of the close mark and its fact are kept; saved and refreshed on change.
+Function WriteOStimLoverOnly(Actor akNpc, string asPath)
+	int close = OStimLover(akNpc) as int
+	string fact = JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_OSTIM_LOVER)
+	SetFact(asPath, FACT_OSTIM_LOVER, OStimLoverFact(akNpc))
+	If JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_OSTIM_LOVER) != fact
+		JsonUtil.Save(asPath)
+	EndIf
+	If StorageUtil.GetIntValue(akNpc, "MRB_Close", 0) == close
+		Return
+	ElseIf close == 0
+		StorageUtil.UnsetIntValue(akNpc, "MRB_Close")
+	Else
+		StorageUtil.SetIntValue(akNpc, "MRB_Close", close)
+	EndIf
+	int handle = ModEvent.Create("MLW_RefreshNpc")
+	If handle
+		ModEvent.PushForm(handle, akNpc)
+		ModEvent.Send(handle)
+	EndIf
+EndFunction
+
+; asName: the fact's name after FACT_PREFIX.
+Function SetFact(string asPath, string asName, string asValue)
+	If asValue == ""
+		JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + asName)
+	ElseIf JsonUtil.GetStringValue(asPath, FACT_PREFIX + asName) != asValue
+		JsonUtil.SetStringValue(asPath, FACT_PREFIX + asName, asValue)
+	EndIf
+EndFunction
+
+; 1 for a partner (married, engaged, dating, lover), 2 for an ex (divorced, jilted, ex-dating, ex-lover), 0 otherwise.
+int Function StatusGroup(string asStatus)
+	string[] partners = new string[4]
+	partners[0] = "Married"
+	partners[1] = "Engaged"
+	partners[2] = "Dating"
+	partners[3] = "Lover"
+	string[] exes = new string[4]
+	exes[0] = "Divorced"
+	exes[1] = "Jilted"
+	exes[2] = "ExDating"
+	exes[3] = "ExLover"
+	If partners.Find(asStatus) >= 0
+		Return 1
+	ElseIf exes.Find(asStatus) >= 0
+		Return 2
+	EndIf
+	Return 0
+EndFunction
+
+; The M.A.R.A.S affection score as four plain bands (0-24, 25-49, 50-74, 75+), the split M.A.R.A.S's own prompts use.
+; Never the number: only how the NPC feels about the marriage (or how it ended, for an ex). Changes rarely, so cached.
+string Function BandFact(Actor akNpc, string asStatus)
+	int group = StatusGroup(asStatus)
+	If group == 0
+		Return ""
+	EndIf
+	int band = AffectionBand(MARAS.GetPermanentAffection(akNpc))
+	If group == 2 && band == 0 && !MRB_Text.LossesOn()  ; "still resents" only with MRB_Losses on
+		Return ""
+	EndIf
+	string name = akNpc.GetDisplayName()
+	string[] texts = new string[4]
+	If group == 1
+		string bond = BondWord(asStatus)
+		texts[0] = name + " has grown cold about the " + bond + " with the player and doubts it."
+		texts[1] = name + " feels unsure about the " + bond + " with the player lately."
+		texts[2] = name + " is content in the " + bond + " with the player."
+		texts[3] = name + " is happy and devoted in the " + bond + " with the player."
+	Else
+		texts[0] = name + " still resents how things ended with the player."
+		texts[1] = name + " has mostly made peace with how things ended with the player."
+		texts[2] = name + " thinks of the player fondly again."
+		texts[3] = name + " still has strong feelings for the player."
+	EndIf
+	Return "-1|-1|2|" + texts[band]
+EndFunction
+
+int Function AffectionBand(int aiScore)
+	If aiScore < 25
+		Return 0
+	ElseIf aiScore < 50
+		Return 1
+	ElseIf aiScore < 75
+		Return 2
+	EndIf
+	Return 3
+EndFunction
+
+string Function BondWord(string asStatus)
+	If asStatus == "Married"
+		Return "marriage"
+	ElseIf asStatus == "Engaged"
+		Return "engagement"
+	EndIf
+	Return "relationship"
+EndFunction
+
+; M.A.R.A.S's temperament and social class for the NPC: game facts that drive how its affection rules treat them
+; (promotions, gifts, nights together). Only for NPCs with a status with the player.
+string Function TemperamentFact(Actor akNpc, string asStatus)
+	If StatusGroup(asStatus) == 0 && asStatus != "Candidate"
+		Return ""
+	EndIf
+	string temperament = MARAS.GetNpcCurrentTypeName(akNpc, "temperament")
+	string meaning = TemperamentMeaning(temperament)
+	If meaning == ""
+		Return ""
+	EndIf
+	string line = "M.A.R.A.S rates " + akNpc.GetDisplayName() + "'s temperament in love as " + temperament + ": " + meaning + "."
+	string socialClass = MARAS.GetNpcCurrentTypeName(akNpc, "socialClass")
+	If socialClass != "" && socialClass != "Unknown"
+		line += " Social standing: " + socialClass + "."
+	EndIf
+	Return "-1|-1|1|" + line
+EndFunction
+
+; What each M.A.R.A.S temperament changes in its affection rules (TTM_ServiceAffection); "" for an unknown one.
+string Function TemperamentMeaning(string asTemperament)
+	string[] names = new string[5]
+	string[] meanings = new string[5]
+	names[0] = "Proud"
+	meanings[0] = "being ranked above other spouses matters a great deal, and a demotion stings"
+	names[1] = "Humble"
+	meanings[1] = "rank among spouses matters little"
+	names[2] = "Jealous"
+	meanings[2] = "time, nights and closeness with the player matter a great deal"
+	names[3] = "Romantic"
+	meanings[3] = "gifts, nights together and closeness mean a great deal"
+	names[4] = "Independent"
+	meanings[4] = "needs room of their own and does not crave constant closeness"
+	int i = names.Find(asTemperament)
+	If i < 0
+		Return ""
+	EndIf
+	Return meanings[i]
+EndFunction
+
+; A spouse's place among several spouses (M.A.R.A.S hierarchy, only with two or more spouses) and the player's house
+; they live in, with the other spouses living there.
+string Function HouseholdFact(Actor akNpc, string asStatus)
+	If asStatus != "Married"
+		Return ""
+	EndIf
+	string name = akNpc.GetDisplayName()
+	string line = ""
+	If MARAS.GetStatusCount("married") >= 2
+		int rank = MARAS.GetHierarchyRank(akNpc)
+		string[] places = new string[3]
+		places[0] = "first"
+		places[1] = "second"
+		places[2] = "third"
+		If rank >= 0 && rank <= 2
+			line = name + " is the player's " + places[rank] + " spouse in standing."
+		Else
+			line = name + " is not among the player's three leading spouses in standing."
+		EndIf
+	EndIf
+	Location house = MARAS.GetTenantHouse(akNpc)
+	If house && house.GetName() != ""
+		string others = NameList(MARAS.GetPlayerHouseTenants(house), akNpc)
+		string home = name + " lives at the player's house " + house.GetName()
+		If others != ""
+			home += " with " + others
+		EndIf
+		line = Join(line, home + ".")
+	EndIf
+	If line == ""
+		Return ""
+	EndIf
+	Return "-1|-1|2|" + line
+EndFunction
+
+; M.A.R.A.S sends this when the player promotes or demotes a spouse: the day is kept, the fact lasts RANK_FACT_DAYS.
+Event OnHierarchyChanged(string asEventName, string asPromoteDemote, float afRankDiff, Form akSpouse)
+	Actor spouse = akSpouse as Actor
+	If !spouse || afRankDiff == 0.0
+		Return
+	EndIf
+	ProbeMaras()  ; WriteGate's CanAccept needs it, and this can come before any talk this session
+	StorageUtil.SetIntValue(spouse, KEY_RANK_DAY, Utility.GetCurrentGameTime() as int)
+	StorageUtil.SetIntValue(spouse, KEY_RANK_UP, (afRankDiff > 0.0) as int)
+	WriteGate(spouse)
+EndEvent
+
+string Function RankChangeFact(Actor akNpc, string asStatus)
+	int day = StorageUtil.GetIntValue(akNpc, KEY_RANK_DAY, -1)
+	If asStatus != "Married" || day < 0 || (Utility.GetCurrentGameTime() as int) > day + RANK_FACT_DAYS
+		Return ""
+	EndIf
+	string change = "demoted " + akNpc.GetDisplayName() + " among the spouses"
+	If StorageUtil.GetIntValue(akNpc, KEY_RANK_UP) == 1
+		change = "promoted " + akNpc.GetDisplayName() + " among the spouses"
+	EndIf
+	Return day + "|" + (day + RANK_FACT_DAYS) + "|3|The player " + change
+EndFunction
+
+; The household income M.A.R.A.S pays a spouse's share out at (100 gold a day since the last time, at most 500), shown
+; only from INCOME_MIN_DAYS so it is not a line in every talk. M.A.R.A.S keeps the day in "LastTimeSharedIncome".
+string Function IncomeFact(Actor akNpc, string asStatus)
+	float last = StorageUtil.GetFloatValue(akNpc, "LastTimeSharedIncome", -1.0)
+	If asStatus != "Married" || last < 0.0
+		Return ""
+	EndIf
+	int days = (Utility.GetCurrentGameTime() - last) as int
+	If days < INCOME_MIN_DAYS
+		Return ""
+	EndIf
+	int gold = days * 100
+	If gold > 500
+		gold = 500
+	EndIf
+	Return "-1|-1|1|" + akNpc.GetDisplayName() + " is holding " + gold + " gold of household income for the player, ready to hand over when asked."
+EndFunction
+
+; ---- Wedding day and the no-show ----
+; M.A.R.A.S runs the game's own wedding quests: RelationshipMarriage (engagement, LoveInterest) and
+; RelationshipMarriageWedding (the ceremony; stage 100 married, stage 200 cancelled, which M.A.R.A.S turns into jilted;
+; the game cancels it when the player does not come). Destination Weddings may move the ceremony: the place is read
+; from the quest's TempleofMara alias when it is a location.
+
+; While engaged and the ceremony is arranged for this NPC: that it is, and where.
+string Function WeddingPlanFact(Actor akNpc, string asStatus)
+	Quest wedding = Game.GetFormFromFile(0x07404E, "Skyrim.esm") as Quest  ; RelationshipMarriageWedding
+	If asStatus != "Engaged" || !wedding || !wedding.IsRunning() || wedding.GetStageDone(100) || wedding.GetStageDone(200) 		|| QuestActor(wedding, "LoveInterest") != akNpc
+		Return ""
+	EndIf
+	string line = "The wedding of " + akNpc.GetDisplayName() + " and the player is arranged"
+	LocationAlias temple = wedding.GetAliasByName("TempleofMara") as LocationAlias
+	If temple && temple.GetLocation() && temple.GetLocation().GetName() != ""
+		line += " at " + temple.GetLocation().GetName()
+	EndIf
+	Return "-1|-1|3|" + line + "; " + akNpc.GetDisplayName() + " expects the player to come."
+EndFunction
+
+; On a change to jilted, whether the wedding was cancelled with this NPC as the one to marry (the player did not come)
+; rather than called off in a talk; anything else clears it.
+Function KeepHowItEnded(Actor akNpc, string asStatus)
+	If asStatus != "jilted"
+		If asStatus != ""
+			StorageUtil.UnsetIntValue(akNpc, KEY_NO_SHOW)
+		EndIf
+		Return
+	EndIf
+	Quest wedding = Game.GetFormFromFile(0x07404E, "Skyrim.esm") as Quest
+	Quest engagement = Game.GetFormFromFile(0x074793, "Skyrim.esm") as Quest  ; RelationshipMarriage
+	bool theirs = QuestActor(wedding, "LoveInterest") == akNpc || QuestActor(engagement, "LoveInterest") == akNpc
+	If wedding && wedding.GetStageDone(200) && theirs
+		StorageUtil.SetIntValue(akNpc, KEY_NO_SHOW, 1)
+	Else
+		StorageUtil.UnsetIntValue(akNpc, KEY_NO_SHOW)
+	EndIf
+EndFunction
+
+Actor Function QuestActor(Quest akQuest, string asAlias)
+	If !akQuest
+		Return None
+	EndIf
+	ReferenceAlias found = akQuest.GetAliasByName(asAlias) as ReferenceAlias
+	If found
+		Return found.GetActorReference()
+	EndIf
+	Return None
+EndFunction
+
+; ---- The one left behind ----
+; When an NPC becomes engaged to (or marries) the player through M.A.R.A.S, their own husband, wife or courting partner
+; from the game's relationship records is told, once: a fact in that partner's file for LEFT_BEHIND_DAYS game days
+; (the Hub adds how long ago). From powerofthree's Papyrus Extender (base records: the partner need not be loaded),
+; else Relations Finder (loaded partners); with neither nothing is written.
+Function TellLeftBehind(Actor akNpc, string asStatus)
+	If (asStatus != "engaged" && asStatus != "married") || asStatus != MARAS.GetNpcStatusName(akNpc) 		|| StorageUtil.GetIntValue(akNpc, KEY_LEFT_TOLD) == 1 || !MRB_Text.LossesOn()
+		Return
+	EndIf
+	ActorBase[] partners = LeftBehindPartners(akNpc)
+	If !partners
+		Return
+	EndIf
+	StorageUtil.SetIntValue(akNpc, KEY_LEFT_TOLD, 1)
+	int today = Utility.GetCurrentGameTime() as int
+	string what = "to become engaged to the player"
+	If asStatus == "married"
+		what = "to marry the player"
+	EndIf
+	string dates = today + "|" + (today + LEFT_BEHIND_DAYS) + "|2|"
+	int i = 0
+	While i < partners.Length
+		If partners[i] && partners[i] != PlayerRef.GetActorBase() && partners[i].IsUnique()
+			string path = DIR + Hex6(partners[i].GetFormID(), "0123456789ABCDEF") + ".json"
+			JsonUtil.SetStringValue(path, FACT_LEFT_BEHIND, dates + akNpc.GetDisplayName() + " left " + partners[i].GetName() + " " + what + ".")
+			JsonUtil.Save(path)
+		EndIf
+		i += 1
+	EndWhile
+EndFunction
+
+; The NPC's game spouse and courting partners, as base records; None when no lookup is installed.
+ActorBase[] Function LeftBehindPartners(Actor akNpc)
+	ActorBase base = akNpc.GetActorBase()
+	If SKSE.GetPluginVersion("powerofthree's Papyrus Extender") >= 0
+		ActorBase[] spouses = PO3_SKSEFunctions.GetRelationships(base, Game.GetFormFromFile(0x0142CA, "Skyrim.esm") as AssociationType)
+		ActorBase[] courting = PO3_SKSEFunctions.GetRelationships(base, Game.GetFormFromFile(0x01EE23, "Skyrim.esm") as AssociationType)
+		Return JoinBases(spouses, courting)
+	ElseIf SKSE.GetPluginVersion("RelationsFinder") >= 0
+		Return JoinBases(BasesOf(TTRF_RelationsFinder.GetNpcRelationships(akNpc, "Spouse")), 			BasesOf(TTRF_RelationsFinder.GetNpcRelationships(akNpc, "Courting")))
+	EndIf
+	Return None
+EndFunction
+
+ActorBase[] Function BasesOf(Actor[] akActors)
+	ActorBase[] out = new ActorBase[4]
+	int n = 0
+	int i = 0
+	While akActors && i < akActors.Length && n < out.Length
+		If akActors[i]
+			out[n] = akActors[i].GetActorBase()
+			n += 1
+		EndIf
+		i += 1
+	EndWhile
+	Return out
+EndFunction
+
+; Up to 4 of each list, empty slots left as None.
+ActorBase[] Function JoinBases(ActorBase[] akFirst, ActorBase[] akSecond)
+	ActorBase[] out = new ActorBase[8]
+	int n = 0
+	int i = 0
+	While akFirst && i < akFirst.Length && i < 4
+		out[n] = akFirst[i]
+		n += 1
+		i += 1
+	EndWhile
+	i = 0
+	While akSecond && i < akSecond.Length && i < 4
+		If out.Find(akSecond[i]) < 0
+			out[n] = akSecond[i]
+			n += 1
+		EndIf
+		i += 1
+	EndWhile
+	Return out
+EndFunction
+
+; The engagement day, kept from the change to engaged while they stay engaged or married; dropped for anything else.
+Function KeepEngagementDay(Actor akNpc, string asStatus)
+	If asStatus == "engaged" && MARAS.IsNPCStatus(akNpc, "engaged")
+		StorageUtil.SetIntValue(akNpc, KEY_ENGAGED_DAY, Utility.GetCurrentGameTime() as int)
+	ElseIf !MARAS.IsNPCStatus(akNpc, "engaged") && !MARAS.IsNPCStatus(akNpc, "married")
+		StorageUtil.UnsetIntValue(akNpc, KEY_ENGAGED_DAY)
+	EndIf
+EndFunction
+
+; On the day itself only: a wedding (married) or engagement (engaged or married) anniversary, a whole number of years
+; on. It expires that day; nothing is said the day after, whether or not the player mentioned it.
+string Function AnniversaryFact(Actor akNpc, string asStatus)
+	If asStatus != "Married" && asStatus != "Engaged"
+		Return ""
+	EndIf
+	int today = Utility.GetCurrentGameTime() as int
+	string name = akNpc.GetDisplayName()
+	string line = ""
+	If asStatus == "Married"
+		line = AnniversaryLine(StorageUtil.GetIntValue(akNpc, KEY_WEDDING_DAY, -1), today, "wedding anniversary", name)
+	EndIf
+	line = Join(line, AnniversaryLine(StorageUtil.GetIntValue(akNpc, KEY_ENGAGED_DAY, -1), today, "anniversary of the engagement", name))
+	If line == ""
+		Return ""
+	EndIf
+	Return "-1|" + today + "|3|" + line
+EndFunction
+
+; "Today is the 2nd wedding anniversary of Ysolda and the player." or "" when today is not one.
+string Function AnniversaryLine(int aiDay, int aiToday, string asWhat, string asName)
+	int days = aiToday - aiDay
+	If aiDay < 0 || days <= 0 || days % DAYS_PER_YEAR != 0
+		Return ""
+	EndIf
+	Return "Today is the " + Ordinal(days / DAYS_PER_YEAR) + " " + asWhat + " of " + asName + " and the player."
+EndFunction
+
+; 1st, 2nd, 3rd, 4th ... 11th, 12th, 13th, 21st.
+string Function Ordinal(int aiNumber)
+	int lastTwo = aiNumber % 100
+	int last = aiNumber % 10
+	If lastTwo >= 11 && lastTwo <= 13
+		Return aiNumber + "th"
+	ElseIf last == 1
+		Return aiNumber + "st"
+	ElseIf last == 2
+		Return aiNumber + "nd"
+	ElseIf last == 3
+		Return aiNumber + "rd"
+	EndIf
+	Return aiNumber + "th"
 EndFunction
 ; The wedding date of a spouse whose wedding this script saw. The Hub adds "(N days ago)" after the text, so the last
 ; sentence is the one about the wedding day. No countdown: the file is shared by every save and may be read days later.
@@ -627,6 +1123,9 @@ Event OnMarasStatusChanged(string asEventName, string asStatus, float afStatusEn
 		StorageUtil.UnsetIntValue(npc, KEY_WEDDING_DAY)
 		StorageUtil.UnsetStringValue(npc, KEY_WEDDING_DATE)
 	EndIf
+	KeepEngagementDay(npc, asStatus)
+	TellLeftBehind(npc, asStatus)
+	KeepHowItEnded(npc, asStatus)
 	; Every change with the player (an ex is no longer close) is written now: the Hub and Arousal read MRB_Close as
 	; the next talk starts, before this script's own WriteGate runs. Ties between other NPCs are left alone.
 	If Tracked(npc) || StorageUtil.GetIntValue(npc, "MRB_Close", 0) > 0
@@ -1023,7 +1522,11 @@ EndFunction
 ; in the Hub's profiles (1 x0.5, 2 x1, 3 x1.5, 2 if unrated) and rounded half away from zero, so a small weight can
 ; score 0; each kind changes the score at most once a game hour.
 Event OnScoreEvent(Form akNpc, string asKind, float afWeight)
-	Actor npc = akNpc as Actor
+	ScoreFrom(akNpc as Actor, asKind, afWeight)
+EndEvent
+
+; The score event's work, shared with the touch scenes below.
+Function ScoreFrom(Actor npc, string asKind, float afWeight)
 	If !npc || npc == PlayerRef || afWeight == 0.0 || !MarasLoaded() || !Tracked(npc) || CrisisRunning(npc)
 		Return
 	EndIf
@@ -1059,7 +1562,77 @@ Event OnScoreEvent(Form akNpc, string asKind, float afWeight)
 	EndIf
 	scoring = false
 	ScoreLog(npc.GetDisplayName() + " " + asKind + " weight=" + afWeight + " rating=" + rating + " delta=" + delta + " applied=" + applied)
+EndFunction
+
+; ---- Touch scenes (Awwww - Interactive Touch) ----
+
+; Awwww sends this once when the player leaves a touch scene, with a "k=v;k=v" summary whose mood= is how the NPC felt
+; at the end. A warm mood counts as care, an angry one against it, through the score path above (once a game hour per
+; NPC, the daily limit, the floor at 25). With the Touch module installed this is left to it: it sends the same moods
+; as care score events itself, and the hourly limit would drop one of the two anyway.
+Event OnTouchSceneEnded(string asEventName, string asSummary, float afNum, Form akSender)
+	If Game.GetModByName(TOUCH_ESP) != 255 || Game.GetLightModByName(TOUCH_ESP) != 65535
+		Return
+	EndIf
+	Actor npc = TouchPartner(akSender)
+	float weight = TouchMoodWeight(SummaryField(asSummary, "mood"))
+	If !npc || weight == 0.0 || IsMinor(npc) || (weight < 0.0 && !MRB_Text.LossesOn())  ; angry ends lower it only with MRB_Losses on
+		Return
+	EndIf
+	ScoreFrom(npc, "care", weight)
 EndEvent
+
+; Who the scene was with: the event's sender, else the actor in Awwww's scene alias (its quest 0x800, alias 0).
+Actor Function TouchPartner(Form akSender)
+	Actor sender = akSender as Actor
+	If sender && sender != PlayerRef
+		Return sender
+	EndIf
+	Quest awww = Game.GetFormFromFile(0x000800, "Awww.esp") as Quest
+	If !awww
+		Return None
+	EndIf
+	ReferenceAlias held = awww.GetAlias(0) as ReferenceAlias
+	If !held || held.GetActorReference() == PlayerRef
+		Return None
+	EndIf
+	Return held.GetActorReference()
+EndFunction
+
+; +1 for smiling, melting, blissful (and the milder amused, warming up, relaxed), -1 for annoyed, fuming, furious and
+; had enough; 0 (nothing) for curious, pouting or a mood this list does not know.
+float Function TouchMoodWeight(string asMood)
+	string[] warm = new string[6]
+	warm[0] = "smiling"
+	warm[1] = "melting"
+	warm[2] = "blissful"
+	warm[3] = "amused"
+	warm[4] = "warming up"
+	warm[5] = "relaxed"
+	string[] cold = new string[4]
+	cold[0] = "annoyed"
+	cold[1] = "fuming"
+	cold[2] = "furious"
+	cold[3] = "had enough"
+	If warm.Find(asMood) >= 0
+		Return 1.0
+	ElseIf cold.Find(asMood) >= 0
+		Return -1.0
+	EndIf
+	Return 0.0
+EndFunction
+
+; The value after "<key>=" in a "k=v;k=v" summary; "" when it is not there.
+string Function SummaryField(string asSummary, string asKey)
+	string text = ";" + asSummary + ";"
+	string token = ";" + asKey + "="
+	int at = StringUtil.Find(text, token)
+	If at < 0
+		Return ""
+	EndIf
+	int start = at + StringUtil.GetLength(token)
+	Return StringUtil.Substring(text, start, StringUtil.Find(text, ";", start) - start)
+EndFunction
 
 ; The last ten score events (MRB_ScoreLog), for troubleshooting, like MRB_Sent for event lines.
 Function ScoreLog(string asText)

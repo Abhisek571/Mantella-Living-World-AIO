@@ -26,7 +26,7 @@ def heading(title: str, text: str, about: str = '') -> str:
 
 def intro(text: str, help_text: str) -> str:
     """The one-line description at the top of a page, with the page's "?" icon."""
-    return (f'<div style="display:flex;align-items:center;gap:6px;margin:4px 0 10px;opacity:.85">'
+    return (f'<div style="display:flex;align-items:center;gap:6px;margin:4px 0 10px;color:var(--body-text-color-subdued)">'
             f'{html.escape(text)}{tip(help_text)}</div>')
 
 
@@ -79,7 +79,9 @@ def danger_css() -> str:
             # a table written as markdown (Status: the token tables) fills its panel instead of shrinking to its text
             '.lw-hub .prose table{width:100%}'
             # the one-line description under a section header
-            '.lw-hub .lw-about{display:flex;align-items:center;gap:6px;margin:0 0 6px;opacity:.85}'
+            '.lw-hub .lw-about{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--body-text-color-subdued)}'
+            # a page's tutorial panel (tutorial.button): a quiet box, closed until its button is pressed
+            '.lw-hub .lw-tutorial{border:1px solid rgba(128,128,128,.35);border-radius:8px;padding:6px 14px;margin:0 0 12px}'
             # the warning, mismatch lines and status boxes: one calm style, the words carry the meaning too
             f'.lw-hub .lw-warn{{border:1px solid rgba(185,28,28,.3);border-left:3px solid {red};background:rgba(185,28,28,.06);'
             'border-radius:6px;padding:6px 10px;margin:2px 0 8px;font-size:.92em}'
@@ -94,7 +96,33 @@ def danger_css() -> str:
             # the NPC page's one-line summary of who is picked
             '.lw-hub .lw-summary{border:1px solid rgba(128,128,128,.35);border-radius:6px;padding:6px 10px;margin:4px 0}'
             '.lw-hub .lw-summary b{margin-right:6px}.lw-hub .lw-summary span{opacity:.85}'
+            # "?" help: an opaque box above everything around it; boxes holding one let it spill out instead of clipping it
+            '.lw-hub .tooltip-content-left{z-index:1000!important;background:var(--background-fill-primary)!important;'
+            'opacity:1!important;border:1px solid var(--border-color-primary);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.45);'
+            'max-height:none!important;overflow:visible!important}'
+            '.lw-hub .tooltip-container:hover,.lw-hub .tooltip-container:focus-within{position:relative;z-index:1000}'
+            '.lw-hub :is(.block,.form,.html-container,.prose,.label-wrap):has(.tooltip-container){overflow:visible!important}'
+            # a row of a field and buttons: all on one centre line (a label-less field is shorter than its buttons)
+            '.lw-hub .lw-inline{align-items:center!important}.lw-hub .lw-inline>button{align-self:center!important}'
             '</style>')
+
+
+def button_tips(tips: dict) -> str:
+    """Hover text for buttons, as a <style> block: {elem_id: text}. Each button made with that elem_id shows its text in
+    a box under it while the pointer is on it. Pure CSS (Gradio 4.28 buttons take no tooltip and gr.HTML runs no
+    scripts), so the text lives in the stylesheet."""
+    quote = lambda text: '"' + (str(text).replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+                                .replace('<', '\\3c ')) + '"'  # CSS string: escaped quotes, no tag can close <style>
+    rules = ''.join(f'#{elem_id}:hover::after{{content:{quote(text)}}}' for elem_id, text in tips.items())
+    shared = ','.join(f'#{elem_id}' for elem_id in tips)
+    hovered = ','.join(f'#{elem_id}:hover::after' for elem_id in tips)
+    return ('<style>' + (f'{shared}{{position:relative;overflow:visible}}'
+                         f'{hovered}{{position:absolute;left:0;top:calc(100% + 6px);z-index:60;width:max-content;'
+                         'max-width:min(360px,80vw);white-space:normal;text-align:left;font-weight:400;font-size:13px;'
+                         'line-height:1.35;padding:7px 10px;border-radius:6px;pointer-events:none;'
+                         'background:var(--background-fill-primary,#fff);color:var(--body-text-color,#111);'
+                         'border:1px solid var(--border-color-primary,rgba(128,128,128,.5));'
+                         'box-shadow:0 4px 14px rgba(0,0,0,.25)}' if tips else '') + rules + '</style>')
 
 
 def safe(fn, fallback=''):

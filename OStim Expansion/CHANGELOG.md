@@ -2,6 +2,25 @@
 
 Every change to Mantella Living World - OStim Expansion. The Nexus page lists only the main changes for each version.
 
+## 1.3.0
+
+### New
+- Favourite positions go on the NPC's character sheet (Integration Hub, Preferences): "Favourite positions with <you>: ...". Written when she rates them, when she joins a talk and after each scene with you; removed when she has none.
+- Times together: each partner remembers how often she and the player have been intimate and when the last time was. A scene's first line says "It is the first time..." or "...have been intimate 6 times before, the last time 3 days ago", and with the Integration Hub her memory keeps it as a fact. Skipped (faded to black) scenes count too, kept apart from real ones. A scene where nothing sexual happened does not count.
+- How she is holding up: a partner who has gone four minutes without a climax is told as flushed and breathing hard, and after two climaxes (or one and six minutes) as spent and out of breath. Said once per change, with her next reply; it never interrupts.
+- The player close to climax: your partner can tell when you are about to finish and may react, once per scene, with the same talk chance and gap as her own lines.
+- Where it happened: the end-of-scene summary says where, from the furniture and who owns it: in her own bed, in a bed in her home, in your bed or your rented bed, in an inn bed, in someone else's bed, on a chair, against a wall, out in the open.
+- Aftercare: for three minutes after a scene (or a skipped one) your partner can hug you, cuddle or kiss you even if she is not close to you otherwise, and the end-of-scene line says a hug or cuddling would fit. The lap dance and the dance from a chair still need an intimate partner. It ends early when either of you starts fighting or a new scene starts.
+- She sets the pace: when your partner clearly asks for it, the scene really goes slower or faster, one step at most every 15 seconds and never during a climax. MCM: "Partner sets the pace" (on by default). New ScenePace action, offered only to an intimate partner during a scene.
+- Your words move her: what you say during a scene can bring her closer to a climax or cool her off (her own excitement only, at most every 20 seconds, never into a climax by itself and never during one). Same ScenePace action.
+- Someone walks in: a person who comes into the room and can see your scene is told to Mantella once per scene, and your partner may react. MCM: "Onlookers noticed" (on by default). A child coming within about 11 m ends the scene at once, whatever the setting; a short note on screen tells you why (nothing is said to Mantella).
+- She picks the place: when she agrees to sex she may want a bed or a chair, and the scene then starts on the nearest free one within about 20 m. A bed or chair someone else owns is never used (a bed you rented is yours). With none free, or no scene for it, it starts where you stand and she is told so. MCM: "Partner picks the place" (on by default); off, scenes always start where you stand.
+
+- Someone walks in, under a cover: after a custom event typed "unseen:" (Integration Hub), nobody walking in is named for the cover's game time, as long as you stay in that place (outdoors, anywhere in that hold). A child in range still ends the scene.
+
+### Fixed
+- Someone walks in: while you are invisible or sneaking, only a person who has actually spotted you counts as an onlooker; before, anyone with a clear line to you did. A child in range still ends the scene either way.
+
 ## 1.2.3 (2026-11-29)
 
 ### Fixed

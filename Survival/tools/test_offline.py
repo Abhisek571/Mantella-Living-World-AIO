@@ -27,7 +27,7 @@ def check(name, ok):
 
 
 actions = glob.glob(os.path.join(ROOT, ACTIONS_DIR, '*.json'))
-check('two action files (EatThis is ShareFood player_eats)', len(actions) == 2)
+check('three action files (EatThis is ShareFood player_eats; OfferFood for NPCs outside the party)', len(actions) == 3)
 share = load_json(f'{ACTIONS_DIR}/mantella_mlws_share_food.json')
 check('ShareFood directions: npc_gives, player_gives, player_eats', share['parameters']['direction']['enum'] == ['npc_gives', 'player_gives', 'player_eats'])
 for path in actions:
@@ -59,10 +59,20 @@ check('the vampire job writes first, so the late signs are not cut by conditions
 actions_src = read('Source/Scripts/MLWS_Actions.psc')
 bodies = re.findall(r'^Event On\w+\(.*?^EndEvent', actions_src, re.M | re.S)
 check('every action rewrites the facts after it is done (one helper, called by every action event)',
-      actions_src.count('Facts.Write(akNpc)') == 1 and len(bodies) == 6
+      actions_src.count('Facts.Write(akNpc)') == 1 and len(bodies) == 8
       and all(b.find('ActionDone(') < b.find('WriteFactsAfter(akSpeaker as Actor)') for b in bodies)
       and all('WriteFactsAfter(akSpeaker as Actor)' in b for b in bodies))
 check('ShareFood and EatThis refuse NPCs outside the party', actions_src.count('is not travelling with') == 2)
+offer = load_json(f'{ACTIONS_DIR}/mantella_mlws_offer_food.json')
+check('OfferFood is gated on surv_offer', offer['lw_gate'] == 'surv_offer=1')
+gate_fn = actions_src[actions_src.find('Function WriteFacts('):]
+check('surv_offer: outside the party, never a vampire player, setting offer_food, the hunger anyone sees',
+      '!abParty && !abPlayerVampire && MLWS_Util.SettingInt("offer_food", 1) == 1' in gate_fn
+      and 'StageOn(0, abSurvivalOn) >= HUNGER_SEEN' in gate_fn and 'JsonUtil.SetIntValue(asPath, "surv_offer", canOffer as int)' in gate_fn)
+offer_fn = actions_src[actions_src.find('string Function OfferFood('):actions_src.find('EndFunction', actions_src.find('string Function OfferFood('))]
+check('OfferFood checks hunger and the hidden vampire itself, and gives through the ShareFood path',
+      'hunger >= 0 && hunger < 2' in offer_fn and 'KnowsPlayerVampire(akNpc)' in offer_fn and 'GiveFood(akNpc, PlayerRef, akNpc, item)' in offer_fn)
+check('the surv_offer key is written for every NPC (so a stale 1 never stays)', 'If ' not in gate_fn[:gate_fn.find('surv_offer')].split('canWarm as int)')[1])
 share_event = actions_src[actions_src.find('Event OnShareAdvanced'):actions_src.find('EndEvent', actions_src.find('Event OnShareAdvanced'))]
 check('ShareFood player_eats runs EatThis, the other directions ShareFood', 'If direction == "player_eats"' in share_event
       and 'EatThis(akSpeaker as Actor)' in share_event and 'ShareFood(akSpeaker as Actor, direction)' in share_event)
@@ -74,12 +84,82 @@ check('the EatThis action of the previous version is still answered (advanced an
 check('legacy ShareFood prompt describes only npc_gives (the legacy handler always passes it)',
       'gives you' not in share['prompt'] and 'hand the player food' in share['prompt'])
 condition_src = read('Source/Scripts/MLWS_Condition.psc')
-check('a radiant talk gets no critical warning', 'If !talk.IsPlayerInConversation()' in condition_src)
+util_src = read('Source/Scripts/MLWS_Util.psc')
+
+
+def body(text, start):
+    """The Papyrus function or event starting at the given header text, up to its end."""
+    at = text.find(start)
+    if at < 0:
+        return ''
+    end = re.search(r'^End(Function|Event)', text[at:], re.M)
+    return text[at:at + end.end()] if end else text[at:]
+
+
+say_fn = body(util_src, 'bool Function SayToPlayer')
+check('a radiant talk gets no line for the player (shared talk start)', 'If !talk.IsPlayerInConversation()' in say_fn
+      and say_fn.find('IsPlayerInConversation') < say_fn.find('Send(asLine)'))
+check('the talk start keeps the Hub pacing and puts the line first',
+      'MLW_Pace.TrySpeak("survival", aiPriority, akSpeaker, afPaceCooldown)' in say_fn and say_fn.rfind('Send(asLine)') < say_fn.find('talk.StartConversation'))
+check('the critical warning starts its talk through the shared helper', 'MLWS_Util.SayToPlayer(follower, line, PACE_COOLDOWN, 3)' in condition_src
+      and 'StartConversation' not in condition_src)
+warn_fn = body(condition_src, 'bool Function Warn(')
+check('critical_warning off: no walk-up, checked before the follower is picked or spoken for',
+      0 <= warn_fn.find('SettingInt("critical_warning", 1) != 1') < warn_fn.find('PartyNear(') < warn_fn.find('SayToPlayer('))
+for key in ('woke_together', 'critical_warning', 'night_watch', 'innkeeper_nights', 'offer_food'):
+    check(f'switch the Hub can flip ships on in survival_settings.json: {key}', settings['int'].get(key, 0) >= 1)
+
+# Beds: the night (cut short, watch, drinks, owner, innkeeper) and Sleep in Bed SKSE
+beds_src = read('Source/Scripts/MLWS_Beds.psc')
+stop_fn = body(beds_src, 'Function SleepStop(')
+cut_fn = body(beds_src, 'int Function CutKind(')
+check('SleepStop uses abInterrupted (a night cut short)', 'CutKind(abInterrupted, now)' in stop_fn)
+check('a wake at the hour asked for is no cut', 'afNow >= desiredEnd - CUT_SLACK' in cut_fn and '!abInterrupted' in cut_fn)
+check('cut short by an attack: combat now or at the one look after waking', 'PlayerRef.IsInCombat()' in cut_fn
+      and 'MarkAttack()' in body(beds_src, 'Event OnUpdate()'))
+check('a later night (or a party member\'s own sleep) clears the cut', 'StorageUtil.SetIntValue(akWho, KEY_CUT, 0)' in body(beds_src, 'Function Apply(')
+      and 'StorageUtil.GetFloatValue(PlayerRef, "MLWS_BedAt", -1.0) != lastStopAt' in body(beds_src, 'Function MarkAttack('))
+start_fn = body(beds_src, 'Function SleepStart(')
+check('night watch only outdoors, without a real bed, setting night_watch',
+      '!PlayerRef.IsInInterior() && startKind <= 2 && MLWS_Util.SettingInt("night_watch", 1) == 1' in start_fn)
+feet_fn = body(beds_src, 'Actor[] Function OnTheirFeet(')
+check('watchers are awake and not in furniture, at the start and again at the end',
+      'GetSleepState() != ASLEEP' in feet_fn and '!akParty[i].GetFurnitureReference()' in feet_fn
+      and 'OnTheirFeet(watchers)' in body(beds_src, 'Function NoteWatch('))
+owner_fn = body(beds_src, 'Function NoteOwner(')
+check('a bed owner is told only when near, not in the party, never for the player\'s home or an inn bed',
+      'startKind != 6' in owner_fn and 'startKind != 5' in owner_fn and '!MLWS_Util.IsParty(host)' in owner_fn)
+guest_fn = body(beds_src, 'Function NoteGuest(')
+check('the innkeeper hears only of the first few nights, unless the player drank heavily there',
+      'nights > MLWS_Util.SettingInt("innkeeper_nights", 3) && !drank' in guest_fn and '0x05091B' in guest_fn)
+check('Sleep in Bed found by its SKSE plugin name (no plugin file)', 'SIB_PLUGIN = "SleepInBedSKSE"' in beds_src
+      and 'SKSE.GetPluginVersion(SIB_PLUGIN) >= 0' in beds_src)
+check('without Sleep in Bed: no bedmates, no line on waking, no bedtime fact',
+      re.search(r'If SleepInBedLoaded\(\)\s+NoteBedmates\(startBed, true\)', start_fn) is not None
+      and 'If SleepInBedLoaded()' in stop_fn and 'wokeMate = RememberBedmates' in stop_fn
+      and '!SleepInBedLoaded()' in body(beds_src, 'Function BedtimeFact('))
+mates_fn = body(beds_src, 'Function NoteBedmates(')
+check('bedmates are asleep, and a party member or close (spouse)', 'who.GetSleepState() == ASLEEP' in mates_fn
+      and '(MLWS_Util.IsParty(who) || who.GetRelationshipRank(PlayerRef) >= rank)' in mates_fn)
+wake_fn = body(beds_src, 'Function SayOnWaking(')
+check('the line on waking: setting, once a night, through the shared talk start', 'SettingInt("woke_together", 1) != 1' in wake_fn
+      and 'LINE_GAP_DAYS' in wake_fn and 'MLWS_Util.SayToPlayer(akMate, line, PACE_COOLDOWN, 2)' in wake_fn)
+check('no line after a night cut short', 'RememberBedmates(now, hours, player, cut == 0)' in stop_fn)
+bedtime_fn = body(beds_src, 'Function BedtimeFact(')
+check('bedtime is only for no armour on the body (clothing or nothing)', 'body.GetWeightClass() <= 1' in bedtime_fn)
+facts_fn = body(beds_src, 'Function WriteFacts(')
+check('bedtime is told to anyone, before the party check', 0 <= facts_fn.find('BedtimeFact(') < facts_fn.find('If !abParty'))
+nonparty = facts_fn[facts_fn.find('If !abParty'):facts_fn.find('Return', facts_fn.find('If !abParty'))]
+check('a spouse at home, a bed owner and an innkeeper are told outside the party',
+      all(f'"{n}"' in nonparty and 'Recall(' in nonparty for n in ('fact_surv_beside', 'fact_surv_my_bed', 'fact_surv_guest')))
+check('the same night is told once (beside, watch or shared) in the bed fact', 'besideTold = true' in facts_fn
+      and 'ClearFact(asPath, "fact_surv_beside")' in facts_fn)
+check('a heavy night is told for a morning only', 'Recall(akNpc, asPath, MEM_DRANK, "fact_surv_drank", afNow, MORNING_DAYS)' in facts_fn
+      and 'MORNING_DAYS = 0.25' in beds_src)
 food_src = read('Source/Scripts/MLWS_Food.psc')
 vampire_src = read('Source/Scripts/MLWS_Vampire.psc')
 check('follower hunger and vampire blood hunger only with Survival Mode on',
       'If abSurvivalOn && hungry >=' in food_src and 'If abParty && abSurvivalOn' in vampire_src)
-util_src = read('Source/Scripts/MLWS_Util.psc')
 check('jobs only gather facts, Commit writes the file', 'JsonUtil.SetStringValue' not in util_src and 'JsonUtil.UnsetStringValue' not in util_src)
 prios = re.findall(r'Set(?:Now)?Fact\(asPath, .*?, ([0-9]), ', src)
 check('every fact priority is 1-3', bool(prios) and all(p in '123' for p in prios))
@@ -137,6 +217,20 @@ else:
     check('hub keeps last food within 2 days', 'Inga last ate Apple, raw' in texts)
     check('hub drops an expired bed', 'You slept in a bedroll, 6 hours' not in texts)
     check('hub sorts priority 2 first', texts[0] == 'Inga is famished.')
+    # the night's facts as MLWS_Beds writes them: Recall dates them at the night and expires them MEMORY_DAYS later
+    night = lw_state.game_facts({
+        'fact_surv_beside': "40|42|2|You slept beside Inga in the same bed, in Inga's home at Breezehome, 8 hours",
+        'fact_surv_guest': '40|42|2|Inga spent the night at your inn, 8 hours, after drinking heavily here (5 drinks).',
+        'fact_surv_bed': '40|41|2|You kept watch while Inga slept in a bedroll at Pale, 7 hours, cut short by an attack',
+        'fact_surv_bedtime': '-1|42|3|Inga is lying in bed for the night, undressed.',
+    }, 42)
+    night_texts = [f['text'] for f in night]
+    check('hub keeps a 2-day night memory on day 42', any(t.startswith('You slept beside Inga') for t in night_texts)
+          and any(t.startswith('Inga spent the night') for t in night_texts))
+    check('hub drops the 1-day bed fact by day 42', not any(t.startswith('You kept watch') for t in night_texts))
+    check('hub puts the bedtime reason first', night_texts[0] == 'Inga is lying in bed for the night, undressed.')
+    check('hub drops the night memories after 2 days', not lw_state.game_facts({
+        'fact_surv_beside': "40|42|2|You slept beside Inga in the same bed, at an inn at Whiterun, 8 hours"}, 43))
 
 print('offline tests:', 'all passed' if not fails else f'{fails} failed')
 sys.exit(1 if fails else 0)

@@ -1,0 +1,41 @@
+FormKey: 000800:Mantella - Direct AI Connect.esp
+EditorID: MDAC_SOMDialogueClear
+Data:
+  Flags:
+  - AttenuatesWithDistance
+  ReverbSendPercent: 0.0784313725490196
+OutputChannels:
+  Channel0:
+    L: 255
+    R: 255
+    C: 0
+    LFE: 100
+    RL: 100
+    RR: 100
+    BL: 100
+    BR: 100
+  Channel1:
+    L: 255
+    R: 0
+    C: 0
+    LFE: 0
+    RL: 255
+    RR: 0
+    BL: 255
+    BR: 0
+  Channel2:
+    L: 0
+    R: 255
+    C: 0
+    LFE: 0
+    RL: 0
+    RR: 255
+    BL: 0
+    BR: 255
+Attenuation:
+  Unknown: 16091112
+  MinDistance: 100
+  MaxDistance: 3000
+  Curve: 0x64503C2300
+  Unknown2: 0x000000
+Type: DefinedSpeakerOutput

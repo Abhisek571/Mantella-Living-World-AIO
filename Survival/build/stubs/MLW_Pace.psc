@@ -3,3 +3,8 @@ Scriptname MLW_Pace Hidden
 bool Function TryClaim(string asSource, float afCooldown) global
 	Return false
 EndFunction
+bool Function TrySpeak(string asSource, int aiPriority, Actor akSpeaker, float afCooldown) global
+	Return false
+EndFunction
+Function Release(string asSource) global
+EndFunction
