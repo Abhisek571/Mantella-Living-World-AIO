@@ -4,7 +4,7 @@ With it installed, gold the player borrows in a talk is its loan: interest, a le
 Without it nothing here is called and MLWW_Loans keeps its own plain loans.}
 
 bool Function On() global
-	Return Game.GetFormFromFile(0x000800, "Septims on Credit.esp") != None
+	Return Game.IsPluginInstalled("Septims on Credit.esp")  ; asked at every talk: a form lookup would log an error each time
 EndFunction
 
 ; Gold the player owes akNpc in the loan mod, 0 without it.
