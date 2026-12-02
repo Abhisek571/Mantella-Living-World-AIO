@@ -153,3 +153,48 @@ EndFunction
 Function ForgetSpouseMiss(Actor akNpc) Global
 	StorageUtil.UnsetFloatValue(akNpc, "MantellaOSLA_SpouseMiss")
 EndFunction
+
+; An Awwww - Interactive Touch session ending with this NPC, e.g. "kisses=1;french=1;mood=melting".
+Function TouchEnded(Actor akNpc, string asSummary) Global
+	akNpc.SendModEvent("Awww_SceneEnded", asSummary, 0.0)
+EndFunction
+
+; Allows the next kiss raise at once (the raise is at most once a game hour).
+Function ForgetKiss(Actor akNpc) Global
+	StorageUtil.UnsetFloatValue(akNpc, "MantellaOSLA_KissRaiseAt")
+EndFunction
+
+; "mood=<reason or none> exhib=<bool> hushed=<bool> couple=<bool with the second NPC> seen=<0/1> cause=<cause or none>"
+string Function Why(Actor akNpc, Actor akOther) Global
+	MantellaOSLA_Main m = Main()
+	string reason = m.MoodBlocker(akNpc)
+	string cause = m.ArousalCause(akNpc)
+	if reason == ""
+		reason = "none"
+	endif
+	if cause == ""
+		cause = "none"
+	endif
+	bool couple = akOther && m.AreCouple(akNpc, akOther)
+	return "mood=" + reason + " exhib=" + m.IsExhibitionist(akNpc) + " hushed=" + m.PublicHushes(akNpc) + " couple=" + couple + " seen=" + StorageUtil.GetIntValue(akNpc, "MantellaOSLA_SeenUndressed", 0) + " cause=" + cause
+EndFunction
+
+; OSL Aroused's exhibitionist flag.
+Function SetExhibitionist(Actor akNpc, bool abOn) Global
+	OSLArousedNative.SetActorExhibitionist(akNpc, abOn)
+EndFunction
+
+; Health as a fraction of the maximum (0.3 = badly hurt); 1.0 heals fully.
+Function SetHealthPercent(Actor akNpc, float afFraction) Global
+	akNpc.RestoreActorValue("Health", 100000.0)
+	if afFraction < 1.0
+		akNpc.DamageActorValue("Health", akNpc.GetActorValue("Health") * (1.0 - afFraction))
+	endif
+EndFunction
+
+; Clears the fight time, the seen-undressed and scene-partner marks.
+Function ForgetWhy(Actor akNpc) Global
+	StorageUtil.UnsetFloatValue(akNpc, "MantellaOSLA_CombatAt")
+	StorageUtil.UnsetIntValue(akNpc, "MantellaOSLA_SeenUndressed")
+	StorageUtil.UnsetIntValue(akNpc, "MantellaOSLA_ScenePartner")
+EndFunction

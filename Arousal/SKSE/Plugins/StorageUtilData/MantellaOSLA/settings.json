@@ -5,15 +5,27 @@
         "peak_raise": 0.2,
         "recovery_days": 1.0,
         "overwhelm_ratio": 1.5,
-        "public_radius": 1024.0
+        "public_radius": 1024.0,
+        "combat_hours": 0.5,
+        "mood_raise_share": 0.5
     },
     "int": {
-        "lusty_appetite": 15
+        "lusty_appetite": 15,
+        "touch_arousal": 1,
+        "mood_blockers": 1,
+        "exhibitionists_in_public": 1,
+        "couple_glances": 1,
+        "seen_undressed": 1
     },
     "string": {
         "_help_open": "open_races / open_factions / open_keywords: NPCs in these groups are forward even as strangers, but reserved while on duty. Races by name or form, factions by form, keywords by EditorID or form. A form is \"0x<FormID in its plugin>|<plugin file>\". By default Dibella's priestesses (Markarth temple and inner sanctum factions) are open. Example: open_races [\"Succubus\"], open_factions [\"0x000D62|SomeCourtesanMod.esp\"], open_keywords [\"SomeCourtesanKeyword\"].",
         "_help_duty": "duty_factions: members are on duty (always reserved) unless they travel with the player. Guards count without being listed.",
-        "_help_public": "public_radius: someone else awake within this distance in the same cell (game units, 1024 is about 15 m) makes it a public place, and everyone there is reserved. The player and the player's party do not count. 0 turns it off."
+        "_help_public": "public_radius: someone else awake within this distance in the same cell (game units, 1024 is about 15 m) makes it a public place, and everyone there is reserved. The player and the player's party do not count. 0 turns it off.",
+        "_help_exhibitionist": "exhibitionists_in_public: 1 = an NPC OSL Aroused marks as an exhibitionist is not hushed by bystanders (duty and a spouse nearby still are). 0 = public keeps everyone reserved.",
+        "_help_touch": "touch_arousal: 1 = kisses in an Awwww - Interactive Touch session that ends in a warm mood raise a close NPC's arousal by 5 to 15 (at most once a game hour); an angry end cools it by 10. 0 = off.",
+        "_help_mood": "mood_blockers: 1 = a close NPC in a fight (or within combat_hours game hours of one), under half health, ill or grieving is not in the mood: the reason is told instead of the arousal level and raises are smaller (mood_raise_share of them, 0.5 = half), so persuasion still works. disease_ignore: disease names no onlooker would notice. 0 = off.",
+        "_help_couples": "couple_glances: 1 = two NPCs in the talk who are married or lovers and both aroused get one line saying they keep glancing at each other (not in front of others unless both are exhibitionists). 0 = off.",
+        "_help_seen": "seen_undressed: 1 = a stranger in a talk who sees the player undressed is told once, ever, so the talk's summary keeps it. 0 = off."
     },
     "stringList": {
         "forward": [],
@@ -33,6 +45,10 @@
             "0x0B3292|Skyrim.esm",
             "0x039F26|Skyrim.esm",
             "0x00C90C|Populated Lands Roads Paths.esp"
+        ],
+        "disease_ignore": [
+            "Sanguinare Vampiris",
+            "Victim Damage"
         ]
     }
 }

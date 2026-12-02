@@ -63,6 +63,24 @@ string Property EVENT_ADD_CLIMAXES = "MLW_AddClimaxes" AutoReadOnly
 string Property EVENT_REFRESH_NPC = "MLW_RefreshNpc" AutoReadOnly
 ; Written for the hub's setup summary: the NPCs Mantella has rated.
 string Property KEY_RATED = "MLW_RatedNPCs" AutoReadOnly
+; Awwww - Interactive Touch's end of a touch session, heard by name so Awwww is no master.
+string Property EVENT_AWWW_ENDED = "Awww_SceneEnded" AutoReadOnly
+; Awwww's end moods, as lookup lists: warm ones let kisses raise arousal, angry ones cool it.
+string Property WARM_MOODS = ";amused;warming up;relaxed;smiling;melting;blissful;" AutoReadOnly
+string Property PEAK_MOODS = ";melting;blissful;" AutoReadOnly
+string Property ANGRY_MOODS = ";annoyed;fuming;furious;had enough;pouting;" AutoReadOnly
+string Property KEY_KISS_AT = "MantellaOSLA_KissRaiseAt" AutoReadOnly ; game days, last raise from a touch session
+float Property KissStep = 5.0 AutoReadOnly
+; game days, the last time this module saw the NPC in a fight
+string Property KEY_COMBAT_AT = "MantellaOSLA_CombatAt" AutoReadOnly
+; game days: grieving until then (for a module that knows about deaths to write; nothing here sets it)
+string Property KEY_GRIEF_UNTIL = "MLW_GriefUntil" AutoReadOnly
+; 1 once a stranger in a talk has seen the player undressed (told once, ever)
+string Property KEY_SEEN_UNDRESSED = "MantellaOSLA_SeenUndressed" AutoReadOnly
+; 1 once the NPC climaxed in an OStim scene while the player was in one too: a partner, not someone who walked in
+string Property KEY_SCENE_PARTNER = "MantellaOSLA_ScenePartner" AutoReadOnly
+; PO3_SKSEFunctions.GetSpellType of a disease
+int Property SPELL_TYPE_DISEASE = 1 AutoReadOnly
 
 int Property MaxAppetite = 30 AutoReadOnly
 int Property MaxStoryClimaxes = 1000 AutoReadOnly
@@ -89,6 +107,12 @@ int[] _tiers
 int[] _standing
 bool[] _peakLongSent
 bool[] _rateAsked
+; The arousal cause already told in this talk, per slot ("" none).
+string[] _causes
+; The "in no mood" reason already told in this talk, per slot ("" none).
+string[] _blockSent
+; Couples already told in this talk: ";<formID>-<formID>;" each.
+string _couplesSent = ""
 ; Children in the conversation (never tracked above). While any is there, no arousal line is sent at all.
 Actor[] _minors
 int _playerBand = -1
@@ -117,6 +141,7 @@ Function RegisterEvents()
 	RegisterForModEvent(EVENT_ADD_CLIMAXES, "OnAddClimaxesEvent")
 	RegisterForModEvent(EVENT_REFRESH_NPC, "OnLivingWorldRefresh")
 	RegisterForModEvent("MLW_Cheat", "OnCheat")
+	RegisterForModEvent(EVENT_AWWW_ENDED, "OnAwwwEnded")
 EndFunction
 
 ; The Integration Hub MCM's cheats page (testing): sets the target's arousal; "reset" puts back the value from before
@@ -230,6 +255,10 @@ Function AllocateTracked()
 	if !_minors
 		_minors = new Actor[10]
 	endif
+	if !_causes
+		_causes = new string[10]
+		_blockSent = new string[10]
+	endif
 EndFunction
 
 bool Function MinorInTalk()
@@ -299,7 +328,7 @@ EndFunction
 ; ---------------------------------------------------------------------------
 ; Temperament. On duty, with their own spouse nearby, or in public (someone
 ; else awake within about 15 m in the same cell, the player's party left out):
-; reserved, always.
+; reserved, always. OSL exhibitionists are the one exception to the public rule.
 ; Strangers are reserved and their arousal is a private mood. Open groups
 ; (settings open_races / open_factions / open_keywords) are forward even as
 ; strangers. Close NPCs (friend or above) weigh lusty (high appetite, or before
@@ -318,7 +347,7 @@ int Function TierFor(Actor akActor, int aiStanding)
 	; A child in the same conversation keeps everyone in it reserved.
 	if IsMinor(akActor) || (MinorInTalk() && _actors && _actors.Find(akActor) >= 0)
 		return TIER_RESERVED
-	elseif IsOnDuty(akActor) || SpouseNearby(akActor) || InPublic(akActor)
+	elseif IsOnDuty(akActor) || SpouseNearby(akActor) || PublicHushes(akActor)
 		return TIER_RESERVED
 	elseif aiStanding == STANDING_STRANGER
 		return TIER_RESERVED
@@ -389,9 +418,23 @@ bool Function SpouseNearby(Actor akActor)
 	return partner && !partner.IsDead() && partner.Is3DLoaded() && partner.GetDistance(akActor) <= SpouseRadius
 EndFunction
 
+; In public everyone keeps it private, except an NPC OSL Aroused marks as an exhibitionist (settings
+; "exhibitionists_in_public", 1 by default): a crowd does not hush them. Duty and a spouse nearby still do (TierFor).
+; akAlso: one more person who does not count as a bystander (the other half of a couple).
+bool Function PublicHushes(Actor akActor, Actor akAlso = None)
+	if IsExhibitionist(akActor) && JsonUtil.GetIntValue(SETTINGS_FILE, "exhibitionists_in_public", 1) != 0
+		return false
+	endif
+	return InPublic(akActor, akAlso)
+EndFunction
+
+bool Function IsExhibitionist(Actor akActor)
+	return OSLLoaded() && OSLArousedNative.IsActorExhibitionist(akActor)
+EndFunction
+
 ; Public: another living, awake person in the same cell within public_radius who could see them. The player and
-; the player's party do not count; other people in the conversation do.
-bool Function InPublic(Actor akActor)
+; the player's party do not count; other people in the conversation do, except akAlso.
+bool Function InPublic(Actor akActor, Actor akAlso = None)
 	float radius = JsonUtil.GetFloatValue(SETTINGS_FILE, "public_radius", PublicRadius)
 	if radius <= 0.0
 		return false
@@ -409,7 +452,7 @@ bool Function InPublic(Actor akActor)
 	while i > 0
 		i -= 1
 		Actor other = near[i] as Actor
-		if other && other != akActor && other != player && other.HasKeyword(npcType) && !other.IsDisabled() && !other.IsDead() && !other.IsPlayerTeammate() && other.GetSleepState() != 3 && other.GetParentCell() == here
+		if other && other != akActor && other != player && other != akAlso && other.HasKeyword(npcType) && !other.IsDisabled() && !other.IsDead() && !other.IsPlayerTeammate() && other.GetSleepState() != 3 && other.GetParentCell() == here
 			return true
 		endif
 	endwhile
@@ -581,7 +624,7 @@ bool Function IsLusty(Actor akActor)
 		return false
 	endif
 	float threshold = JsonUtil.GetFloatValue(SETTINGS_FILE, "multiplier_threshold", 1.5)
-	return OSLArousedNative.GetArousalMultiplier(akActor) >= threshold || OSLArousedNative.IsActorExhibitionist(akActor)
+	return OSLArousedNative.GetArousalMultiplier(akActor) >= threshold || IsExhibitionist(akActor)
 EndFunction
 
 ; Friend or above (vanilla rank 1+), a follower, the Relationships module's close
@@ -1061,8 +1104,11 @@ Function ClearTracked()
 		_rateAsked[i] = false
 		_standing[i] = STANDING_STRANGER
 		_minors[i] = None
+		_causes[i] = ""
+		_blockSent[i] = ""
 		i += 1
 	endWhile
+	_couplesSent = ""
 	_playerBand = -1
 	; The peak timer counts within one talk; left over, the next talk would see days at 100.
 	i = 0
@@ -1238,6 +1284,8 @@ Event OnMantellaNpcAdded(Form akForm)
 	endif
 	_peakLongSent[slot] = false
 	_rateAsked[slot] = false
+	_causes[slot] = ""
+	_blockSent[slot] = ""
 	CheckSlot(slot)
 	UpdatePlayerLine()
 EndEvent
@@ -1368,6 +1416,9 @@ Event OnOStimOrgasm(string asEventName, string asSceneID, float afThreadID, Form
 	if !npc || npc == Game.GetPlayer() || IsMinor(npc)
 		return
 	endif
+	if OSLLoaded() && OSLArousedNative.IsInScene(Game.GetPlayer())
+		StorageUtil.SetIntValue(npc, KEY_SCENE_PARTNER, 1)
+	endif
 	bool wasOver = IsOverwhelmed(npc)
 	AddClimaxes(npc, 1)
 	RecheckActor(npc, wasOver)
@@ -1414,12 +1465,17 @@ Function SetArousalNow(Actor akActor, float afValue)
 	OSLArousedNative.SetArousal(akActor, afValue)
 EndFunction
 
-Function ShiftArousal(Actor npc, float amount)
+; Returns true when the arousal was changed. While the NPC is not in the mood (MoodBlocker) a raise is smaller, not
+; refused: they are reluctant, and persuasion still works.
+bool Function ShiftArousal(Actor npc, float amount)
 	if !npc || npc == Game.GetPlayer() || IsMinor(npc) || !OSLLoaded()
-		return
+		return false
 	endif
 	if amount > 0.0 && !AllowsIntimacy(npc)
-		return
+		return false
+	endif
+	if amount > 0.0
+		amount = ReluctantRaise(npc, amount)
 	endif
 	; SetArousal instead of ModifyArousal, which scales by the actor's arousal multiplier.
 	float value = OSLArousedNative.GetArousal(npc) + amount  ; GetArousal also brings OSL's stored value up to now
@@ -1430,12 +1486,13 @@ Function ShiftArousal(Actor npc, float amount)
 	endif
 	OSLArousedNative.SetArousal(npc, value)
 	if !_actors
-		return
+		return true
 	endif
 	int slot = _actors.Find(npc)
 	if slot >= 0
 		CheckSlot(slot)
 	endif
+	return true
 EndFunction
 
 ; Re-reads one tracked NPC and sends a line if they just became satisfied, their
@@ -1458,17 +1515,23 @@ Function CheckSlot(int slot)
 	if MinorInTalk()
 		return
 	endif
+	string blocker = ""
+	if stranger
+		NoteSeenUndressed(slot)
+	else
+		blocker = MoodBlocker(npc)
+	endif
 	if line != ""
 		_bands[slot] = band
-	elseif band != _bands[slot]
-		int oldBand = _bands[slot]
-		_bands[slot] = band
-		line = DescribeNpc(npc, band, _tiers[slot], _standing[slot], oldBand)
-		if line != "" && !stranger && band >= 2 && GetAppetite(npc) > 0 && !IsSatisfied(npc)
-			line += ProgressText(npc)
-		endif
+	elseif blocker != ""
+		line = BlockedLine(slot, band, blocker)
+	elseif band != _bands[slot] || _blockSent[slot] != ""
+		line = LevelLine(slot, band)
 	endif
-	string peakLine = PeakLongLine(slot)
+	string peakLine = ""
+	if blocker == ""
+		peakLine = PeakLongLine(slot)
+	endif
 	if peakLine != ""
 		line = peakLine
 	endif
@@ -1479,6 +1542,313 @@ Function CheckSlot(int slot)
 		; quietly as a succubus, very high." were spoken with the call; say what must not be spoken and that the talk goes on
 		SendLine(npc.GetDisplayName() + "'s sexual appetite has not been rated yet. Give the rating only as the number in the RateAppetite action: never say, hint at or describe it, or mention this note; the spoken reply goes on with the talk exactly as it would without it.")
 	endif
+EndFunction
+
+; The line for a level that changed, or for any level once an "in no mood" reason has passed. On a rise to noticeably
+; aroused or above it says what set it off; with a rating, how many climaxes it would take.
+string Function LevelLine(int slot, int band)
+	Actor npc = _actors[slot]
+	int oldBand = _bands[slot]
+	string passed = ""
+	if _blockSent[slot] != ""
+		_blockSent[slot] = ""
+		oldBand = -1  ; described afresh
+		if _standing[slot] != STANDING_STRANGER  ; one who became a stranger mid-talk gets no line at all
+			passed = npc.GetDisplayName() + "'s earlier reason for not being in the mood has passed."
+		endif
+	endif
+	_bands[slot] = band
+	string line = DescribeNpc(npc, band, _tiers[slot], _standing[slot], oldBand)
+	if line == ""
+		return passed
+	elseif _standing[slot] != STANDING_STRANGER && band >= 2 && !IsSatisfied(npc)
+		if band > oldBand
+			line += CauseText(slot)
+		endif
+		if GetAppetite(npc) > 0
+			line += ProgressText(npc)
+		endif
+	endif
+	if passed != ""
+		return passed + " " + line
+	endif
+	return line
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Why: what set the arousal off, and what keeps an NPC from being in the mood
+; ---------------------------------------------------------------------------
+
+; " Lydia's arousal comes from watching a couple nearby." from OSL Aroused's own explainers, read once on a rise;
+; "" when none is true or the same cause was already told in this talk.
+string Function CauseText(int slot)
+	Actor npc = _actors[slot]
+	string cause = ArousalCause(npc)
+	if cause == "" || cause == _causes[slot]
+		return ""
+	endif
+	_causes[slot] = cause
+	return " " + npc.GetDisplayName() + "'s arousal comes from " + cause + "."
+EndFunction
+
+; The first of OSL Aroused's explainers that is true for the NPC, as the end of "comes from ...".
+string Function ArousalCause(Actor akNpc)
+	if OSLArousedNative.IsInScene(akNpc)
+		return "being in an intimate scene"
+	elseif OSLArousedNative.IsViewingScene(akNpc)
+		return "watching a couple nearby"
+	elseif OSLArousedNative.IsViewingNaked(akNpc)
+		if PlayerSeenNaked(akNpc)
+			return "seeing the player undressed"
+		endif
+		return "seeing someone undressed nearby"
+	elseif OSLArousedNative.IsWearingEroticArmor(akNpc)
+		return "wearing revealing clothes"
+	endif
+	return ""
+EndFunction
+
+; The player is naked and the NPC can see the player.
+bool Function PlayerSeenNaked(Actor akNpc)
+	Actor player = Game.GetPlayer()
+	return OSLArousedNative.IsNaked(player) && akNpc.HasLOS(player)
+EndFunction
+
+; Why an NPC is in no mood for anything intimate right now, as the end of "<name> ...", or "" when nothing stands in
+; the way. Only what anyone could see: a fight now or within combat_hours (0.5 game hours by default; a fight counts
+; when this module saw the NPC in it), badly hurt (under half health), ill (a disease not in disease_ignore), or
+; grieving (KEY_GRIEF_UNTIL, written by a module that knows about deaths). Settings "mood_blockers" 0 turns it off.
+string Function MoodBlocker(Actor akNpc)
+	if JsonUtil.GetIntValue(SETTINGS_FILE, "mood_blockers", 1) == 0
+		return ""
+	endif
+	float now = Utility.GetCurrentGameTime()
+	if akNpc.IsInCombat()
+		StorageUtil.SetFloatValue(akNpc, KEY_COMBAT_AT, now)
+		return "is in the middle of a fight"
+	elseif SinceStamp(akNpc, KEY_COMBAT_AT, now) < JsonUtil.GetFloatValue(SETTINGS_FILE, "combat_hours", 0.5) / 24.0
+		return "has just come out of a fight"
+	elseif akNpc.GetActorValuePercentage("Health") < 0.5
+		return "is badly hurt"
+	endif
+	string disease = DiseaseName(akNpc)
+	if disease != ""
+		return "is ill with " + disease
+	endif
+	float griefLeft = StorageUtil.GetFloatValue(akNpc, KEY_GRIEF_UNTIL, 0.0) - now
+	if griefLeft > 0.0 && griefLeft < 30.0  ; a time far ahead comes from a game clock set back
+		return "is grieving a recent death"
+	endif
+	return ""
+EndFunction
+
+; A raise for an NPC who is not in the mood: settings mood_raise_share of it (0.5 by default, kept within 0 to 1);
+; the whole raise otherwise.
+float Function ReluctantRaise(Actor akNpc, float afAmount)
+	if MoodBlocker(akNpc) == ""
+		return afAmount
+	endif
+	float share = JsonUtil.GetFloatValue(SETTINGS_FILE, "mood_raise_share", 0.5)
+	if share < 0.0
+		share = 0.0
+	elseif share > 1.0
+		share = 1.0
+	endif
+	return afAmount * share
+EndFunction
+
+; Game days since the time stored under asKey; a large number when there is none or the clock was set back past it.
+float Function SinceStamp(Actor akNpc, string asKey, float afNow)
+	float at = StorageUtil.GetFloatValue(akNpc, asKey, -1.0)
+	if at < 0.0 || afNow < at
+		return 100000.0
+	endif
+	return afNow - at
+EndFunction
+
+; The name of the first disease the NPC has caught (a Disease-type spell added to them), else "". Settings
+; disease_ignore lists names no onlooker would notice (Sanguinare Vampiris by default).
+string Function DiseaseName(Actor akNpc)
+	int i = akNpc.GetSpellCount()
+	while i > 0
+		i -= 1
+		Spell caught = akNpc.GetNthSpell(i)
+		if caught && PO3_SKSEFunctions.GetSpellType(caught) == SPELL_TYPE_DISEASE
+			string disease = caught.GetName()
+			if disease != "" && !JsonUtil.StringListHas(SETTINGS_FILE, "disease_ignore", disease)
+				return disease
+			endif
+		endif
+	endWhile
+	return ""
+EndFunction
+
+; While a close NPC is in no mood their level is not described: the reason is told instead, once per reason, and only
+; once they are aroused at all (a calm NPC needs no reason).
+string Function BlockedLine(int slot, int band, string asBlocker)
+	_bands[slot] = band
+	if band < 1 || asBlocker == _blockSent[slot]
+		return ""
+	endif
+	_blockSent[slot] = asBlocker
+	Actor npc = _actors[slot]
+	return npc.GetDisplayName() + " " + asBlocker + ", so " + Pronoun(npc) + " is not much in the mood for anything intimate right now and would need some persuading."
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Seen undressed: kept once per stranger
+; ---------------------------------------------------------------------------
+
+; A stranger in the talk who sees the player undressed (the player naked, the NPC looking at nudity with a line of sight
+; to the player, neither of them in a scene with the other) is told once, ever, so the talk's summary keeps it. Friends,
+; lovers, spouses, followers and open groups are not strangers; scene partners are left out too. Settings
+; "seen_undressed" 0 turns it off.
+Function NoteSeenUndressed(int slot)
+	Actor npc = _actors[slot]
+	if StorageUtil.GetIntValue(npc, KEY_SEEN_UNDRESSED, 0) == 1 || StorageUtil.GetIntValue(npc, KEY_SCENE_PARTNER, 0) == 1
+		return
+	elseif JsonUtil.GetIntValue(SETTINGS_FILE, "seen_undressed", 1) == 0 || OSLArousedNative.IsInScene(npc)
+		return
+	elseif !OSLArousedNative.IsViewingNaked(npc) || !PlayerSeenNaked(npc)
+		return
+	endif
+	StorageUtil.SetIntValue(npc, KEY_SEEN_UNDRESSED, 1)
+	SendLine(npc.GetDisplayName() + " has seen the player undressed" + PlaceText(Game.GetPlayer()) + ".")
+EndFunction
+
+; " in Riverwood", or "" where the place has no name.
+string Function PlaceText(Actor akActor)
+	Location here = akActor.GetCurrentLocation()
+	if here && here.GetName() != ""
+		return " in " + here.GetName()
+	endif
+	return ""
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Couples: two NPCs in the talk who want each other
+; ---------------------------------------------------------------------------
+
+; Married or lovers, both noticeably aroused, neither on duty, hurt or otherwise in no mood, and not in front of others
+; (unless both are exhibitionists): one line naming both, once per talk. Settings "couple_glances" 0 turns it off.
+Function CheckCouples()
+	if JsonUtil.GetIntValue(SETTINGS_FILE, "couple_glances", 1) == 0 || MinorInTalk()
+		return
+	endif
+	int i = 0
+	while i < MaxTracked
+		if CoupleReady(i)
+			int j = i + 1
+			while j < MaxTracked
+				if CoupleReady(j)
+					CheckCouple(_actors[i], _actors[j])
+				endif
+				j += 1
+			endWhile
+		endif
+		i += 1
+	endWhile
+EndFunction
+
+bool Function CoupleReady(int slot)
+	return _actors[slot] && _bands[slot] >= 2 && _blockSent[slot] == ""
+EndFunction
+
+Function CheckCouple(Actor akFirst, Actor akSecond)
+	string pair = ";" + akFirst.GetFormID() + "-" + akSecond.GetFormID() + ";"
+	if StringUtil.Find(_couplesSent, pair) >= 0 || !AreCouple(akFirst, akSecond)
+		return
+	elseif IsOnDuty(akFirst) || IsOnDuty(akSecond) || PublicHushes(akFirst, akSecond) || PublicHushes(akSecond, akFirst)
+		return
+	endif
+	_couplesSent += pair
+	SendLine(akFirst.GetDisplayName() + " and " + akSecond.GetDisplayName() + " are both aroused and keep glancing at each other.")
+EndFunction
+
+; Married to each other (the vanilla Spouse relationship) or lovers (vanilla Lover rank between them).
+bool Function AreCouple(Actor akFirst, Actor akSecond)
+	return akFirst.GetRelationshipRank(akSecond) >= 4 || SpouseOf(akFirst) == akSecond
+EndFunction
+
+; ---------------------------------------------------------------------------
+; Touch: kisses from Awwww - Interactive Touch move real arousal
+; ---------------------------------------------------------------------------
+
+; The end of an Awwww touch session ("kisses=2;french=1;mood=melting;..."). A warm end raises a close NPC's arousal
+; (TouchArousal), at most once a game hour, so patting cannot max it out; an angry end cools it. The raise goes through
+; ShiftArousal, so the intimacy check and the "in no mood" reasons apply. Strangers and children are left alone.
+; Settings "touch_arousal" 0 turns it off.
+Event OnAwwwEnded(string asEventName, string asSummary, float afNum, Form akSender)
+	if JsonUtil.GetIntValue(SETTINGS_FILE, "touch_arousal", 1) == 0 || !OSLLoaded()
+		return
+	endif
+	Actor npc = AwwwTarget(akSender)
+	if !npc || IsMinor(npc) || GetStanding(npc) == STANDING_STRANGER
+		return
+	endif
+	float amount = TouchArousal(asSummary)
+	float now = Utility.GetCurrentGameTime()
+	if amount < 0.0
+		ShiftArousal(npc, amount)
+	elseif amount > 0.0 && SinceStamp(npc, KEY_KISS_AT, now) >= 1.0 / 24.0 && ShiftArousal(npc, amount)
+		StorageUtil.SetFloatValue(npc, KEY_KISS_AT, now)
+	endif
+EndEvent
+
+; +5 for kisses or pecks, +5 for a French kiss, +5 more when it ended melting or blissful; 0 without a kiss or a warm
+; end. An angry end: -10.
+float Function TouchArousal(string asSummary)
+	string mood = ";" + SummaryField(asSummary, "mood") + ";"
+	if StringUtil.Find(ANGRY_MOODS, mood) >= 0
+		return -2.0 * KissStep
+	elseif StringUtil.Find(WARM_MOODS, mood) < 0
+		return 0.0
+	endif
+	float amount = 0.0
+	if SummaryInt(asSummary, "kisses") + SummaryInt(asSummary, "pecks") > 0
+		amount += KissStep
+	endif
+	if SummaryInt(asSummary, "french") > 0
+		amount += KissStep
+	endif
+	if amount > 0.0 && StringUtil.Find(PEAK_MOODS, mood) >= 0
+		amount += KissStep
+	endif
+	return amount
+EndFunction
+
+; One "key=value" from Awwww's summary ("" when missing).
+string Function SummaryField(string asSummary, string asKey)
+	string text = ";" + asSummary + ";"
+	string token = ";" + asKey + "="
+	int at = StringUtil.Find(text, token)
+	if at < 0
+		return ""
+	endif
+	int start = at + StringUtil.GetLength(token)
+	return StringUtil.Substring(text, start, StringUtil.Find(text, ";", start) - start)
+EndFunction
+
+int Function SummaryInt(string asSummary, string asKey)
+	return SummaryField(asSummary, asKey) as int
+EndFunction
+
+; Who the session was with: the event's sender, else the actor in Awwww's scene alias (quest 0x800, alias 0).
+Actor Function AwwwTarget(Form akSender)
+	Actor player = Game.GetPlayer()
+	Actor sender = akSender as Actor
+	if sender && sender != player
+		return sender
+	endif
+	Quest awww = Game.GetFormFromFile(0x000800, "Awww.esp") as Quest
+	if !awww
+		return None
+	endif
+	ReferenceAlias patee = awww.GetAlias(0) as ReferenceAlias
+	if !patee || patee.GetActorReference() == player
+		return None
+	endif
+	return patee.GetActorReference()
 EndFunction
 
 Event OnUpdate()
@@ -1500,5 +1870,6 @@ Event OnUpdate()
 		endif
 		i += 1
 	endWhile
+	CheckCouples()
 	RegisterForSingleUpdate(CheckInterval)
 EndEvent

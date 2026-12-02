@@ -2,6 +2,19 @@
 
 Every change to Mantella Living World - Arousal. The Nexus page lists only the main changes for each version.
 
+## Unreleased
+
+### New
+- Kisses move real arousal: with Awwww - Interactive Touch, a kissing session that ends in a warm mood raises a close NPC's arousal (more for a French kiss or a melting, blissful end; at most once a game hour), and an angry end cools it. Other mods that read OSL Aroused see the change too.
+- Why she is aroused: when a close NPC's arousal rises, she can tell what set it off: watching a couple, seeing someone (or you) undressed, being in a scene, or her own revealing clothes.
+- Not in the mood: a close NPC in a fight or just out of one, under half health or ill is reluctant. The reason is told instead of her arousal level, and Become Aroused and kisses raise it only half as much until it passes, so she can still be won over. Settings: `mood_blockers` (0 = off), `mood_raise_share` (0.5 = half).
+- Seen you undressed: a stranger in a talk who sees you undressed keeps it in the talk's memory, once.
+- Couples: a married couple or two lovers in the talk who are both aroused keep glancing at each other (not in front of others, unless both are exhibitionists).
+- Each of these has an on/off switch in the settings file.
+
+### Changed
+- NPCs OSL Aroused marks as exhibitionists are no longer hushed by bystanders. Duty and a spouse nearby still keep them reserved.
+
 ## 1.1.2 (2026-11-24)
 
 ### Changed
