@@ -952,6 +952,7 @@ def _masked_lines(sheet: dict, lines: list[str]) -> list[str]:
 # Survival's right-now facts are sent fresh with each reply instead (right_now_fact).
 MODULE_FACT_ROUTES = {
     'fact_saved': 'care', 'fact_fought': 'together', 'fact_customer': 'standing', 'fact_loan': 'debt', 'fact_lender': 'lender',
+    'fact_debts': 'debt', 'fact_contracts': 'orders',
     'fact_affection': 'intimate', 'fact_affection_together': 'intimate',
     'fact_mlwf_together': 'together', 'fact_mlwf_grown': 'together', 'fact_mlwf_waited': 'together',
     'fact_mlwf_back': 'together', 'fact_mlwf_loyalty': 'orders', 'fact_mlwf_orders': 'orders', 'fact_mlwf_party': 'party', 'fact_mlwf_habits': 'habits'}

@@ -30,6 +30,7 @@ SWITCHES = {
     ]),
     'world_settings.json': ('World', [
         ('undress_line', 'Tell NPCs how undressed you are', 'NPCs who can see you are told when you wear little or nothing.', 1, ON_OFF),
+        ('debts_real', 'Typed debts and contracts are real', 'A debt or contract you type with "deal:" or an Absolute Command is offered to you in a box and then counts in the game.', 1, ON_OFF),
     ]),
 }
 

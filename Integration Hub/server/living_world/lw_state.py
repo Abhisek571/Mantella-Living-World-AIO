@@ -412,7 +412,8 @@ def load_today() -> int | None:
 FACT_OWNERS = (('fact_surv_', 'Survival'), ('fact_maras_', 'Relationships'), ('fact_affection', 'OStim Expansion'),
                ('fact_saved', 'World'), ('fact_fought', 'World'), ('fact_customer', 'World'), ('fact_defended', 'World'),
                ('fact_dungeons', 'World'), ('fact_friendly_fire', 'World'), ('fact_healed', 'World'),
-               ('fact_kills', 'World'), ('fact_strongest', 'World'), ('fact_loan', 'World'), ('fact_lender', 'World'), ('fact_mlwf_', 'Followers'),
+               ('fact_kills', 'World'), ('fact_strongest', 'World'), ('fact_loan', 'World'), ('fact_lender', 'World'),
+               ('fact_debts', 'World'), ('fact_contracts', 'World'), ('fact_mlwf_', 'Followers'),
                ('fact_mlwt_', 'Touch'), ('fact_mae_', 'OStim Expansion'))
 
 

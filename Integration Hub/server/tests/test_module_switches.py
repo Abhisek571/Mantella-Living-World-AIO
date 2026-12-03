@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for file_name, source in sources.items():
         if source.is_file():
             text = source.read_text(encoding='utf-8', errors='replace')
+            if file_name == 'world_settings.json':  # its switches are read across World's scripts
+                text += ' '.join(p.read_text(encoding='utf-8', errors='replace') for p in source.parent.glob('*.psc'))
             names = [entry[0] for entry in module_switches.SWITCHES[file_name][1]]
             check(f'{file_name}: the game side reads this file', file_name in text)
             check(f'{file_name}: every switch is read by the game side', all(f'"{n}"' in text for n in names),

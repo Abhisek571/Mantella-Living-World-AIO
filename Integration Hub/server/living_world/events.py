@@ -19,7 +19,9 @@ What the player types:
                                         they were shown, the game's value stays
     deal: Lydia owes me 50 gold for the horse in 7 days
                                         the debt is real, in the debtor's memory ("I owe Lydia ...", "... owes me ..."
-                                        too); looser wording is left to the summary
+                                        too), and in the game once the player says yes to World's box; contracts too
+                                        ("Lydia will follow me for 7 days for 1,000 gold": deals.py). Looser wording is
+                                        left to the summary
     undo                                takes back the newest custom event of this talk
 
 The prefixes stack in any order ("silent: unseen 30: ..."). What unseen:, proof: and deal: change is in effects.py; an
@@ -38,7 +40,7 @@ import threading
 import time
 import uuid
 
-from . import archive, effects, embed, lw_state, memory, timeline, worldlog
+from . import archive, deals, effects, embed, lw_state, memory, timeline, worldlog
 
 logger = logging.getLogger('Mantella')
 
@@ -799,6 +801,26 @@ def _fix_places(store, row: dict, places: list[dict], old: str, new: str | None,
     except Exception as e:
         logger.warning(f"Living World: could not change the memories of a custom event ({e})")
     return notes
+
+
+_answered = {'key': None}  # the journal and the results file as they were when read last (settle_deals)
+
+
+def settle_deals(store) -> None:
+    """Notes what the game made of typed deals (deal_results.json; effects.answer_deal). Read again only when the file or
+    the save changed. Never raises."""
+    try:
+        results = deals.load_results()
+        key = (getattr(store, 'root', None), tuple(sorted(results.items())))
+        if store is None or not results or _answered['key'] == key:
+            return
+        with _lock:
+            rows = load(store)
+            if any([effects.answer_deal(store, row, results) for row in rows]):
+                save(store, rows)
+        _answered['key'] = key
+    except Exception as e:
+        logger.warning(f"Living World: could not read what the game made of a typed deal ({e})")
 
 
 def restore(store, event_id: str) -> str:

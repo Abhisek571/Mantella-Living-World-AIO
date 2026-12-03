@@ -295,9 +295,10 @@ def write_request(kind: str, base: str, name: str, why: str, player: str = '') -
         return row['id']
 
 
-def load_results() -> dict:
-    """{request id: result} from request_results.json (done / refused / not_possible)."""
-    data = lw_state._read(RESULTS)
+def load_results(name: str = RESULTS) -> dict:
+    """{request id: result} from request_results.json (done / refused / not_possible), or from another file of that
+    shape (deals.py)."""
+    data = lw_state._read(name)
     out = {}
     rows = data if isinstance(data, list) else (data.get('results') if isinstance(data, dict) else None)
     if isinstance(rows, list):
