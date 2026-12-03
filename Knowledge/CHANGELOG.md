@@ -2,6 +2,11 @@
 
 Every change to Mantella Living World - Knowledge. The Nexus page lists only the main changes for each version.
 
+## 1.2.1 (2026-12-04)
+
+### Fixed
+- Names of followers and other modded NPCs are no longer taken for a misheard lore name (Auri became Thonar, Kaidan became Gadnor, Vilja became Valga), which made NPCs bring up people nobody had mentioned. Only well-known Skyrim names are guessed now, and only when the spelling is close too. A name the talk already holds (the people in it, the NPC's bio, their replies, who is nearby) is never changed. Misspelled names of lesser-known people are no longer corrected.
+
 ## 1.2.0
 
 ### New
