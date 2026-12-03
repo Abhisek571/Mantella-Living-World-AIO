@@ -121,6 +121,8 @@ Function Sync(Actor akNpc) global
 	changed = Put(path, "fact_customer", -1, 1, Customer(akNpc, player)) || changed
 	changed = Put(path, "fact_loan", DayOf(akNpc, "MLWW_LoanDayInt"), 2, MLWW_Loans.Text(akNpc, player)) || changed
 	changed = Put(path, "fact_lender", -1, 2, MLWW_LoanMod.TermsText(akNpc)) || changed
+	changed = Put(path, "fact_debts", -1, 2, MLWW_DebtText.Debts(akNpc)) || changed
+	changed = Put(path, "fact_contracts", -1, 2, MLWW_DebtText.Contracts(akNpc)) || changed
 	; Merged into the lines above: removed from files written by older versions.
 	changed = Put(path, "fact_healed", -1, 1, "") || changed
 	changed = Put(path, "fact_friendly_fire", -1, 1, "") || changed

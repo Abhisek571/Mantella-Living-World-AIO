@@ -7,6 +7,10 @@ string Function WornStolenFrom(Actor akNpc) global native
 ; Followers set as teammates who are here now (loaded and close to the player, not told to wait), summons not included.
 Actor[] Function Party() global native
 
+; The one person of that name, wherever they are (upper and lower case alike), None for nobody or several. aiLow: the last digits of
+; their reference id, -1 for unknown; then a first name is enough when only one named person alive has it.
+Actor Function FindPerson(string asName, int aiLow) global native
+
 ; Gold in the merchant's vendor chest now; -1 when they have no vendor chest.
 int Function ChestGold(Actor akMerchant) global native
 

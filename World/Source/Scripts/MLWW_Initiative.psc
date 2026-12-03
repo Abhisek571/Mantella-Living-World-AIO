@@ -31,6 +31,7 @@ Function Register()
 	busy = false
 	approached = None  ; a talk from before the load is over, even if its Ended never came
 	seeded = false
+	ForgetLenders()
 	RegisterForModEvent("MantellaConversation_Ended", "OnConversationEnded")
 	RegisterForModEvent("MLWW_MantellaLine", "OnMantellaLine")
 	RegisterForModEvent("MLW_ReportRequest", "OnReportRequest")
@@ -91,6 +92,18 @@ Function Forget(Actor akNpc)
 	StorageUtil.UnsetIntValue(akNpc, KEY_STAGE)
 EndFunction
 
+; Lenders write letters now (MLWW_Ledger): a reason an older version gave them is dropped.
+Function ForgetLenders()
+	int i = StorageUtil.FormListCount(None, KEY_WANTS)
+	While i > 0
+		i -= 1
+		Actor npc = StorageUtil.FormListGet(None, KEY_WANTS, i) as Actor
+		If npc && StringUtil.Find(StorageUtil.GetStringValue(npc, KEY_WHY), "wants back the ") == 0
+			Forget(npc)
+		EndIf
+	EndWhile
+EndFunction
+
 ; The reason is about a quest that stopped running or moved past the stage it was given at (KEY_QUEST / KEY_STAGE).
 bool Function Outdated(Actor akNpc)
 	Quest q = StorageUtil.GetFormValue(akNpc, KEY_QUEST) as Quest
@@ -109,7 +122,6 @@ EndEvent
 
 ; Picks the nearest NPC with a reason and brings them over. Returns the NPC, or None (testing calls this directly).
 Actor Function Scan()
-	MLWW_Loans.CheckDebts(self)  ; overdue lenders get a reason, once a game day
 	int i = StorageUtil.FormListCount(None, KEY_WANTS)
 	If i == 0 || !MLWW_InitiativeOn || MLWW_InitiativeOn.GetValueInt() != 1 || !Calm(PlayerRef)
 		Return None

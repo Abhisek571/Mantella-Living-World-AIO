@@ -186,18 +186,15 @@ string Function GiveGold(Actor akNpc, int aiAmount, int aiLoanDays = 0, bool abA
 	string atRate = ""
 	If loanMod
 		rate = MLWW_LoanMod.Rate(akNpc, aiInterest)
-		If rate > 0
-			atRate = " at " + rate + "% interest"
+		atRate = MLWW_LoanMod.RateText(rate)
+		If rate > 0 && !MLWW_LoanMod.Repeats()  ; with interest days the sum depends on when it is repaid
 			cost = MLWW_LoanMod.ToRepay(aiAmount, rate) + " gold " + cost
 		EndIf
 	EndIf
 	If purse + fetched < aiAmount
 		Return Fail(who + " has only " + purse + " gold", who + " carries only " + purse + " gold, not " + aiAmount)
 	EndIf
-	int theyOwe = 0
-	If MLWW_Loans.Owed(akNpc) < 0
-		theyOwe = -MLWW_Loans.Owed(akNpc)
-	EndIf
+	int theyOwe = MLWW_Loans.TheyOwe(akNpc)
 	If aiLoanDays <= 0 && !Free(akNpc)
 		int credit = Credit(akNpc)
 		If aiAmount > credit + theyOwe
@@ -215,6 +212,7 @@ string Function GiveGold(Actor akNpc, int aiAmount, int aiLoanDays = 0, bool abA
 	If PlayerRef.GetItemCount(Gold()) - had < aiAmount
 		Return Fail("Nothing given: the gold did not arrive", "the " + aiAmount + " gold did not reach " + player)
 	EndIf
+	MLWW_Purse.Take(akNpc, aiAmount)
 	WriteCarry(akNpc)
 	If aiLoanDays > 0
 		MLWW_Loans.Lend(akNpc, aiAmount, aiLoanDays, rate)
@@ -297,6 +295,11 @@ string Function AskGold(Actor akNpc, int aiAmount, bool abAsk = false, int aiLoa
 		If loan != ""
 			UseCredit(akNpc, amount)  ; paying a debt back buys nothing
 			MLWW_Facts.Sync(akNpc)
+		ElseIf abAsk
+			loan = MLWW_Settle.OfferGold(akNpc, amount)
+			If loan != ""
+				UseCredit(akNpc, amount)
+			EndIf
 		EndIf
 	EndIf
 	Return Done("You gave " + who + " " + amount + " gold", player + " handed " + who + " " + amount + " gold" + all + Instead(chose, amount, aiAmount, aiAmount + " gold") + "; it was handed over" + loan)
@@ -309,6 +312,7 @@ bool Function PayGold(Actor akNpc, int aiAmount)
 		Return false
 	EndIf
 	AddCredit(akNpc, aiAmount)
+	MLWW_Purse.Add(akNpc, aiAmount)
 	Return true
 EndFunction
 
@@ -584,6 +588,7 @@ string Function TakeGift(Actor akNpc)
 	Utility.Wait(0.5)  ; the plugin's gift events come just after the menu closes
 	giftOpen = false
 	giftNpc = None
+	MLWW_Purse.Add(akNpc, giftGold)
 	WriteCarry(akNpc)
 	If giftItems == ""
 		Return Done("You gave " + who + " nothing", player + " opened the gift menu but gave " + who + " nothing")
@@ -598,6 +603,9 @@ string Function TakeGift(Actor akNpc)
 	string suits = ""
 	If giftSuits
 		suits = ", a gift that suits " + who + "'s trade"
+	EndIf
+	If giftGold > 0
+		suits += MLWW_Settle.OfferGold(akNpc, giftGold)
 	EndIf
 	Return Done("You gave " + who + ": " + giftItems, player + " gave " + who + " " + giftItems + " as a gift" + suits)
 EndFunction

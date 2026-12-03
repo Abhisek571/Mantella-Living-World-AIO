@@ -1,0 +1,20 @@
+FormKey: 00080A:Mantella Living World - World.esp
+EditorID: MLWW_DebtLetter
+VirtualMachineAdapter:
+  Scripts:
+  - Name: MLWW_DebtLetter
+Name:
+  TargetLanguage: English
+  Value: A Letter About Your Debt
+Model:
+  File: Clutter\Books\Note01.nif
+BookText:
+  TargetLanguage: English
+  Value: "<font face='$HandwrittenFont'>\nTo my debtor,\n\nThe day we agreed on has passed.\n\nThe courier waits for your answer.\n</font>"
+PickUpSound: 0C7A54:Skyrim.esm
+Keywords:
+- 0937A2:Skyrim.esm
+InventoryArt: 097788:Skyrim.esm
+Teaches:
+  MutagenObjectType: BookTeachesNothing
+  RawContent: 4294967295

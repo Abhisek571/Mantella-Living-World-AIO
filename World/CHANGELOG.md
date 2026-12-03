@@ -2,6 +2,27 @@
 
 Every change to Mantella Living World - World. The Nexus page lists only the main changes for each version.
 
+## 1.4.0 (2026-12-03)
+
+### New
+- Debts you type are real. "Lydia owes Bellator 1,000 gold for the horse" in a custom event with deal: or in an Absolute Command asks you once whether it counts, and then the game keeps it. Between you and an NPC it is an ordinary loan (Septims on Credit keeps it when installed); between two NPCs World keeps it. Children never have debts. Needs the Integration Hub update.
+- NPCs pay their debts to each other from gold that is theirs: what you gave, lent or paid them, and from the due day on what they carry. Gold you stored on a follower, or on somebody who once followed you, is never touched.
+- Give gold to somebody who is owed some, and you are asked whether it goes towards that debt, and whether the debtor then owes you.
+- An unpaid debt between NPCs brings a letter, and from 3 days late collectors, every 7 days. They only talk. With Septims on Credit 1.3.1 they come to you when the debtor travels with you, and you can pay, take over the debt, or stay out of it.
+- You can name somebody you never talked with, by full name or first name ("Nazeem", "Maven"). A name several people share, like Whiterun Guard, is not used. Needs this version's MLWW_Listener.dll.
+- Contracts: "Lydia travels with me for 7 days for 1,000 gold, paid at the end" or "I will kill the bear for 500 gold". Paid now or at the end. A follower who leaves early is owed only the days served, or owes you the rest back. For a job you are asked on the last day whether it was done.
+- Both people know their debts and contracts, and what became of them, for 7 days after they end.
+- Septims on Credit's Debt Notebook (1.3.1) also lists who owes you, open contracts and debts between NPCs.
+- New switch debts_real in world_settings.json (missing = on; off: typed debts stay stories).
+
+### Changed
+- Nobody walks up to you for gold any more. A lender whose day has passed sends a letter with the courier: pay, ask for 7 more days, or leave it. Once for each due day, at most three times. The switch loan_collect now means the letters.
+- Gold borrowed in a talk follows the interest days set in Septims on Credit's menu (1.2 or later).
+
+### Fixed
+- A debt with somebody you also had a loan with in Septims on Credit was counted twice.
+- Gold you lend to somebody you owe, or the other way round, is set off against the older debt, which keeps its day.
+
 ## 1.3.0
 
 ### Fixed
