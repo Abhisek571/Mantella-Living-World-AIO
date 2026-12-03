@@ -651,14 +651,22 @@ def talk_place(ctx) -> str:
     return ''
 
 
-def _without_events(text) -> str:
-    """The player's words without the bracketed event lines Mantella puts before them, nested ones too: a one-level
-    strip of "(Characters nearby (from nearest to furthest): Diego, Pedro)" left the bystanders' names to look up as if
-    the player had asked about them."""
-    text = str(text or '')
+_BRACKETED = re.compile(r'\([^()]*\)')
+
+
+def _split_events(text) -> tuple[str, str]:
+    """(the player's words, the bracketed event lines Mantella puts before them), nested ones too: a one-level strip of
+    "(Characters nearby (from nearest to furthest): Diego, Pedro)" left the bystanders' names to look up as if the
+    player had asked about them."""
+    text, events = str(text or ''), []
     for _ in range(3):
-        text = re.sub(r'\([^()]*\)', ' ', text)
-    return ' '.join(text.split())
+        events += _BRACKETED.findall(text)
+        text = _BRACKETED.sub(' ', text)
+    return ' '.join(text.split()), ' '.join(events)
+
+
+def _without_events(text) -> str:
+    return _split_events(text)[0]
 
 
 class _NpcSent:
@@ -738,11 +746,22 @@ def name_index():
     return _name_index['index']
 
 
-def heard_right(text: str) -> tuple[str, str]:
+def talk_names(ctx) -> set[str]:
+    """Names this talk already holds, lower case: the speakers, the player, and every name in the prompt, the NPCs'
+    replies and the game's event lines. The player's own words do not count: a misheard name said twice is still
+    misheard."""
+    names = NF.names_in(' '.join([*exe_speaker_names()[1], str(_conversation().get('player') or '')]))
+    for message in (ctx or {}).get('messages') or []:
+        text = _text_of(message)
+        names |= NF.names_in(_split_events(text)[1] if message.get('role') == 'user' else text)
+    return names
+
+
+def heard_right(text: str, ctx=None) -> tuple[str, str]:
     """(the player's line with near-miss names fixed, the note for the model or ''). A spoken "Marketh" is looked up
     as Markarth, and the model is told what the player most likely said."""
     try:
-        fixed, fixes = NF.fix(text, name_index())
+        fixed, fixes = NF.fix(text, name_index(), talk_names(ctx))
     except Exception as e:  # noqa: BLE001 - a fix-up problem must never cost the lore
         _log.warning(f"Knowledge: name fix-up skipped ({e})")
         return text, ''
@@ -759,7 +778,7 @@ def extra_user_text(ctx) -> str:
     knowledge_mode = mode()
     if not text or knowledge_mode == 'off':
         return ''
-    text, heard_note = heard_right(text)
+    text, heard_note = heard_right(text, ctx)
     # world knowledge the player's line touches comes first; lore gets what is left of the same budget
     budget = lore_budget()
     lines, used = world_reply_lines(text, budget)

@@ -32,6 +32,9 @@ LEFT_ALONE = [
     "I need Some Help with a Big Problem.", "Twema is what I said.", "", "Can you help me, Sir?",
     "What is Ulfric's plan?",
     "Have you ever been to Marcus?",
+    # names of followers and other modded NPCs, which an obscure or only roughly similar lore name must never replace
+    "I love you, Talia.", "How is Talia today?", "Have you seen Auri?", "I travel with Kaidan.", "Ask Vilja about it.",
+    "This is Taliesin.", "Do you like Briana?", "Where is Blair?", "So tell me, is Olivia here?", "I miss Soren.",
 ]
 
 
@@ -54,22 +57,69 @@ class FixTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(NF.fix(line, SMALL), (line, []))
 
-    def test_everyday_name_only_becomes_a_well_known_name(self):
+    def test_only_well_known_names_are_guessed(self):
         index = NF.NameIndex(["markus", "serana"], ["serana"])  # Markus: an obscure lore name; Serana: well known
-        self.assertEqual(NF.fix("Have you ever been to Marcus?", index), ("Have you ever been to Marcus?", []))
+        self.assertEqual(NF.fix("Have you met Markos?", index), ("Have you met Markos?", []))
         self.assertEqual(NF.fix("Have you met Serena?", index)[0], "Have you met Serana?")
-        self.assertEqual(NF.fix("Have you met Markos?", index)[0], "Have you met Markus?")  # not an everyday name
+
+    def test_a_name_of_the_talk_is_never_changed(self):
+        self.assertEqual(NF.fix("Have you met Serena?", SMALL, {"serena"}), ("Have you met Serena?", []))
+        self.assertEqual(NF.fix("Is this Serena's bow?", SMALL, {"serena"}), ("Is this Serena's bow?", []))
+        self.assertEqual(NF.fix("Did Serena see Marketh?", SMALL, {"serena"})[0], "Did Serena see Markarth?")
 
     def test_no_index(self):
         self.assertEqual(NF.fix("And who rules Marketh?", None), ("And who rules Marketh?", []))
 
     def test_a_tie_between_two_unknown_names_fixes_nothing(self):
-        tied = NF.NameIndex(["karl", "kerl"])
-        self.assertIsNone(tied.best("Kirl"))
+        tied = NF.NameIndex(["brankarl", "brankerl"], ["brankarl", "brankerl"])
+        self.assertIsNone(tied.best("Brankirl"))
 
     def test_note(self):
         self.assertEqual(NF.note([]), "")
         self.assertEqual(NF.note([("Marketh", "Markarth")]), '(The player said Markarth (written "Marketh"); the transcript misspelled it. Answer as if you heard it clearly.)')
+
+
+def _talk(*messages):
+    return {"messages": [{"role": role, "content": content} for role, content in messages]}
+
+
+class TalkNamesTests(unittest.TestCase):
+    """Names the conversation already holds: the prompt, the NPCs' replies and the game's event lines."""
+
+    def setUp(self):
+        for target, value in (("_conversation", {"player": "Marketha Vane"}), ("exe_speaker_names", ({}, ["Serena Dusk"]))):
+            patcher = mock.patch.object(H, target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_prompt_replies_and_event_lines_count(self):
+        names = H.talk_names(_talk(("system", "You are Talia, a friend of Kaidan's."), ("assistant", "Ask Vilja."),
+                                   ("user", "(Characters nearby (from nearest to furthest): Auri, Pedro) Hello.")))
+        self.assertLessEqual({"talia", "kaidan", "vilja", "auri", "pedro"}, names)
+
+    def test_speakers_and_player_count_without_messages(self):
+        self.assertLessEqual({"serena", "dusk", "marketha", "vane"}, H.talk_names({}))
+
+    def test_the_players_own_words_do_not_count(self):
+        # said twice, a misheard name is still misheard
+        self.assertNotIn("marketh", H.talk_names(_talk(("user", "Who rules Marketh?"), ("user", "I said Marketh!"))))
+
+    def test_content_parts_and_odd_messages(self):
+        ctx = {"messages": [{"role": "system", "content": [{"type": "text", "text": "You are Talia."}]}, {"role": "assistant"}]}
+        self.assertIn("talia", H.talk_names(ctx))
+
+    def test_the_lookup_gets_the_players_own_spelling(self):
+        ctx = _talk(("system", "You are Serena Dusk."), ("user", "How are you, Serena?"))
+        with mock.patch.object(H, "name_index", return_value=SMALL):
+            self.assertEqual(H.heard_right("How are you, Serena?", ctx), ("How are you, Serena?", ""))
+            self.assertEqual(H.heard_right("Have you seen Marketh?", ctx)[0], "Have you seen Markarth?")
+
+    def test_every_turn_of_a_talk_stays_clean(self):
+        ctx = _talk(("system", "You are Serena Dusk."), ("user", "How are you, Serena?"))
+        with mock.patch.object(H, "name_index", return_value=SMALL), mock.patch.object(H, "speaker_pairs", return_value=[]),                 mock.patch.object(H, "world_speakers", return_value=[]), mock.patch.object(H, "mode", return_value="full"),                 mock.patch.object(H, "world_reply_lines", return_value=([], 0)):
+            for _ in range(3):
+                self.assertEqual(H.extra_user_text(ctx), "")
+                ctx["messages"] += _talk(("assistant", "Well enough."), ("user", "Good to hear, Serena."))["messages"]
 
 
 class HookupTests(unittest.TestCase):
