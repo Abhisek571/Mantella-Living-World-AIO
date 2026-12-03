@@ -491,3 +491,58 @@ string Function TStartTalk() global
 	ModEvent.Send(handle)
 	Return "started"
 EndFunction
+
+; ---------------------------------------------------------------------------
+; Typed debts and contracts: the ledger without its first question (later boxes still come)
+; ---------------------------------------------------------------------------
+
+; asKind owe | follow | task; akWhom None: asWhomName alone. Returns real, not_possible.
+string Function TDeal(string asId, string asKind, Actor akWho, Actor akWhom, string asWhomName, int aiGold, int aiDays, string asWhy, bool abFirst) global
+	Return MLWW_Ledger.Get().Make(asId, asKind, akWho, akWhom, asWhomName, aiGold, aiDays, asWhy, abFirst, false)
+EndFunction
+
+; Reads deals.json now, as during a talk (asks its boxes).
+string Function TDealFile() global
+	MLWW_Ledger.Get().HandleRequests()
+	Return "read"
+EndFunction
+
+; The daily pass now, whatever day it is; abMayAsk: contracts may ask. The due days stay: move them with TDealDue.
+string Function TDealDay(bool abMayAsk) global
+	StorageUtil.UnsetIntValue(None, "MLWW_LedgerDay")
+	MLWW_Ledger.Get().Hourly(abMayAsk)
+	Return TDealRows()
+EndFunction
+
+; Makes every open row due afDays from now (below 0: late already).
+string Function TDealDue(float afDays) global
+	int i = 0
+	While i < MLWW_Debts.Count()
+		MLWW_Debts.SetDay(MLWW_Debts.At(i), "due", Utility.GetCurrentGameTime() + afDays)
+		i += 1
+	EndWhile
+	Return TDealRows()
+EndFunction
+
+string Function TDealRows() global
+	string out = ""
+	int i = 0
+	While i < MLWW_Debts.Count()
+		int row = MLWW_Debts.At(i)
+		out += row + " " + MLWW_Debts.Text(row, "kind") + " [" + MLWW_Debts.Text(row, "state") + "] " + MLWW_DebtText.Row(row) + " | "
+		i += 1
+	EndWhile
+	Return out
+EndFunction
+
+; Takes every row away.
+string Function TDealClear() global
+	While MLWW_Debts.Count() > 0
+		MLWW_Debts.Remove(MLWW_Debts.At(0))
+	EndWhile
+	Return "cleared"
+EndFunction
+
+string Function TPurse(Actor akNpc) global
+	Return "purse=" + MLWW_Purse.Has(akNpc) + " travelled=" + MLWW_Purse.Travelled(akNpc) + " owed=" + MLWW_Loans.Owed(akNpc) + " loanmod=" + MLWW_LoanMod.Version()
+EndFunction

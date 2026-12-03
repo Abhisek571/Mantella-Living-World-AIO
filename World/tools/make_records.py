@@ -14,6 +14,7 @@ QUESTS = [
     ('000806', 'MLWW_QuestInitiative', 'MLWW_Initiative', 'Mantella Living World - World initiative', False),
     ('000807', 'MLWW_QuestPersonal', 'MLWW_Personal', 'Mantella Living World - World personal', False),
     ('000808', 'MLWW_QuestTrade', 'MLWW_Trade', 'Mantella Living World - World trade', False),
+    ('000809', 'MLWW_QuestLedger', 'MLWW_Ledger', 'Mantella Living World - World ledger', False),
 ]
 # Settings (World page of the Integration Hub's MCM): form id, editor id, type, value, the script that uses it
 GLOBALS = [('000810', 'MLWW_BanterOn', 'GlobalShort', 1, 'MLWW_Banter'),
@@ -23,6 +24,7 @@ GLOBALS = [('000810', 'MLWW_BanterOn', 'GlobalShort', 1, 'MLWW_Banter'),
            ('000813', 'MLWW_BattleOn', 'GlobalShort', 1, None),
            ('000814', 'MLWW_BattleBystanders', 'GlobalShort', 0, None),
            ('000815', 'MLWW_BattleHours', 'GlobalShort', 6, None)]
+LETTER = '00080A'  # the courier brings it when the player owes somebody (MLWW_DebtLetter)
 STATE = QUESTS[0][0]
 
 
@@ -49,13 +51,23 @@ def quest_yaml(fid, eid, script, name, needs_state):
             f"Aliases:\n- Name: PlayerAlias\n  Flags: []\n  ForcedReference: 000014:Skyrim.esm\n  VoiceTypes: Null\n")
 
 
+def letter_yaml():
+    text = "<font face='$HandwrittenFont'>\nTo my debtor,\n\nThe day we agreed on has passed.\n\nThe courier waits for your answer.\n</font>"
+    return (f'FormKey: {LETTER}:{E}\nEditorID: MLWW_DebtLetter\nVirtualMachineAdapter:\n  Scripts:\n  - Name: MLWW_DebtLetter\n'
+            f'Name:\n  TargetLanguage: English\n  Value: A Letter About Your Debt\nModel:\n  File: Clutter\\Books\\Note01.nif\n'
+            f'BookText:\n  TargetLanguage: English\n  Value: {json.dumps(text)}\n'
+            f'PickUpSound: 0C7A54:Skyrim.esm\nKeywords:\n- 0937A2:Skyrim.esm\nInventoryArt: 097788:Skyrim.esm\n'
+            f'Teaches:\n  MutagenObjectType: BookTeachesNothing\n  RawContent: 4294967295\n')
+
+
 def write_plugin():
     for fid, eid, script, name, needs_state in QUESTS:
         write(f'esp/Quests/{eid} - {fid}_{E}.yaml', quest_yaml(fid, eid, script, name, needs_state))
     for gfid, gname, typ, val, _ in GLOBALS:
         write(f'esp/Globals/{gname} - {gfid}_{E}.yaml', f'MutagenObjectType: {typ}\nFormKey: {gfid}:{E}\nEditorID: {gname}\nData: {val}\n')
+    write(f'esp/Books/MLWW_DebtLetter - {LETTER}_{E}.yaml', letter_yaml())
     write('esp/RecordData.yaml', f'ModKey: {E}\nGameRelease: SkyrimSE\nModHeader:\n  Flags:\n  - Small\n  Author: itsPigeon2000\n'
-          '  Description: Mantella Living World - World. Fame, crime, war side, quest outcomes, since we last met, hiding, who knows whom, settle crime, banter, NPCs who come to talk, what the player did to each NPC, battle accounts, trading by talk.\n'
+          '  Description: Mantella Living World - World. Fame, crime, war side, quest outcomes, since we last met, hiding, who knows whom, settle crime, banter, NPCs who come to talk, what the player did to each NPC, battle accounts, trading by talk, debts and contracts.\n'
           '  MasterReferences:\n  - Master: Skyrim.esm\n    FileSize: 0\n')
     write('esp/spriggit-meta.json', json.dumps({'PackageName': 'Spriggit.Yaml.Skyrim', 'Version': '0.40.0', 'Release': 'SkyrimSE', 'ModKey': E}, indent=2))
 

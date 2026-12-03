@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 from . import action_filter, asked_before, basic_bio, battle, embed, layout, lw_state, memory, nearby, preview, prompt_rules, server_status, settings, stage_timing, ui_overrides, ui_tab, update_check, world_note
 from . import bio_evolve, bio_optimise, events as custom_events
-from . import annoyances, command
+from . import annoyances, command, deals
 from . import console
 from . import characters
 from . import memory_ui
@@ -737,13 +737,14 @@ def _commands(newest: bool) -> str:
     # one request asks up to four times (the keyword question, the actions, the newest message, the system prompt): the
     # game's files are polled again only when one of them changed, the talk or a setting changed, or POLL_SECONDS passed
     key = (getattr(store, 'root', None), tuple(sorted(str(s.get('base_id') or s.get('name') or '') for s in speakers)),
-           tuple(_file_stamp(os.path.join(lw_state.DATA_DIR, f)) for f in (command.GAME_FILE, release.GAME_FILE, command.GAME_SETTINGS)),
+           tuple(_file_stamp(os.path.join(lw_state.DATA_DIR, f)) for f in (command.GAME_FILE, release.GAME_FILE, command.GAME_SETTINGS, deals.RESULTS)),
            _file_stamp(command.store_path(store)), values.get('command_hours'), player)
     if _polled.get('key') != key or now - _polled.get('at', -POLL_SECONDS) >= POLL_SECONDS:
         _polled.update(key=key, at=now)
         command.write_game_settings(values)
         command.poll(store, _last_store['people'], values, ask, _ref, lw_state.load_today(), player, speakers)
         release.poll_game(store, player, lw_state.load_today(), speakers, ask, in_talk=speakers)  # the in-game hotkey menu
+        events.settle_deals(store)  # what the player answered to World's box about a typed deal
     if newest:  # a release acts at once: one line for each NPC here just released
         return '\n'.join(t for t in (release.newest_text(speakers), command.newest_text(store, speakers, player or 'the player', _ref)) if t)
     return command.system_text(store, speakers, player or 'the player', _ref)

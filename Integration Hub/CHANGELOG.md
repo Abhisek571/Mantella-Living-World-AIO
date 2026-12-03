@@ -2,6 +2,14 @@
 
 Every change to Mantella Living World - Integration Hub. The Nexus page lists only the main changes for each version.
 
+## 1.4.0 (2026-12-03)
+
+### New
+- Debts and contracts you type become real with the World module: "<who> owes <whom> <n> gold [for what] [in N days]", "<who> follows <whom> for N days for <n> gold" and "<who> will <task> for <n> gold", in a custom event with deal: or as a sentence of an Absolute Command. Add "paid now" or "paid at the end". The game asks you once. Say no, and it stays a story as before. Taking the event back ends the debt.
+- "for what" can be left out, no number of days means 7, and "you" is the NPC when only one is in the talk.
+- NPCs know their debts and contracts with each other (Money and bounties on the Annoyances page turns that off).
+- New World switch: typed debts and contracts are real (on by default).
+
 ## 1.3.0
 
 ### New

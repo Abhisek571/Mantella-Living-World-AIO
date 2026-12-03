@@ -1,87 +1,157 @@
 Scriptname MLWW_Loans Hidden
-{Mantella Living World - World: loans and debts made by talk (the Trade action's give_gold / ask_gold with loan_days).
-On the NPC (StorageUtil, so it belongs to the save): MLWW_LoanOwed, gold the player owes them (below 0: gold they owe
-the player), MLWW_LoanDay (the day lent), MLWW_LoanDue (the day it is due) and MLWW_LoanAsks (times an overdue lender
-came to ask). Lenders the player owes are listed on None under MLWW_Lenders. Repayment is an ordinary give_gold or
-ask_gold that clears the debt first. An overdue lender becomes a reason for World's initiative (they walk up when both
-are in the same place), once a game day and at most MAX_ASKS times; Initiative's own pacing applies.}
+{Mantella Living World - World: what the player and one NPC owe each other: loans made by talk (the Trade action's give_gold /
+ask_gold with loan_days), typed debts and contract pay (MLWW_Ledger).
+On the NPC (StorageUtil, so it belongs to the save): MLWW_LoanOwed, gold the player owes them (below 0: gold they owe the
+player), MLWW_LoanDay (the day lent), MLWW_LoanDue (the day it is due), MLWW_LoanAsks (letters sent for it) and
+MLWW_LoanLetterDue (the due day the last letter was for) and MLWW_LoanWhy (what a typed debt is for). Listed on None:
+MLWW_Lenders (the player owes them) and MLWW_Borrowers (they owe the player). What the player borrows with the loan mod
+installed is kept there (MLWW_LoanMod); both can be open at once, then what is owed is the sum. Repayment is an ordinary
+give_gold or ask_gold that clears the debt first. An overdue lender writes a letter (MLWW_Ledger).}
 
-int Function MAX_ASKS() global
-	Return 3
+int Function MOST() global
+	Return 1000000000
 EndFunction
 
-; Gold the player owes akNpc (below 0: akNpc owes the player). A loan kept by the loan mod (MLWW_LoanMod) comes first.
-int Function Owed(Actor akNpc) global
-	int owed = MLWW_LoanMod.Owed(akNpc)
-	If owed > 0
-		Return owed
-	EndIf
+; Gold kept here: above 0 the player owes akNpc, below 0 akNpc owes the player.
+int Function Own(Actor akNpc) global
 	Return StorageUtil.GetIntValue(akNpc, "MLWW_LoanOwed")
 EndFunction
 
-; A new loan: aiPlayerOwes gold the player now owes akNpc (below 0: lent to them), due in aiDays. Adds to an open loan
-; the same way round; the due day is the later one. The loan mod, when installed, keeps what the player borrows, with
-; aiRate percent interest.
-Function Lend(Actor akNpc, int aiPlayerOwes, int aiDays, int aiRate = 0) global
-	float now = Utility.GetCurrentGameTime()
-	int owed = Owed(akNpc)
-	If aiPlayerOwes > 0 && owed == 0 && MLWW_LoanMod.On() && MLWW_LoanMod.Make(akNpc, aiPlayerOwes, aiRate, aiDays)
+; Gold the player owes akNpc (below 0: akNpc owes the player).
+int Function Owed(Actor akNpc) global
+	int own = Own(akNpc)
+	int inLoanMod = MLWW_LoanMod.Owed(akNpc)
+	If inLoanMod > 0 && own > 0
+		Return Sum(inLoanMod, own)
+	ElseIf inLoanMod > 0
+		Return inLoanMod
+	EndIf
+	Return own
+EndFunction
+
+; Gold akNpc owes the player, also while the player owes them a loan of the loan mod.
+int Function TheyOwe(Actor akNpc) global
+	int own = Own(akNpc)
+	If own < 0
+		Return -own
+	EndIf
+	Return 0
+EndFunction
+
+; Added up without running over what the game can hold.
+int Function Sum(int aiOne, int aiOther) global
+	float total = (aiOne as float) + aiOther
+	If total > MOST()
+		Return MOST()
+	ElseIf total < -MOST()
+		Return -MOST()
+	EndIf
+	Return aiOne + aiOther
+EndFunction
+
+int Function Smaller(int aiOne, int aiOther) global
+	If aiOne < aiOther
+		Return aiOne
+	EndIf
+	Return aiOther
+EndFunction
+
+; A new debt: aiPlayerOwes gold the player now owes akNpc (below 0: akNpc owes the player), due in aiDays. First it is set off
+; against what is owed the other way round; the rest adds to an open debt, the due day is the later one. The loan mod, when
+; installed, keeps what the player borrows, with aiRate percent interest. asWhy: what it is for. No gold moves here.
+Function Lend(Actor akNpc, int aiPlayerOwes, int aiDays, int aiRate = 0, string asWhy = "") global
+	int rest = aiPlayerOwes
+	If rest < 0
+		int inLoanMod = MLWW_LoanMod.Owed(akNpc)
+		If inLoanMod > 0
+			int settled = Smaller(-rest, inLoanMod)
+			MLWW_LoanMod.Pay(akNpc, settled)
+			rest += settled
+		EndIf
+		If rest < 0 && Own(akNpc) > 0
+			int offset = Smaller(-rest, Own(akNpc))
+			SetOwed(akNpc, Own(akNpc) - offset)
+			rest += offset
+		EndIf
+	ElseIf TheyOwe(akNpc) > 0
+		int set = Smaller(rest, TheyOwe(akNpc))
+		SetOwed(akNpc, Own(akNpc) + set)
+		rest -= set
+	EndIf
+	If rest == 0 || (rest > 0 && MLWW_LoanMod.On() && MLWW_LoanMod.Owed(akNpc) <= 0 && MLWW_LoanMod.Make(akNpc, rest, aiRate, aiDays))
 		Return
 	EndIf
-	If owed == 0 || (owed > 0) != (aiPlayerOwes > 0)
+	float now = Utility.GetCurrentGameTime()
+	int own = Own(akNpc)
+	If own == 0
 		StorageUtil.SetFloatValue(akNpc, "MLWW_LoanDay", now)
 		StorageUtil.SetIntValue(akNpc, "MLWW_LoanDayInt", now as int)  ; the fact's day (MLWW_Facts dates by whole days)
 		StorageUtil.SetFloatValue(akNpc, "MLWW_LoanDue", now + aiDays)
 		StorageUtil.SetIntValue(akNpc, "MLWW_LoanAsks", 0)
+		StorageUtil.UnsetStringValue(akNpc, "MLWW_LoanWhy")
 	ElseIf now + aiDays > StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDue")
 		StorageUtil.SetFloatValue(akNpc, "MLWW_LoanDue", now + aiDays)
 	EndIf
-	SetOwed(akNpc, owed + aiPlayerOwes)
+	If asWhy != ""
+		StorageUtil.SetStringValue(akNpc, "MLWW_LoanWhy", asWhy)
+	EndIf
+	SetOwed(akNpc, Sum(own, rest))
 EndFunction
 
 ; Gold that moved between the player and akNpc outside a loan: aiToNpc above 0 the player paid them, below 0 they paid
-; the player. It pays off a debt the right way round first. Returns the clause for the result line, "" when no debt.
+; the player. It pays off a debt the right way round first (the loan mod's before ours). Returns the clause for the result
+; line, "" when no debt.
 string Function Repay(Actor akNpc, int aiToNpc) global
 	int owed = Owed(akNpc)
-	If owed == 0 || (owed > 0) != (aiToNpc > 0)
-		Return ""
-	EndIf
-	int paid = aiToNpc
-	If Math.Abs(paid) > Math.Abs(owed)
-		paid = owed
-	EndIf
-	If MLWW_LoanMod.Owed(akNpc) > 0
-		MLWW_LoanMod.Pay(akNpc, paid)
-	Else
-		SetOwed(akNpc, owed - paid)
-	EndIf
-	int left = Math.Abs(owed - paid) as int
+	int given = aiToNpc
 	string who = "the player's"
-	If owed < 0
+	If aiToNpc < 0
+		owed = TheyOwe(akNpc)
+		given = -aiToNpc
 		who = akNpc.GetDisplayName() + "'s"
 	EndIf
-	If left == 0
+	If owed <= 0 || given <= 0
+		Return ""
+	EndIf
+	int paid = Smaller(given, owed)
+	If aiToNpc < 0
+		SetOwed(akNpc, Own(akNpc) + paid)
+	Else
+		int rest = paid
+		int inLoanMod = MLWW_LoanMod.Owed(akNpc)
+		If inLoanMod > 0
+			int first = Smaller(rest, inLoanMod)
+			MLWW_LoanMod.Pay(akNpc, first)
+			rest -= first
+		EndIf
+		If rest > 0
+			SetOwed(akNpc, Own(akNpc) - rest)
+		EndIf
+	EndIf
+	If paid == owed
 		Return "; that repays " + who + " loan in full"
 	EndIf
-	Return "; that repays " + (Math.Abs(paid) as int) + " gold of " + who + " loan, " + left + " gold still unpaid"
+	Return "; that repays " + paid + " gold of " + who + " loan, " + (owed - paid) + " gold still unpaid"
 EndFunction
 
 ; aiDays more to repay what the player owes; the loan mod adds its interest for it. False when nothing is owed.
 bool Function MoreTime(Actor akNpc, int aiDays, int aiRate = 0, int aiTotal = 0) global
+	bool given = false
 	If MLWW_LoanMod.Owed(akNpc) > 0
-		Return MLWW_LoanMod.MoreTime(akNpc, aiDays, aiRate, aiTotal)
-	ElseIf Owed(akNpc) <= 0
-		Return false
+		given = MLWW_LoanMod.MoreTime(akNpc, aiDays, aiRate, aiTotal)
+	EndIf
+	If Own(akNpc) <= 0
+		Return given
 	EndIf
 	float from = Utility.GetCurrentGameTime()
 	If StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDue") > from
 		from = StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDue")
 	EndIf
 	StorageUtil.SetFloatValue(akNpc, "MLWW_LoanDue", from + aiDays)
-	StorageUtil.SetIntValue(akNpc, "MLWW_LoanAsks", 0)
 	Return true
 EndFunction
 
+; Below 0: they owe the player. The lists, the ledger's clock and the notebook follow.
 Function SetOwed(Actor akNpc, int aiOwed) global
 	If aiOwed == 0
 		StorageUtil.UnsetIntValue(akNpc, "MLWW_LoanOwed")
@@ -89,61 +159,54 @@ Function SetOwed(Actor akNpc, int aiOwed) global
 		StorageUtil.UnsetIntValue(akNpc, "MLWW_LoanDayInt")
 		StorageUtil.UnsetFloatValue(akNpc, "MLWW_LoanDue")
 		StorageUtil.UnsetIntValue(akNpc, "MLWW_LoanAsks")
+		StorageUtil.UnsetFloatValue(akNpc, "MLWW_LoanLetterDue")
+		StorageUtil.UnsetStringValue(akNpc, "MLWW_LoanWhy")
 	Else
 		StorageUtil.SetIntValue(akNpc, "MLWW_LoanOwed", aiOwed)
 	EndIf
-	If aiOwed > 0
-		StorageUtil.FormListAdd(None, "MLWW_Lenders", akNpc, false)
+	Listed("MLWW_Lenders", akNpc, aiOwed > 0)
+	Listed("MLWW_Borrowers", akNpc, aiOwed < 0)
+	MLWW_DebtText.WriteNotebook()
+	MLWW_Ledger.WakeUp()
+EndFunction
+
+Function Listed(string asList, Actor akNpc, bool abOn) global
+	If abOn
+		StorageUtil.FormListAdd(None, asList, akNpc, false)
 	Else
-		StorageUtil.FormListRemove(None, "MLWW_Lenders", akNpc, true)
+		StorageUtil.FormListRemove(None, asList, akNpc, true)
 	EndIf
 EndFunction
 
+; The debt kept here has passed its day (the loan mod looks after its own).
 bool Function Overdue(Actor akNpc) global
-	Return Owed(akNpc) != 0 && Utility.GetCurrentGameTime() > StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDue")
+	Return Own(akNpc) != 0 && Utility.GetCurrentGameTime() > StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDue")
 EndFunction
 
-; The open loan as one exact line ("" when none): who lent what, when it is due and whether that day has passed.
+; The open debts as one exact line ("" when none): who has a debt with whom, how much, when it is due and whether that day has passed.
 string Function Text(Actor akNpc, string asPlayer) global
-	If MLWW_LoanMod.Owed(akNpc) > 0
+	string line = OwnText(akNpc, asPlayer)
+	If MLWW_LoanMod.Owed(akNpc) <= 0
+		Return line
+	ElseIf line == ""
 		Return MLWW_LoanMod.Text(akNpc, asPlayer)
 	EndIf
-	int owed = Owed(akNpc)
+	Return line + "; also " + MLWW_LoanMod.Text(akNpc, asPlayer)
+EndFunction
+
+string Function OwnText(Actor akNpc, string asPlayer) global
+	int owed = Own(akNpc)
 	If owed == 0
 		Return ""
 	EndIf
-	int days = (StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDue") - StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDay")) as int
-	string line = asPlayer + " borrowed gold from them, " + owed + " gold unpaid"
+	int days = Math.Floor(StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDue") - StorageUtil.GetFloatValue(akNpc, "MLWW_LoanDay") + 0.5)
+	string line = asPlayer + " has a debt to them" + MLWW_DebtText.For(akNpc) + ", " + owed + " gold unpaid"
 	If owed < 0
-		line = "They borrowed gold from " + asPlayer + ", " + (-owed) + " gold unpaid"
+		line = "They have a debt to " + asPlayer + MLWW_DebtText.For(akNpc) + ", " + (-owed) + " gold unpaid"
 	EndIf
-	line += ", to be repaid within " + days + " days of the loan"
+	line += ", to be repaid within " + days + " days"
 	If Overdue(akNpc)
 		line += "; the repayment day has passed"
 	EndIf
 	Return line
-EndFunction
-
-; Overdue lenders get a reason to walk up (World's initiative), once a game day and at most MAX_ASKS times each.
-; Switch loan_collect (world_settings.json, missing = on): off stops only the walk-up; the debt stays a fact.
-Function CheckDebts(MLWW_Initiative akInitiative) global
-	If !MLWW_Util.SettingOn("loan_collect")
-		Return
-	EndIf
-	int today = Utility.GetCurrentGameTime() as int
-	If StorageUtil.GetIntValue(None, "MLWW_LoanCheckDay", -1) == today
-		Return
-	EndIf
-	StorageUtil.SetIntValue(None, "MLWW_LoanCheckDay", today)
-	string player = MLWW_Util.PlayerName()
-	int i = StorageUtil.FormListCount(None, "MLWW_Lenders")
-	While i > 0
-		i -= 1
-		Actor lender = StorageUtil.FormListGet(None, "MLWW_Lenders", i) as Actor
-		int asks = StorageUtil.GetIntValue(lender, "MLWW_LoanAsks")
-		If lender && !lender.IsDead() && Owed(lender) > 0 && Overdue(lender) && asks < MAX_ASKS()
-			StorageUtil.SetIntValue(lender, "MLWW_LoanAsks", asks + 1)
-			akInitiative.WantToTell(lender, "wants back the " + Owed(lender) + " gold " + player + " borrowed; the repayment day has passed")
-		EndIf
-	EndWhile
 EndFunction

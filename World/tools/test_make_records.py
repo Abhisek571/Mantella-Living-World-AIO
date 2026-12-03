@@ -32,6 +32,12 @@ def test_only_banter_uses_the_hit_alias():
         assert f'- Name: {alias}\n' in M.quest_yaml(*quest)
 
 
+def test_the_letter_has_its_script_and_a_free_form_id():
+    yaml = M.letter_yaml()
+    assert '- Name: MLWW_DebtLetter\n' in yaml and yaml.startswith(f'FormKey: {M.LETTER}:{M.E}\n')
+    assert M.LETTER not in {q[0] for q in M.QUESTS} | {g[0] for g in M.GLOBALS}
+
+
 def test_crime_actions_never_repeat_trade_does():
     files = {k: json.loads(M.action_json(a)) for k, a in ACTIONS.items()}
     assert files['mantella_mlww_trade']['allow_repeat'] is True

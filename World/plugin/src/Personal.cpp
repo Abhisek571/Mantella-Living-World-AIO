@@ -986,6 +986,53 @@ namespace MLWW::Personal
 			return nullptr;
 		}
 
+		// The last digits of a reference id, as Mantella keeps them: 6, or 3 for someone from a light plugin.
+		bool EndsWith(RE::FormID a_id, std::int32_t a_low)
+		{
+			const auto low = static_cast<RE::FormID>(a_low);
+			return (a_id & 0x00FFFFFF) == low || ((a_id >> 24) == 0xFE && (a_id & 0x00000FFF) == low);
+		}
+
+		bool SameText(std::string_view a_one, std::string_view a_other)
+		{
+			return a_one.size() == a_other.size() && std::ranges::equal(a_one, a_other, [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+		}
+
+		// The one person of that name, wherever they are; null for nobody or several. With a_low the reference id decides,
+		// without it only unique people alive count, by their full name or, when nobody has it, by a first name.
+		RE::Actor* FindPerson(RE::StaticFunctionTag*, RE::BSFixedString a_name, std::int32_t a_low)
+		{
+			const std::string_view wanted{ a_name.c_str() ? a_name.c_str() : "" };
+			if (wanted.empty()) {
+				return nullptr;
+			}
+			std::vector<RE::Actor*> full;
+			std::vector<RE::Actor*> first;
+			{
+				const auto& [forms, lock] = RE::TESForm::GetAllForms();
+				const RE::BSReadLockGuard locker{ lock };
+				if (!forms) {
+					return nullptr;
+				}
+				for (auto& [id, form] : *forms) {
+					auto* npc = form && form->GetFormType() == RE::FormType::ActorCharacter ? static_cast<RE::Actor*>(form) : nullptr;
+					auto* base = npc ? npc->GetActorBase() : nullptr;
+					if (!base || npc->IsDeleted() || npc->IsPlayerRef() || (a_low >= 0 ? !EndsWith(id, a_low) : !base->IsUnique() || npc->IsDisabled() || npc->IsDead())) {
+						continue;
+					}
+					const char*            text = npc->GetDisplayFullName();
+					const std::string_view name{ text ? text : "" };
+					if (SameText(name, wanted)) {
+						full.push_back(npc);
+					} else if (a_low < 0 && name.size() > wanted.size() && name[wanted.size()] == ' ' && SameText(name.substr(0, wanted.size()), wanted)) {
+						first.push_back(npc);
+					}
+				}
+			}
+			const auto& found = full.empty() ? first : full;
+			return found.size() == 1 ? found.front() : nullptr;
+		}
+
 		RE::BSFixedString WornStolenFrom(RE::StaticFunctionTag*, RE::Actor* a_npc)
 		{
 			auto* player = Player();
@@ -1148,6 +1195,7 @@ namespace MLWW::Personal
 		a_vm->RegisterFunction("WornStolenFrom", "MLWW_Native", WornStolenFrom);
 		a_vm->RegisterFunction("Party", "MLWW_Native", Party);
 		a_vm->RegisterFunction("ChestGold", "MLWW_Native", ChestGoldOf);
+		a_vm->RegisterFunction("FindPerson", "MLWW_Native", FindPerson);
 		a_vm->RegisterFunction("MerchantChest", "MLWW_Native", MerchantChestOf);
 		a_vm->RegisterFunction("ReadQuests", "MLWW_Native", ReadQuests);
 		a_vm->RegisterFunction("ReadChangedQuests", "MLWW_Native", ReadChangedQuests);

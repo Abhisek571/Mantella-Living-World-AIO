@@ -376,36 +376,12 @@ check('lending to the NPC is recorded after the payment, and buys nothing', ask.
 check('gold the other way pays a loan off first', 'MLWW_Loans.Repay(akNpc, amount)' in ask and 'MLWW_Loans.Repay(akNpc, -aiAmount)' in give)
 check('the loan is a fact for named NPCs', 'Put(path, "fact_loan", DayOf(akNpc, "MLWW_LoanDayInt"), 2, MLWW_Loans.Text(akNpc, player))' in source('MLWW_Facts.psc'))
 check('generic NPCs hear the loan in the personal line', 'MLWW_Loans.Text(akNpc, player)' in func(PERSONAL, 'Line') and '!base.IsUnique()' in func(PERSONAL, 'Line'))
-check('overdue lenders are checked from the initiative scan', 'MLWW_Loans.CheckDebts(self)' in func(source('MLWW_Initiative.psc'), 'Scan'))
-debts = func(LOANS, 'CheckDebts')
-check('an overdue lender asks once a game day, at most MAX_ASKS times', '"MLWW_LoanCheckDay", -1) == today' in debts and 'asks < MAX_ASKS()' in debts
-      and 'Owed(lender) > 0 && Overdue(lender)' in debts)
+check('nobody walks up for money: no reason to come over is made from a debt, old ones are dropped',
+      'WantToTell' not in LOANS and 'ForgetLenders()' in func(source('MLWW_Initiative.psc'), 'Register'))
 banned = re.compile(r'\b(owes?|should|must|soon|recently|ago|today|grateful|angry|trusts?)\b', re.I)
-texts = re.findall(r'"([^"]*)"', func(LOANS, 'Text'))
+texts = re.findall(r'"([^"]*)"', func(LOANS, 'Text') + func(LOANS, 'OwnText'))
 check('the loan fact text holds no relative date or feeling', not [t for t in texts if banned.search(t)], texts)
-
-
-def lend(owed, add):
-    """Port of MLWW_Loans.Lend's sum (the player's debt, below 0 the NPC's)."""
-    return owed + add
-
-
-def repay(owed, to_npc):
-    """Port of MLWW_Loans.Repay: (new owed, clause kind)."""
-    if owed == 0 or (owed > 0) != (to_npc > 0):
-        return owed, None
-    paid = owed if abs(to_npc) > abs(owed) else to_npc
-    left = abs(owed - paid)
-    return owed - paid, 'full' if left == 0 else f'part {abs(paid)} left {left}'
-
-
-for name, owed, to_npc, want in [
-    ('no debt: nothing', 0, 50, (0, None)), ('player pays part of their debt', 200, 50, (150, 'part 50 left 150')),
-    ('player pays it all', 200, 200, (0, 'full')), ('player overpays: the rest is a plain hand-over', 200, 300, (0, 'full')),
-    ('NPC pays back what they borrowed', -100, -100, (0, 'full')), ('NPC gives gold while the player owes: no repayment', 200, -50, (200, None)),
-]:
-    check(f'loan repay: {name}', repay(owed, to_npc) == want, repay(owed, to_npc))
-check('loan lend adds up the same way round', lend(100, 50) == 150 and lend(-100, -50) == -150)
+# the sums themselves: check_debts.py runs the scripts
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Player switches in world_settings.json (missing key = on): loan_collect, onlooker_remarks
@@ -416,9 +392,9 @@ check('SettingOn reads world_settings.json, a missing key is on',
       'JsonUtil.GetIntValue("MantellaLivingWorld/world_settings.json", asKey, 1) != 0' in setting_fn)
 check('no bribe_markup switch is read any more', 'bribe_markup' not in CRIME)
 check('bribes are still remembered', 'RememberDeal(akSpeaker, "bribe", cost)' in settle)
-debts_fn = func(LOANS, 'CheckDebts')
-check('loan_collect off: no walk-up, checked before anything else',
-      0 <= debts_fn.find('If !MLWW_Util.SettingOn("loan_collect")') < debts_fn.find('WantToTell'))
+letters_fn = func(source('MLWW_Ledger.psc'), 'SendLetters')
+check('loan_collect off: no letters, checked before anything else',
+      0 <= letters_fn.find('If !MLWW_Util.SettingOn("loan_collect")') < letters_fn.find('addItemToContainer'))
 check('loan_collect leaves the loan fact alone', 'SettingOn' not in func(LOANS, 'Text'))
 power_read = func(PERSONAL, 'Line')
 check('onlooker_remarks gates the powers-seen line', 'now - sawPower <= POWER_DAYS && MLWW_Util.SettingOn("onlooker_remarks")' in power_read)

@@ -687,7 +687,7 @@ string Function Line(Actor akNpc)
 	float now = Utility.GetCurrentGameTime()
 	string player = MLWW_Util.PlayerName()
 	string name = akNpc.GetDisplayName()
-	string[] items = new string[17]
+	string[] items = new string[18]
 	int n = 0
 	; Annoyances, "Grudges" off: the hostile acts (caught stealing, a stolen item worn, waking them, a hit) are not held
 	; against the player; gifts and trade stay.
@@ -759,11 +759,18 @@ string Function Line(Actor akNpc)
 		n += 1
 	EndIf
 
-	; A named NPC has the loan as a fact in their file (MLWW_Facts); anyone else hears it here.
+	; A named NPC has debts and contracts as facts in their file (MLWW_Facts); anyone else hears them here.
 	ActorBase base = akNpc.GetActorBase()
 	If base && !base.IsUnique() && MLWW_Loans.Owed(akNpc) != 0 && MLWW_Util.HubSwitchOn("debt_lines")  ; Money and bounties
-		items[n] = MLWW_Util.Replace(MLWW_Util.Replace(MLWW_Loans.Text(akNpc, player), "from them", "from " + name), "They borrowed", name + " borrowed")
+		items[n] = MLWW_Util.Replace(MLWW_Util.Replace(MLWW_Util.Replace(MLWW_Loans.Text(akNpc, player), "from them", "from " + name), "to them", "to " + name), "They have", name + " has")
 		n += 1
+	EndIf
+	If base && !base.IsUnique() && MLWW_Util.HubSwitchOn("debt_lines")
+		string ledger = MLWW_DebtText.Lines(akNpc)
+		If ledger != ""
+			items[n] = ledger
+			n += 1
+		EndIf
 	EndIf
 
 	string deal = Deal(akNpc, now, name, player)

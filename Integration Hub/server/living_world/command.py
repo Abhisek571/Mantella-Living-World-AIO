@@ -28,6 +28,9 @@ or ask them to notice. One forgotten thing is clean: they simply do not remember
 Releasing with a choice (remembers, forgets the period, keeps believing) is release.py; a command that wears off or is
 removed here gives back what it hid and puts the Now paragraph back as it was before it.
 
+A sentence that is a debt ("X owes Y n gold") or a contract ("X will follow me for 7 days for 1,000 gold") is also
+handed to the World module, which asks once and makes it real (deals.py). Releasing the command keeps it.
+
 Files: the game writes commands.json next to the other channel files (keys, texts, NPC ref ids, game time, player
 name; MLW_Command.psc); the commands in force live per save character in
 <conversations folder>/<world id>/living_world/commands/commands.json."""
@@ -38,7 +41,7 @@ import os
 import re
 import threading
 
-from . import action_filter, bio_evolve, characters, contracts, events, facts_history, lw_state, memory
+from . import action_filter, bio_evolve, characters, contracts, deals, events, facts_history, lw_state, memory
 from .memory_ui import mantella_ref
 
 logger = logging.getLogger('Mantella')
@@ -396,6 +399,7 @@ def poll(mem_store, people, values: dict, ask, ref_fn, today: int | None, player
     for record in added:
         logger.log(23, f"Living World: absolute command for {', '.join(n['name'] for n in record['npcs'])}: {record['text']}")
         _began(mem_store, record, player or 'the player', today)
+        deals.from_command(mem_store, record, player, speakers)  # "X owes Y n gold" and contracts become real in the game
     for record in stuck:
         logger.log(23, f"Living World: reading an absolute command again, its check never finished ({record['text'][:60]})")
     for record in added + stuck:

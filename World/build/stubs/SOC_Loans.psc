@@ -31,3 +31,20 @@ EndFunction
 string Function TermsText(Actor akNpc) global
 	Return ""
 EndFunction
+int Function InterestDays() global
+	Return 0
+EndFunction
+string Function RateText(int aiRate, int aiEvery) global
+	Return ""
+EndFunction
+bool Function Lend(Actor akNpc, int aiAmount, int aiRate, int aiDays, int aiEvery, bool abGiveGold = true) global
+	Return false
+EndFunction
+Function GiveNotebook(bool abAgain) global
+EndFunction
+int Function Version() global
+	Return 0
+EndFunction
+bool Function VisitFor(Actor akDebtor, string asCreditor, int aiOwed) global
+	Return false
+EndFunction

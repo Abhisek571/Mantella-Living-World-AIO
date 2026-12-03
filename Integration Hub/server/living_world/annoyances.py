@@ -47,7 +47,7 @@ GROUPS = [
      'Off stops NPCs thinking less of you: lower regard, lost affection, a jealous partner, a resentful ex, a follower '
      'walking out or refusing to join.'),
     ('money', 'Money and bounties', True,
-     "Off stops lenders coming to collect or bringing up the debt in every talk, and guards adding a bounty on a "
+     "Off stops letters from lenders about an overdue debt, debts coming up in every talk, and guards adding a bounty on a "
      "witness's word."),
     ('reminders', 'Reminders and repeated remarks', True,
      'Off stops remarks on your clothes, the hour, powers used in town, your nights at the inn, goods you carry, your '

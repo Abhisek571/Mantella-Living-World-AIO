@@ -13,9 +13,11 @@ silent: and react: in any order):
                                  talk, or one of them being alive or dead) is kept as something they were shown; the
                                  game's value stays on the sheet. Proof of a debt ("<who> owes <whom> ...") also gives
                                  each listener that debt.
-    deal:                        "<who> owes <whom> <n> gold for <what> [in N days]" ("I owe ...", "... owes me ..." too)
-                                 is a debt in the debtor's memory (the creditor's when the debtor is the player), as one
-                                 the summary found would be. Looser wording is left to the summary's own debt finding.
+    deal:                        "<who> owes <whom> <n> gold [for <what>] [in N days]" ("I owe ...", "... owes me ..."
+                                 too) is a debt in the debtor's memory (the creditor's when the debtor is the player), as
+                                 one the summary found would be. With the World module the game then asks whether to make
+                                 it real; contracts too (deals.py). Looser wording is left to the summary's own debt
+                                 finding.
 
 The player's word is law: nothing is checked but child safety (no intimate, marriage or romance fact about a child is
 stored). What each effect did is kept on the event's journal row (effect_state, also what was placed before a failure),
@@ -26,7 +28,8 @@ import logging
 import os
 import re
 
-from . import lw_state, memory, worldlog
+from . import deals, lw_state, memory, worldlog
+from .deals import parse_deal
 
 logger = logging.getLogger('Mantella')
 
@@ -54,9 +57,6 @@ NOTES = {'unseen': "(Nobody else around noticed it: only the people in this conv
          'proof': "(Everyone here was shown clear proof of it and knows it is true.)",
          'deal': "(Both sides agreed to it: the debt stands until it is paid.)"}
 SHOWN_NOTE = "(Everyone here was shown proof of it.)"
-SELF_WORDS = {'i', 'me', 'myself'}
-DEAL = re.compile(r"^(?P<who>.+?)\s+owes?\s+(?P<whom>.+?)\s+(?P<amount>\d[\d,]*)\s*(?:gold|septims?|coins?)\s+for\s+"
-                  r"(?P<what>.+?)(?:,?\s+(?:in|within)\s+(?P<days>\d{1,3})\s+days?)?\s*[.!]?$", re.I)
 PREFIX_ORDER = ('unseen', 'proof', 'deal')
 
 
@@ -117,30 +117,6 @@ def prefixes(effects: dict | None) -> str:
     """The effects as the prefixes that make them ("unseen 30: proof: "), for the edit box."""
     words = {'unseen': lambda v: f"unseen {minutes(v)}: ", 'proof': lambda v: 'proof: ', 'deal': lambda v: 'deal: '}
     return ''.join(words[name]((effects or {})[name]) for name in PREFIX_ORDER if name in (effects or {}))
-
-
-def _party(words: str, player: str) -> str:
-    """A side of a deal as a name: "I" / "me" / the player's name -> the player's name."""
-    words = ' '.join(words.split()).strip(' ,')
-    if words.lower() in SELF_WORDS or (player and words.lower() == player.lower()):
-        return player or 'the player'
-    return words
-
-
-def parse_deal(text: str, player: str) -> dict | None:
-    """{debtor, creditor, amount, what, days, text} for "<who> owes <whom> <n> gold for <what> [in N days]", text in the
-    shape the summary writes debts; None for looser wording."""
-    found = DEAL.match(' '.join(str(text or '').split()))
-    if found is None:
-        return None
-    debtor, creditor = _party(found['who'], player), _party(found['whom'], player)
-    amount = int(found['amount'].replace(',', ''))
-    what = found['what'].strip()
-    if not debtor or not creditor or debtor.lower() == creditor.lower() or amount <= 0 or not what:
-        return None
-    days = int(found['days']) if found['days'] else None
-    return {'debtor': debtor, 'creditor': creditor, 'amount': amount, 'what': what, 'days': days,
-            'text': f"{debtor} owes {creditor} {amount} gold for {what}"}
 
 
 # --- applying, reverting and restoring --------------------------------------------------------------------------------
@@ -304,7 +280,7 @@ def _listeners(row: dict, adult: bool) -> list[dict]:
 
 def _proven_debts(store, row: dict, listeners: list[dict], state: dict) -> None:
     """Proof of a debt: each listener has it, as their own debt when they are a side of it, else as one they know."""
-    deal = parse_deal(row.get('text', ''), row.get('player') or '')
+    deal = _deal_of(row)
     if deal is None:
         return
     for n in listeners:
@@ -349,19 +325,6 @@ def restore_proof(store, row: dict, state: dict) -> None:
 
 # deal: a debt
 
-def _resolve(store, name: str, row: dict) -> dict | None:
-    """{name, ref_id} of an NPC: one in the talk, else one the save knows by that name; None for the player or nobody."""
-    if not name or name.lower() == str(row.get('player') or '').lower():
-        return None
-    for n in row.get('npcs') or []:
-        if isinstance(n, dict) and str(n.get('name') or '').lower() == name.lower():
-            return {'name': n['name'], 'ref_id': n.get('ref_id', '')}
-    found = worldlog.lookup(worldlog.read_people(store), worldlog.person(name))
-    if found and found.get('ref'):
-        return {'name': found.get('mname') or found.get('name') or name, 'ref_id': found['ref']}
-    return None
-
-
 def _add_debt(store, holder: dict, deal: dict, row: dict, state: dict, known: bool = False) -> None:
     """One debt for holder, noted in state['debts'] with this run's tag (set_debt_status acts on exactly that one)."""
     day = memory._int(row.get('day'))
@@ -376,21 +339,31 @@ def _debt_holders(store, deal: dict, row: dict) -> list[tuple[dict, bool]]:
     """[(holder, known)]: the debtor, else the creditor when the debtor is the player or unknown; with neither found,
     everyone in the talk, as a debt they know of."""
     for side in ('debtor', 'creditor'):
-        holder = _resolve(store, deal[side], row)
+        holder = deals.resolve(store, deal[side], row.get('npcs'), row.get('player') or '')
         if holder is not None:
             return [(holder, False)]
     return [({'name': n['name'], 'ref_id': n.get('ref_id', '')}, True) for n in row.get('npcs') or []
             if isinstance(n, dict) and n.get('name')]
 
 
+def _deal_of(row: dict) -> dict | None:
+    return parse_deal(row.get('text', ''), row.get('player') or '', deals.sole_npc(row.get('npcs')))
+
+
 def apply_deal(store, row: dict, state: dict) -> bool:
-    deal = parse_deal(row.get('text', ''), row.get('player') or '')
-    if deal is None:
-        return False  # looser wording: the summary's own debt finding reads it
-    state.update(debts=[], text=deal['text'], run=_run_tag(row))
-    for holder, known in _debt_holders(store, deal, row):
-        _add_debt(store, holder, deal, row, state, known)
-    return True
+    """The debt in memory, and the same words as a request to the game (deals.py), which may make it real. A contract is
+    only the request; looser wording is neither: the summary's own debt finding reads it."""
+    deal = _deal_of(row)
+    if deal is not None:
+        state.update(debts=[], text=deal['text'], run=_run_tag(row))
+        for holder, known in _debt_holders(store, deal, row):
+            _add_debt(store, holder, deal, row, state, known)
+    first = int(row.get('runs') or 0) <= 1  # an edit, maybe days later, agrees on it anew
+    request = deals.from_event(store, row, f"{row['id']}-{int(row.get('runs') or 0)}",
+                               row.get('game_time') if first else lw_state.load_today())
+    if request:
+        state['request'] = request
+    return bool(deal or request)
 
 
 def _debts_status(store, row: dict, state: dict, status: str) -> None:
@@ -400,10 +373,33 @@ def _debts_status(store, row: dict, state: dict, status: str) -> None:
 
 def revert_deal(store, row: dict, state: dict) -> None:
     _debts_status(store, row, state, memory.WITHDRAWN)
+    if state.get('request'):
+        deals.cancel(state['request'], row.get('player') or '')
 
 
 def restore_deal(store, row: dict, state: dict) -> None:
     _debts_status(store, row, state, 'open')
+    if state.get('request'):  # the game handles an id once, so it is asked again under a new one
+        state['restored'] = int(state.get('restored') or 0) + 1
+        state.pop('answer', None)
+        again = f"{state['request'].split('-r')[0]}-r{state['restored']}"
+        state['request'] = deals.from_event(store, row, again, lw_state.load_today())
+
+
+def answer_deal(store, row: dict, results: dict) -> bool:
+    """What the game made of this event's deal. A real one is in the game's own facts from now on, so the remembered
+    debt is no longer shown (memory.WITHDRAWN: kept, never told). True when the row changed."""
+    states = row.get('effect_state') or {}
+    state = states.get('deal') if isinstance(states.get('deal'), dict) else {}
+    answer = results.get(state.get('request') or '')
+    if not answer or state.get('answer'):
+        return False
+    state['answer'] = answer
+    if answer == deals.REAL and row.get('status') == 'active':
+        for each in states.values():  # proof: of the same debt placed its own
+            if isinstance(each, dict):
+                _debts_status(store, row, each, memory.WITHDRAWN)
+    return True
 
 
 APPLY = {'unseen': apply_cover, 'proof': apply_proof, 'deal': apply_deal}
