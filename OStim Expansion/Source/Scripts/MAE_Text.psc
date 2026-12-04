@@ -18,6 +18,44 @@ bool Function IsChildActor(Actor akActor) Global
 	Return actorRace && StringUtil.Find(MiscUtil.GetRaceEditorID(actorRace), "Child") >= 0
 EndFunction
 
+; The actors within afRadius of akCenter. The area search reaches across cell borders but misses named NPCs whom a
+; script has moved (MoveTo); the cell's own list has those, so both are used. 43 = NPC: a cell lists its references by
+; the type of their base.
+ObjectReference[] Function ActorsAround(ObjectReference akCenter, float afRadius) Global
+	ObjectReference[] found = PO3_SKSEFunctions.FindAllReferencesOfFormType(akCenter, 62, afRadius)
+	Cell here = akCenter.GetParentCell()
+	int i = 0
+	If here
+		i = here.GetNumRefs(43)
+	EndIf
+	While i > 0
+		i -= 1
+		ObjectReference inCell = here.GetNthRef(i, 43)
+		If inCell && (!found || found.Find(inCell) < 0) && inCell.GetDistance(akCenter) <= afRadius
+			found = PapyrusUtil.PushObjRef(found, inCell)
+		EndIf
+	EndWhile
+	Return found
+EndFunction
+
+; MantellaLivingWorld/npc/<6 hex>.json is shared by NPCs of different plugins whose base ids end in the same digits. The
+; Integration Hub gives it to the one in the talk ("base_full"): true when that is another NPC than akActor.
+bool Function FileIsOthers(Actor akActor, string asPath) Global
+	string owner = JsonUtil.GetStringValue(asPath, "base_full")
+	If owner == ""
+		Return false
+	EndIf
+	string digits = "0123456789ABCDEF"
+	int value = akActor.GetActorBase().GetFormID()
+	string id = ""
+	int i = 0
+	While i < 8
+		id += StringUtil.GetNthChar(digits, Math.LogicalAnd(Math.RightShift(value, 28 - i * 4), 15))
+		i += 1
+	EndWhile
+	Return owner != id
+EndFunction
+
 ; A child is among the OStim thread's actors.
 bool Function ChildInThread(int aiThreadID) Global
 	Actor[] actors = OThread.GetActors(aiThreadID)

@@ -133,7 +133,7 @@ Event OnRefreshNpc(Form akActor)
 	EndIf
 	LockFile()
 	string path = GateFile(npc)
-	If WriteFact(npc, path)
+	If !MAE_Text.FileIsOthers(npc, path) && WriteFact(npc, path)
 		JsonUtil.Save(path)
 	EndIf
 	fileLock = false
@@ -147,7 +147,7 @@ Function Refresh(Actor akNpc)
 	EndIf
 	LockFile()
 	string path = GateFile(akNpc)
-	If JsonUtil.JsonExists(path)
+	If JsonUtil.JsonExists(path) && !MAE_Text.FileIsOthers(akNpc, path)
 		bool kindsChanged = WriteFact(akNpc, path)
 		bool favouritesChanged = Positions.WriteFavourites(akNpc, path)
 		If MAE_Together.WriteFact(akNpc, path) || kindsChanged || favouritesChanged
@@ -732,6 +732,7 @@ EndFunction
 Function StopThread(int aiThread)
 	MAE_Text.MarkStopAsked(aiThread)  ; before the wait: no flow warp may slip in while it waits
 	If !MAE_Text.WaitForClimax(aiThread)
+		MAE_Text.ClearStopAsked(aiThread)  ; it ended by itself: the next scene may get the same thread id
 		Return
 	EndIf
 	StorageUtil.SetFloatValue(None, MAE_Text.KeySceneEnded(), Utility.GetCurrentRealTime())
@@ -1008,7 +1009,7 @@ EndFunction
 Function UpdateScene(Actor akNpc, int aiThread)
 	string path = GateFile(akNpc)
 	LockFile()
-	If !JsonUtil.JsonExists(path)
+	If !JsonUtil.JsonExists(path) || MAE_Text.FileIsOthers(akNpc, path)
 		TrackScene(akNpc, aiThread)
 	ElseIf SetScene(akNpc, aiThread, path)
 		JsonUtil.Save(path)

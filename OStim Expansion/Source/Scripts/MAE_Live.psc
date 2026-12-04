@@ -232,6 +232,7 @@ Event OnMenuClose(string asMenuName)
 	EndIf
 	; A scene saved mid-way never sends its end event: forget it, or a new scene with the same thread id is not seen as new.
 	sceneThread = -1
+	MAE_Text.ClearStopAsked(0)  ; the player's thread is always 0: a stop saved mid-way must not keep the next scene untracked
 	MLW_Hub hub = Hub()
 	If hub
 		hub.Unquiet(QUIET_REASON)
@@ -320,6 +321,9 @@ Event OnSceneChanged(string asEventName, string asArg, float afThreadID, Form ak
 		DropChildScene(threadID)
 		Return
 	EndIf
+	If MAE_Text.StopAsked(threadID)
+		Return  ; a child ended it and the stop waits out a climax: not tracked again, nothing more told
+	EndIf
 	If threadID != sceneThread
 		BeginScene(threadID, partners)
 	EndIf
@@ -329,6 +333,9 @@ Event OnSceneChanged(string asEventName, string asArg, float afThreadID, Form ak
 		Return
 	EndIf
 	NoteActs(sceneID)
+	If !LinesOn()
+		Return
+	EndIf
 	string acts = SexualActs(sceneID)
 	If acts == "" || acts == lastActs
 		Return
@@ -359,7 +366,7 @@ Event OnOrgasm(string asEventName, string asSceneID, float afThreadID, Form akSe
 		Return
 	EndIf
 	Actor climaxed = akSender as Actor
-	If !climaxed
+	If !climaxed || MAE_Text.StopAsked(threadID)
 		Return
 	EndIf
 	If threadID == sceneThread
@@ -369,6 +376,9 @@ Event OnOrgasm(string asEventName, string asSceneID, float afThreadID, Form akSe
 			bandSaid[slot] = 0
 		EndIf
 	EndIf
+	If !LinesOn()
+		Return
+	EndIf
 	string who = climaxed.GetDisplayName()
 	If climaxed == PlayerRef
 		who = "The player"
@@ -377,13 +387,10 @@ Event OnOrgasm(string asEventName, string asSceneID, float afThreadID, Form akSe
 	SendLine(who + " just climaxed.", MAE_TalkGap.GetValue(), BystanderLine(threadID, partners), MAE_TalkBandChance.GetValue())
 EndEvent
 
-; A child added to the tracked scene after it began: forgotten, so no pace, excitement or end-of-scene line follows.
+; A child added to the tracked scene after it began: ended like one who comes near (MAE_Affection checks only the start).
 Function DropChildScene(int aiThreadID)
 	If aiThreadID == sceneThread && MAE_Text.ChildInThread(aiThreadID)
-		TestLog("CHILD|scene " + aiThreadID + " forgotten")
-		sceneThread = -1
-		scenePartners = ""
-		lastActs = ""
+		EndForChild()
 	EndIf
 EndFunction
 
@@ -483,7 +490,7 @@ EndFunction
 ; the next one.
 Event OnSpeedChanged(string asEventName, string asArg, float afThreadID, Form akSender)
 	int threadID = afThreadID as int
-	If threadID != sceneThread
+	If threadID != sceneThread || !LinesOn()
 		Return
 	EndIf
 	string sceneID = OThread.GetScene(threadID)
@@ -530,8 +537,9 @@ string Function PaceWord(int aiSpeed, int aiMaxSpeed)
 	Return "fast"
 EndFunction
 
-; Polls the partners' OStim excitement while the player's scene runs; with no scene, closes the aftercare windows that
-; ran out (checked every AFTERCARE_POLL seconds while any is open).
+; Polls the partners' OStim excitement (for the lines) and who is near (always: the child check has no switch) while the
+; player's scene runs; with no scene, closes the aftercare windows that ran out (checked every AFTERCARE_POLL seconds
+; while any is open).
 Event OnUpdate()
 	CloseAftercare()
 	If sceneThread < 0 || !OThread.IsRunning(sceneThread)
@@ -540,6 +548,16 @@ Event OnUpdate()
 		EndIf
 		Return
 	EndIf
+	If LinesOn()
+		PollExcitement()
+	EndIf
+	If PollOnlookers()
+		Return  ; a child came near: the scene is ending
+	EndIf
+	RegisterForSingleUpdate(EXCITEMENT_POLL)
+EndEvent
+
+Function PollExcitement()
 	int i = 0
 	While i < sceneActors.Length
 		Actor partner = sceneActors[i]
@@ -550,11 +568,7 @@ Event OnUpdate()
 		i += 1
 	EndWhile
 	PollPlayerClose()
-	If PollOnlookers()
-		Return  ; a child came near: the scene is ending
-	EndIf
-	RegisterForSingleUpdate(EXCITEMENT_POLL)
-EndEvent
+EndFunction
 
 ; ---------------------------------------------------------------------------
 ; Someone walks in
@@ -567,12 +581,12 @@ bool Function PollOnlookers()
 		Return false
 	EndIf
 	lastOnlookerScan = Utility.GetCurrentRealTime()
-	Actor[] near = MiscUtil.ScanCellNPCs(PlayerRef, ONLOOKER_RADIUS)
-	bool noticed = OnlookersNoticed() && !UnderCover()
+	ObjectReference[] near = MAE_Text.ActorsAround(PlayerRef, ONLOOKER_RADIUS)
+	bool noticed = LinesOn() && OnlookersNoticed() && !UnderCover()
 	int i = 0
-	While i < near.Length
-		Actor someone = near[i]
-		If someone && someone != PlayerRef && sceneActors.Find(someone) < 0
+	While near && i < near.Length
+		Actor someone = near[i] as Actor
+		If someone && someone != PlayerRef && !someone.IsDead() && !someone.IsDisabled() && sceneActors.Find(someone) < 0
 			If MAE_Text.IsChildActor(someone)
 				EndForChild()
 				Return true
@@ -647,6 +661,12 @@ bool Function InCoverPlace(Location akHere)
 	Return hold && akHere && (akHere == hold || hold.IsChild(akHere))
 EndFunction
 
+; The MCM toggle "Live scene lines": it only silences the scene's lines (the scene is tracked and the child check runs
+; either way).
+bool Function LinesOn()
+	Return MAE_LiveSceneLines.GetValueInt() == 1
+EndFunction
+
 ; The MCM toggle; on when the setting can't be read.
 bool Function OnlookersNoticed()
 	GlobalVariable setting = Game.GetFormFromFile(0x000814, "Mantella Living World - OStim Expansion.esp") as GlobalVariable
@@ -657,6 +677,7 @@ EndFunction
 ; guard (MAE_Affection.StopThread).
 Function EndForChild()
 	int thread = sceneThread
+	MAE_Text.MarkStopAsked(thread)  ; before it is forgotten: a scene change right now must not track it again
 	TestLog("CHILD|near the scene " + thread + ", ended")
 	sceneThread = -1
 	scenePartners = ""
@@ -959,6 +980,9 @@ Function SendSummary()
 	Else
 		AfterScene()
 	EndIf
+	If !LinesOn()
+		Return
+	EndIf
 	; no talk with the player (none, or a radiant one between NPCs), or a child in it: her next talk is told (OnNpcAdded)
 	If !ConversationRunning() || MAE_Text.MinorInTalk()
 		KeepForLater(line)
@@ -1091,7 +1115,7 @@ EndFunction
 ; Names of the non-player actors in a thread the player is part of, or "". "" for an affection thread: it is not
 ; tracked as a scene, so no live lines and no "finished having sex" summary (MAE_Affection tells Mantella itself).
 string Function Partners(int aiThreadID)
-	If MAE_LiveSceneLines.GetValueInt() != 1 || MAE_Text.IsAffectionThread(aiThreadID)
+	If MAE_Text.IsAffectionThread(aiThreadID)
 		Return ""
 	EndIf
 	Actor[] actors = OThread.GetActors(aiThreadID)

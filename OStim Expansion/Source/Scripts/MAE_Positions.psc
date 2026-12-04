@@ -168,7 +168,7 @@ EndFunction
 bool Function WriteFavourites(Actor akNpc, string asPath)
 	string fact = FavouritesFact(akNpc)
 	string old = JsonUtil.GetStringValue(asPath, FACT_FAVOURITES, "")
-	If SameFact(old, fact)
+	If SameFact(old, fact) && !FromLaterDay(old)
 		Return false
 	ElseIf fact == ""
 		JsonUtil.UnsetStringValue(asPath, FACT_FAVOURITES)
@@ -186,15 +186,20 @@ bool Function SameFact(string asOld, string asNew)
 	Return StringUtil.Substring(asOld, StringUtil.Find(asOld, "|")) == StringUtil.Substring(asNew, StringUtil.Find(asNew, "|"))
 EndFunction
 
+; The fact's day is after today: a later save wrote it (the file is shared by every save).
+bool Function FromLaterDay(string asFact)
+	Return asFact != "" && (StringUtil.Substring(asFact, 0, StringUtil.Find(asFact, "|")) as int) > (Utility.GetCurrentGameTime() as int)
+EndFunction
+
 Event OnNpcAdded(Form akActor)
 	If StorageUtil.GetIntValue(None, "MLW_TimingOn", 0) == 1  ; speed testing (off by default): one stage-time row
 		MiscUtil.WriteToFile("Data/SKSE/Plugins/StorageUtilData/MantellaLivingWorld/timing_game.csv", StorageUtil.GetIntValue(None, "MLW_TimingTalk", 0) + "," + Utility.GetCurrentRealTime() + ",MAE_Positions,OnNpcAdded_start,\n", true, false)
 	EndIf
+	Register()  ; saves made before an event here existed never ran OnInit again; ScenePace needs no built flows
 	Actor npc = akActor as Actor
 	If !npc || npc == PlayerRef || !Flows.Built() || MAE_Text.IsChildActor(npc)
 		Return
 	EndIf
-	Register()  ; saves made before the scene-start event existed never ran OnInit again
 	If MAE_Text.MinorInTalk() || !MAE_Text.PlayerInTalk()
 		Return
 	EndIf

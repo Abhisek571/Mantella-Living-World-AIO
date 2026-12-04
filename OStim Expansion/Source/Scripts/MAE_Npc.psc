@@ -84,7 +84,7 @@ EndFunction
 
 ; The children near the player (child_near_distance) who are not in the talk, by name.
 string Function NearChildren()
-	ObjectReference[] near = PO3_SKSEFunctions.FindAllReferencesOfFormType(PlayerRef, 62, MAE_Text.ChildSetting("child_near_distance", 2048.0, 0.0))
+	ObjectReference[] near = MAE_Text.ActorsAround(PlayerRef, MAE_Text.ChildSetting("child_near_distance", 2048.0, 0.0))
 	string names = ""
 	int i = 0
 	While near && i < near.Length
@@ -295,7 +295,7 @@ Function Undress(Actor akNpc)
 	int count = 0
 	While slot < 32
 		Form worn = akNpc.GetWornForm(Math.LeftShift(1, slot))
-		If worn && worn.IsPlayable() && StorageUtil.FormListFind(akNpc, KEY_UNDRESSED, worn) < 0
+		If worn && worn.IsPlayable()  ; also a piece from an earlier Undress that the game put back on
 			StorageUtil.FormListAdd(akNpc, KEY_UNDRESSED, worn, false)
 			akNpc.UnequipItem(worn, false, true)  ; never blocked from dressing again
 			count += 1
