@@ -74,32 +74,12 @@ namespace MLWQ::Roles
 
 		nlohmann::json Load()
 		{
-			std::ifstream in(kFile, std::ios::binary);
+			std::ifstream in(Writer::Newest(kFile), std::ios::binary);
 			if (!in) {
 				return nlohmann::json::object();
 			}
 			auto doc = nlohmann::json::parse(in, nullptr, false);
 			return doc.is_object() ? doc : nlohmann::json::object();
-		}
-
-		void Save(const nlohmann::json& a_doc)
-		{
-			std::error_code ec;
-			std::filesystem::create_directories(kFile.parent_path(), ec);
-			auto tmp = kFile;
-			tmp += L".tmp";
-			{
-				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-				if (!out) {
-					logger::warn("cannot write {}", tmp.string());
-					return;
-				}
-				out << a_doc.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
-			}
-			std::filesystem::rename(tmp, kFile, ec);
-			if (ec) {
-				logger::warn("cannot replace {}: {}", kFile.string(), ec.message());
-			}
 		}
 
 		// Worker thread: adds the quest to each member's roles (once per quest), newest first, at most kMaxPerNpc,
@@ -124,7 +104,7 @@ namespace MLWQ::Roles
 				}
 				roles = std::move(kept);
 			}
-			Save(doc);
+			Writer::Save(kFile, doc.dump(1, ' ', false, nlohmann::json::error_handler_t::replace));
 			Remember(npcs);
 		}
 

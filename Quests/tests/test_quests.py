@@ -253,16 +253,18 @@ check('a new stage (new greeting id) is shown again',
       '01A66F' in quests.npc_blocks([lucan_nolines], {'01A66F': greet_entry}, NOW, {'01A66F': '00000001'}))
 with tempfile.TemporaryDirectory() as tmp:
     saved = {}
+    talk_entry = dict(greet_entry, player='Vega', game_day=12.5)
     real = (quests.speakers, quests.load_lines, quests.load_told, quests.save_told, quests.time.time)
     quests.speakers = lambda: [lucan_nolines]
-    quests.load_lines = lambda: {'01A66F': greet_entry}
+    quests.load_lines = lambda: {'01A66F': talk_entry}
     quests.load_told = lambda: dict(saved)
     quests.save_told = lambda told: saved.update(told)
     quests.time.time = lambda: NOW
     try:
         quests._stored.clear(); quests._greeted_this_talk.clear()
         first_talk = quests.dialogue_events(["Lucan's dialogue lines may have changed."], {'is_first': True})
-        check('hook: greeting goes in once and is saved as told', len(first_talk) == 1 and saved == {'01A66F': '0003A1B2'}, (first_talk, saved))
+        check('hook: greeting goes in once and is saved as told', len(first_talk) == 1 
+              and saved == {'vega': {'01A66F': {'id': '0003A1B2', 'day': 12.5}}}, (first_talk, saved))
         same_talk = quests.dialogue_events(["Lucan's dialogue lines may have changed."], {'is_first': False})
         check('hook: same talk -> not resent, not dropped as "gone"', same_talk == [], same_talk)
         stored_msg = [{'role': 'user', 'content': re.sub(r'\s+', ' ', first_talk[0])}]
@@ -270,12 +272,40 @@ with tempfile.TemporaryDirectory() as tmp:
         next_talk = quests.dialogue_events(["Lucan's dialogue lines may have changed."], {'is_first': True})
         check('hook: a later talk does not repeat the greeting', next_talk == [], next_talk)
         check('extra text: a later talk does not add it either', quests.extra_user_text({'messages': []}) == '')
+
+        def talk_of(**changes):
+            talk_entry.update(changes)
+            return quests.dialogue_events([], {'is_first': True})
+        check('hook: another character is greeted too', len(talk_of(player='Nyri', game_day=3.0)) == 1 and set(saved) == {'vega', 'nyri'}, saved)
+        check('hook: ...and the first one still not again', talk_of(player='Vega', game_day=14.0) == [])
+        check('hook: a save from before the greeting gets it', len(talk_of(game_day=12.25)) == 1
+              and saved['vega']['01A66F']['day'] == 12.25, saved)
+        check('hook: ...once', talk_of(game_day=12.3) == [])
+        check('hook: no game day known at all: what was told stays told', talk_of(game_day=-1.0) == [])
     finally:
         quests.speakers, quests.load_lines, quests.load_told, quests.save_told, quests.time.time = real
         quests._stored.clear(); quests._greeted_this_talk.clear()
 with tempfile.TemporaryDirectory() as tmp:
-    quests.save_told({'01A66F': '0003A1B2'}, tmp)
-    check('told file round trip', quests.load_told(tmp) == {'01A66F': '0003A1B2'})
+    told_rows = {'vega': {'01A66F': {'id': '0003A1B2', 'day': 12.5}}}
+    quests.save_told(told_rows, tmp)
+    check('told file round trip', quests.load_told(tmp) == told_rows)
+    vega_later, vega_before = dict(greet_entry, player='Vega', game_day=20.0), dict(greet_entry, player='Vega', game_day=2.0)
+    check('told: this character, not before it was told', quests.told_ids(told_rows, {'01A66F': vega_later}) == {'01A66F': '0003A1B2'}
+          and quests.told_ids(told_rows, {'01A66F': vega_before}) == {}
+          and quests.told_ids(told_rows, {'01A66F': dict(vega_later, player='Nyri')}) == {})
+    no_day = {'01A66F': dict(vega_later, game_day=-1.0)}
+    check("told: without the plugin's game day the talk's whole day decides", quests.told_ids(told_rows, no_day, 12) != {}
+          and quests.told_ids(told_rows, no_day, 11) == {} and quests.told_ids(told_rows, no_day, -1) != {})
+    Path(tmp, 'conversation.json').write_text('{"int": {"Day": 12}}', encoding='utf-8')
+    check("the talk's day read in any case", quests.load_today(tmp) == 12 and quests.load_today(os.path.join(tmp, 'nope')) == -1)
+    # the file of version 1.0: {base id: greeting id}, no player and no day
+    Path(tmp, quests.GREETINGS_FILE).write_text('{"01a66f": "0003a1b2", "0BAD": 4}', encoding='utf-8')
+    old_file = quests.load_told(tmp)
+    check('old told file: goes to the first character seen, once', quests.adopt_old_rows(old_file, {'01A66F': dict(greet_entry)}) is False
+          and quests.adopt_old_rows(old_file, {'01A66F': vega_before}) is True
+          and old_file == {'vega': {'01A66F': {'id': '0003A1B2', 'day': -1}}}
+          and quests.adopt_old_rows(old_file, {'01A66F': dict(vega_later, player='Nyri')}) is False, old_file)
+    check('...and counts for that character in every save', quests.told_ids(old_file, {'01A66F': vega_before}) == {'01A66F': '0003A1B2'})
     check('told file missing -> empty', quests.load_told(os.path.join(tmp, 'nope')) == {})
 check('plugin: Hello topics of running journal quests only, behind a switch',
       'Subtype::kHello' in cpp and 'GlobalOn("MLWQ_GreetingFollowUp", true)' in cpp and 'QUEST_DATA::Type::kNone' in cpp)
@@ -297,6 +327,22 @@ check('roles not a list -> none', quests.roles_for('x', role_entry, 'Lucan') == 
 check('days ago wording', quests._when(5.7) == '5 days ago')
 role_block = quests.npc_blocks([dict(PEOPLE[0], mlwq_lines=0)], {'01A66F': role_entry}, NOW, roles={'01A66F': roles})
 check('roles reach the block without lines', 'was part of The Golden Claw' in role_block.get('01A66F', ('', ''))[1], role_block)
+
+# --- the module off: the plugin's files keep the last list for an hour ---------------------------------------------------
+left_over = dict(facts_entry, lines=[row(1, 'I have news.')], greeting=greet_entry['greeting'], game_day=120.4, player='Vega')
+off_block = quests.npc_blocks([dict(PEOPLE[0], mlwq_lines=0, mlwq_off=1)], {'01A66F': left_over}, NOW, roles={'01A66F': roles})
+check('module off: no facts, greeting, roles or lines from the last list', off_block == {}, off_block)
+with tempfile.TemporaryDirectory() as tmp:
+    os.makedirs(os.path.join(tmp, 'npc'))
+    with open(os.path.join(tmp, 'conversation.json'), 'w') as f:
+        json.dump({'stringList': {'speakers': ['01A66F', '013BB9']}}, f)
+    for base, ints in (('01A66F', {'mlwq_off': 1}), ('013BB9', {})):
+        with open(os.path.join(tmp, 'npc', base + '.json'), 'w') as f:
+            json.dump({'int': ints, 'string': {'name': base}}, f)
+    check('module off: read from the npc file, missing = on', [p['mlwq_off'] for p in quests.speakers(tmp)] == [1, 0])
+refresh = psc[psc.index('int Function Refresh('):psc.index('EndFunction', psc.index('int Function Refresh('))]
+check('script: every look at an NPC says whether the module is off',
+      'JsonUtil.SetIntValue(path, "mlwq_off", (MLWQ_On.GetValueInt() != 1) as int)' in refresh, refresh)
 with tempfile.TemporaryDirectory() as tmp:
     with open(os.path.join(tmp, 'quest_roles.json'), 'w') as f:
         json.dump({'npcs': {'01a66f': roles, 'bad': 'x'}}, f)

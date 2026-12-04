@@ -37,6 +37,11 @@ namespace MLWQ::Writer
 	// Empties the file (a new game or another save: the lines listed belong to the game left behind).
 	void Clear();
 
+	// Worker thread only: replaces a_file in one step, or as soon as no reader holds it open. Newest: the file that has
+	// the last text given to Save (the temp file while the replacing still waits).
+	void                  Save(const std::filesystem::path& a_file, const std::string& a_text);
+	std::filesystem::path Newest(const std::filesystem::path& a_file);
+
 	// Runs a_fn on the worker thread after a_seconds.
 	void After(float a_seconds, std::function<void()> a_fn);
 }

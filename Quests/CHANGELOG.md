@@ -2,6 +2,13 @@
 
 Every change to Mantella Living World - Quests. The Nexus page lists only the main changes for each version.
 
+## 1.0.1 (2026-12-04)
+
+### Fixed
+- With the module turned off, NPCs you talked to in the last hour no longer keep their quest facts and greetings.
+- A quest greeting ("Any luck finding my sword?") is told once per character, not once for all of them, and it can come again after loading a save from before it was told. Greetings already told count for the character you play next.
+- Quest lines and roles are no longer lost when Mantella reads the file at the moment the game replaces it.
+
 ## 1.0.0
 
 ### New
