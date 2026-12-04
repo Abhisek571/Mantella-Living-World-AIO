@@ -1,6 +1,6 @@
 """Offline tests for the Living World tab (server/living_world/ui_tab.py), with a stand-in for Gradio.
 Run with a Python 3.11: test_ui_tab.py <repo server dir>"""
-import importlib.util, sys, tempfile
+import importlib.util, os, sys, tempfile
 from pathlib import Path
 
 SERVER = Path(sys.argv[1])
@@ -150,6 +150,8 @@ with tempfile.TemporaryDirectory() as tmp:
     check('Quests found by its action prefix, and mlwq does not count Followers', 'Quests' in found and found.count('Followers') == 1, found)
 # every module the build makes is on the map under the name of its version file, and found by a file it really ships
 repo = SERVER.parent.parent
+for local_folder in ('MLW_MO2', 'MLW_GAME'):  # build.py stops without them; only its module list is read here
+    os.environ.setdefault(local_folder, os.getcwd())
 build_spec = importlib.util.spec_from_file_location('hub_build', repo / 'Integration Hub' / 'tools' / 'build.py')
 hub_build = importlib.util.module_from_spec(build_spec); build_spec.loader.exec_module(hub_build)
 built = {name for name, _ in hub_build.MODULE_INFO.values()}
