@@ -192,6 +192,10 @@ Function SleepStop(bool abInterrupted)
 		If sharers[i]
 			Apply(sharers[i], startKind, startPlace, hours, now)
 			StorageUtil.SetIntValue(sharers[i], KEY_CUT, cut)
+			; still in bed at the next hourly look: it counts on from this night's start (NoteRest)
+			If StorageUtil.GetFloatValue(sharers[i], KEY_ASLEEP_FROM, now) > from
+				StorageUtil.SetFloatValue(sharers[i], KEY_ASLEEP_FROM, from)
+			EndIf
 		EndIf
 		i += 1
 	EndWhile
@@ -385,10 +389,10 @@ EndFunction
 
 ; The living NPC of that base near the bed, or None.
 Actor Function NearByBase(ActorBase akBase, ObjectReference akCenter)
-	Actor[] near = MiscUtil.ScanCellNPCs(akCenter, OWNER_RADIUS)
+	Actor[] near = MLWS_Util.LivingAround(akCenter, OWNER_RADIUS)
 	int i = 0
 	While near && i < near.Length
-		If near[i] && near[i].GetActorBase() == akBase && !near[i].IsDead()
+		If near[i].GetActorBase() == akBase
 			Return near[i]
 		EndIf
 		i += 1
@@ -402,11 +406,18 @@ Function NoteGuest(float afNow, int aiHours, string asPlayer)
 	If !innkeepers
 		Return
 	EndIf
-	Actor[] found = MiscUtil.ScanCellNPCsByFaction(innkeepers, PlayerRef, OWNER_RADIUS)
-	If !found || found.Length == 0 || !found[0] || MLWS_Util.IsParty(found[0])
+	Actor[] near = MLWS_Util.LivingAround(PlayerRef, OWNER_RADIUS)
+	Actor host = None
+	int i = 0
+	While near && i < near.Length && !host
+		If near[i].GetFactionRank(innkeepers) >= 0 && !MLWS_Util.IsParty(near[i])
+			host = near[i]
+		EndIf
+		i += 1
+	EndWhile
+	If !host
 		Return
 	EndIf
-	Actor host = found[0]
 	int nights = StorageUtil.GetIntValue(host, KEY_GUEST_NIGHTS) + 1
 	StorageUtil.SetIntValue(host, KEY_GUEST_NIGHTS, nights)
 	bool drank = heavyDrinks > 0 && drinkPlace == startPlace
@@ -428,7 +439,7 @@ Function NoteBedmates(ObjectReference akBed, bool abStart)
 	If !center
 		center = PlayerRef
 	EndIf
-	Actor[] near = MiscUtil.ScanCellNPCs(center, MLWS_Util.SettingFloat("beside_radius", 1024.0))
+	Actor[] near = MLWS_Util.LivingAround(center, MLWS_Util.SettingFloat("beside_radius", 1024.0))
 	int rank = MLWS_Util.SettingInt("close_rank", 4)
 	int i = 0
 	While near && i < near.Length
