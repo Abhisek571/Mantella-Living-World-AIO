@@ -39,18 +39,24 @@ EndFunction
 
 Event OnNpcAdded(Form akActor)
 	Actor npc = akActor as Actor
-	If !npc || npc == PlayerRef || !MRB_Text.PlayerInTalk()
+	If !npc || npc == PlayerRef
 		Return
 	EndIf
-	WriteStanding(npc)
+	; in a talk between NPCs the gates stay as they are (the player may join it later, which sends no new event), but the
+	; fact is still this save's (the file is shared by all)
+	WriteStanding(npc, MRB_Text.PlayerInTalk())
 EndEvent
 
 ; The NPC file's mrb_standing / mrb_standing_down (the actions' gates) and the deeds fact, saved only when changed.
 ; A generic NPC shares its file with every actor of that base: theirs stay 0.
-Function WriteStanding(Actor akNpc)
+Function WriteStanding(Actor akNpc, bool abSetGates = true)
 	string path = DIR + MRB_Text.Id6(akNpc.GetActorBase().GetFormID()) + ".json"
-	int up = CanMove(akNpc, 1) as int
-	int down = CanMove(akNpc, -1) as int
+	int up = JsonUtil.GetIntValue(path, "mrb_standing", 0)
+	int down = JsonUtil.GetIntValue(path, "mrb_standing_down", 0)
+	If abSetGates
+		up = CanMove(akNpc, 1) as int
+		down = CanMove(akNpc, -1) as int
+	EndIf
 	string fact = DeedsFact(akNpc)
 	If !akNpc.GetActorBase().IsUnique()
 		up = 0

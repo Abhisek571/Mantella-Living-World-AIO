@@ -264,12 +264,12 @@ class FamilyFacts(unittest.TestCase):
                 self.assertIn(f'"{word}"', b)
 
     def test_kin_news_only_for_the_four_changes(self):
-        b = body(FAMILY, 'KinNews')
+        b = body(FAMILY, 'KinStatuses')
         self.assertEqual(re.findall(r'statuses\[\d\] = "(\w+)"', b), ['engaged', 'married', 'divorced', 'jilted'])
         e = body(FAMILY, 'OnMarasStatusChanged')
         self.assertIn('asStatus != MARAS.GetNpcStatusName(npc)', e)  # a tie between two other NPCs is not news
         self.assertIn('kin[i].IsUnique()', e)
-        self.assertIn('"fact_maras_kin_" + MRB_Text.Id6(base.GetFormID())', e)  # one fact per partner, replaced
+        self.assertIn('FACT_KIN + MRB_Text.Id6(base.GetFormID())', e)  # one fact per partner, replaced
         self.assertIn('RegisterForModEvent("maras_status_changed", "OnMarasStatusChanged")', body(FAMILY, 'Register'))
         self.assertIn('registeredVersion != REGISTER_VERSION', body(FAMILY, 'OnNpcAdded'))
 
