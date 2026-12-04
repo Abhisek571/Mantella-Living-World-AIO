@@ -17,7 +17,7 @@ DAC_RELEASE = os.path.join(HERE, 'Direct AI Connect', 'release')
 SEVEN_ZIP = r'C:\Program Files\7-Zip\7z.exe'
 STAGE = os.path.join(HERE, 'build', 'stage')
 OUT = os.path.join(HERE, 'dist')
-CHARTS = r'E:\CODING\LW-pages\charts'  # module maps (map-<key>.png), shown beside each option
+PICTURE = os.path.join(HERE, 'tools', 'installer_map.png')  # the Status page's module map, shown beside every option
 
 # key, folder in the archive, archive name prefix, option name, description, plugin that makes it Recommended
 MODULES = [
@@ -216,8 +216,8 @@ def check_no_overlap(stage):
     return len(seen)
 
 
-def option_xml(key, folder, name, desc, plugin, images):
-    img = f'\n\t\t\t\t\t\t<image path="fomod\\images\\{key}.png"/>' if key in images else ''
+def option_xml(key, folder, name, desc, plugin):
+    img = '\n\t\t\t\t\t\t<image path="fomod\images\map.png"/>'
     if key in ALWAYS_ON:
         type_xml = '<type name="Required"/>'
     elif plugin:
@@ -234,10 +234,10 @@ def option_xml(key, folder, name, desc, plugin, images):
 					</plugin>'''
 
 
-def module_config(images, readme_folder):
+def module_config(readme_folder):
     core = [m for m in MODULES if m[0] in ('hub', 'dac')]
     mods = [m for m in MODULES if m[0] not in ('hub', 'dac')]
-    opts = lambda group: ''.join(option_xml(k, f, n, d, p, images) for k, f, _, n, d, p in group)
+    opts = lambda group: ''.join(option_xml(k, f, n, d, p) for k, f, _, n, d, p in group)
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
 	<moduleName>Mantella Living World - All in One</moduleName>
@@ -321,14 +321,9 @@ def main():
 
     fomod = os.path.join(STAGE, 'fomod')
     os.makedirs(os.path.join(fomod, 'images'))
-    images = set()
-    for key, *_ in MODULES:
-        src = os.path.join(CHARTS, f'map-{key}.png')
-        if os.path.isfile(src):
-            subprocess.run(['magick', src, '-resize', '1280x>', os.path.join(fomod, 'images', f'{key}.png')], check=True)
-            images.add(key)
+    shutil.copy2(PICTURE, os.path.join(fomod, 'images', 'map.png'))
     open(os.path.join(fomod, 'info.xml'), 'w', encoding='utf-8').write(info_xml(args.version))
-    open(os.path.join(fomod, 'ModuleConfig.xml'), 'w', encoding='utf-8').write(module_config(images, readme_folder))
+    open(os.path.join(fomod, 'ModuleConfig.xml'), 'w', encoding='utf-8').write(module_config(readme_folder))
 
     os.makedirs(OUT, exist_ok=True)
     out = os.path.join(OUT, f'Mantella Living World - All in One {args.version}.7z')
