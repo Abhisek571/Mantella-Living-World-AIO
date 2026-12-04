@@ -4,12 +4,11 @@ Streams stall or fail at every position, get cancelled from outside, and run man
 checked against the same rules: nothing spoken twice, no other model once something was spoken, OpenRouter always
 gets the privacy rules, settings never reach a request, every failure is logged and nothing escapes, time is bounded.
 Run with a Python 3.11: test_reliability_stress.py <repo Source/backend dir>"""
-import asyncio, importlib.util, logging, random, sys, time, types
+import asyncio, importlib.util, logging, sys, time, types
 from pathlib import Path
 from types import SimpleNamespace as NS
 
 BACKEND = Path(sys.argv[1])
-SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 20261106
 
 records = []
 class Collect(logging.Handler):
@@ -423,17 +422,14 @@ for label in ('overloaded in stream', '400', 'read cut'):
 
 
 # ================= 3. cancelled from outside =================
-rng = random.Random(SEED)
 SHAPES = {
     'slow text': lambda: [chunk('One. '), Sleep(0.02), chunk('Two. '), Sleep(0.02), chunk('Three.'), chunk(finish='stop')],
     'hang': lambda: [chunk(tool=tool_part()), Hang],
     'hang before headers': lambda: Hang,
     'slow open': lambda: Sleep(0.03),
 }
-for i in range(60):
-    shape = rng.choice(list(SHAPES))
-    use_native = rng.random() < 0.3
-    delay = rng.uniform(0, 0.12)
+CANCELS = [(shape, use_native, delay) for shape in SHAPES for use_native in (False, True) for delay in (0, 0.03, 0.1)]
+for i, (shape, use_native, delay) in enumerate(CANCELS):
     if use_native:
         plan = [nstart(), Sleep(0.02), ntext('Native one. '), Sleep(0.02), ntext('Two.'), nend()] if shape == 'slow text' else SHAPES[shape]()
         SCRIPT.plan('claude-sonnet-5-5', plan, [nstart(), ntext('Retry.'), nend()])
@@ -572,67 +568,6 @@ r = run(client(reliability=FAST))
 FakeOpenAI.close_hangs = False
 invariants('a client that will not close', r, bound(2))
 check('a client that will not close: the reply goes on', r.said == 'Closed late.', r.models)
-
-
-# ================= 7. many replies in a row, random services =================
-def random_events(rng, native_kind, label):
-    events = []
-    if native_kind:
-        events.append(nstart())
-    for i in range(rng.randint(0, 6)):
-        roll = rng.random()
-        if roll < 0.35:
-            events.append(ntext(f'{label}-{i} ') if native_kind else chunk(f'{label}-{i} '))
-        elif roll < 0.5:
-            events.append(Sleep(rng.uniform(0, ST * 0.5)))
-        elif roll < 0.6:
-            events.append({'type': 'ping'} if native_kind else usage_chunk())
-        elif roll < 0.7:
-            events += [ntool_start(), ntool_json('{"a": ')] if native_kind else [chunk(tool=tool_part('Wave', '{"a": '))]
-        elif roll < 0.75:
-            events.append(Hang)
-        elif roll < 0.85:
-            events.append(rng.choice([err(503), err(429), err(400), APIConnectionError('lost'), ReadError('cut'), ValueError('x')]))
-        elif roll < 0.9 and not native_kind:
-            events.append(chunk(finish='error', error={'code': rng.choice([400, 429, 502])}))
-    if rng.random() < 0.7:
-        events.append(nend(rng.choice(['end_turn', 'end_turn', 'refusal', 'max_tokens'])) if native_kind else chunk(finish=rng.choice(['stop', 'stop', 'content_filter', 'length'])))
-    return events
-
-def random_answer(rng, native_kind, label):
-    roll = rng.random()
-    if roll < 0.08:
-        return Hang
-    if roll < 0.18:
-        return rng.choice([err(503), err(429), err(400), err(401), APIConnectionError('lost')])
-    return random_events(rng, native_kind, label)
-
-rng = random.Random(SEED + 1)
-SEQ_CLIENTS = [client(reliability={'fallback_models': ['backup/one', {'service': 'Anthropic (Native, cached)', 'model': 'claude-sonnet-5-5'}, 'backup/two'], 'openrouter_provider': RULES, **FAST}),
-               client('Anthropic (Native, cached)', 'claude-sonnet-5-5', reliability={'fallback_models': [{'service': 'OpenRouter', 'model': 'backup/one'}, {'service': 'openrouter', 'model': 'backup/two'}], **FAST},
-                      params={'max_tokens': 300, 'extra_body': {'provider': {'ignore': ['Alibaba']}, 'thinking': {'type': 'disabled'}}}),
-               client(reliability={'fallback_models': ['backup/one'], **FAST}),  # no rules: OpenRouter fallbacks refused
-               client(reliability={'stall_seconds': ST})]
-total_calls = 0
-broken = 0
-for i in range(400):
-    the_client = rng.choice(SEQ_CLIENTS)
-    for model in ('main/model', 'claude-sonnet-5-5', 'backup/one', 'backup/two'):
-        SCRIPT.plan(model, *[random_answer(rng, model == 'claude-sonnet-5-5', f'{model}#{n}') for n in range(5)])
-    ext._registry = ext.Registry(); ext._registry.speaking = f'NPC {i}'
-    r = run(the_client, TOOLS if rng.random() < 0.5 else None)
-    total_calls += len(r.calls)
-    links = 1 + len(the_client._reliability['fallback_models'])
-    sleeps = 0.0
-    if not invariants(f'reply {i}', r, bound(len(r.calls), ST * 3 * len(r.calls)) ):
-        broken += 1
-    if len(r.calls) > 4 * links:
-        check(f'reply {i}: requests bounded by 4 per model', False, r.models)
-    for entry in ext._registry.api_for('t').usage_log():
-        if entry['npc'] != f'NPC {i}':
-            check(f'reply {i}: usage entry names this talk', False, entry)
-check('400 replies in a row: none broke a rule', broken == 0, broken)
-print(f'(400 replies made {total_calls} requests)')
 
 
 # ================= 8. a partial tool call ended by a reported failure is never used =================

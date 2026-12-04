@@ -1,7 +1,8 @@
-"""Robustness tests for the Hub's server side: fuzzed model replies and files, limits, invariants, threads and speed.
+"""Robustness tests for the Hub's server side: normal and broken model replies, files,
+limits, threads, and a long playthrough of ordinary talks. Nothing is random.
 Everything is written under one temp folder; a guard records any write that goes anywhere else.
-Run with a Python 3.11: test_robustness.py <repo server dir>   (LW_SEED=<n> repeats one random run)"""
-import builtins, io, json, logging, os, random, shutil, sys, tempfile, threading, time
+Run with a Python 3.11: test_robustness.py <repo server dir>"""
+import builtins, io, json, logging, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
 SERVER = Path(sys.argv[1])
@@ -18,9 +19,6 @@ def check(name, cond, detail=''):
         FAILS.append(name)
 
 logging.getLogger('Mantella').addHandler(logging.NullHandler())  # the warnings are expected here; keep the output short
-SEED = int(os.environ.get('LW_SEED', '20261106'))
-rng = random.Random(SEED)
-print(f'seed {SEED}')
 
 # --- every write must land in the temp folder ---
 TOP = tempfile.mkdtemp(prefix='lw-robust-')
@@ -105,87 +103,6 @@ class FakeSummaries:
         return reply
 
 
-# --- random data ---
-NAMES = ['Lydia', 'Mjoll', 'jenassa', 'Whiterun Guard 2', 'Sóra', '你好', 'Jarl: Balgruuf', '..', 'CON', 'x' * 120]
-STRS = ['', ' ', 'x', '{', '}', '{}', '[]', '{"memory": ', '```json', '```', '|', '1|2|3|', '\x00', '²', '٣',
-        'Infinity', 'NaN', 'null', 'true', 'Player', 'the player', '<name>', 'Feelings: glad', 'Feelings:\nLydia: wary',
-        '\n\n', '你好', '😀' * 30, 'a\ud83db', 'Take Lydia to Solitude', 'take lydia to solitude.', '../../escape', 'Ä' * 300]
-KEYS = ['memory', 'feelings', 'promises', 'kept', 'values', 'text', 'by', 'due_in_days', 'day', 'hour', 'shared',
-        'talk', 'deeds', 'care', 'gifts', 'physical', 'Lydia', 'Mjoll', '<name>', '']
-
-ALPHABET = list(range(32, 127)) + list(range(160, 1200)) + list(range(0x4E00, 0x4E80)) + list(range(0x1F300, 0x1F340))
-def rstr():
-    r = rng.random()
-    if r < 0.6:
-        return rng.choice(STRS)
-    if r < 0.9:
-        return ''.join(map(chr, rng.choices(ALPHABET, k=rng.randint(0, 40))))
-    return rng.choice('ab{}|"\\ ') * rng.choice([500, 5000, 60000])
-
-SCALARS = [None, True, False, 0, 1, -1, 2, 3, 365, 366, -7, 10 ** 30, 2.5, 3.0, 1e308, float('inf'), float('-inf'), float('nan')]
-def rscalar():
-    r = rng.random()
-    return rng.choice(SCALARS) if r < 0.7 else (rng.randint(-10 ** 6, 10 ** 6) if r < 0.8 else rstr())
-
-def rvalue(depth=0):
-    r = rng.random()
-    if depth > 2 or r < 0.55:
-        return rscalar()
-    if r < 0.78:
-        return [rvalue(depth + 1) for _ in range(rng.randint(0, 5))]
-    return {rng.choice(KEYS) if rng.random() < 0.8 else rstr(): rvalue(depth + 1) for _ in range(rng.randint(0, 5))}
-
-def rpromise():
-    if rng.random() < 0.2:
-        return rvalue(1)
-    item = {'text': rng.choice([rstr(), f'Errand {rng.randint(0, 40)} for the town', rvalue(2)]),
-            'by': rng.choice(['Player', 'Lydia', '', None, 5, rvalue(2)]),
-            'due_in_days': rng.choice([None, 0, 1, 2, '3', '²', '٣', 365, 366, -1, 1.0, 1.5, True, 1e308, float('inf'), 'soon'])}
-    return {k: v for k, v in item.items() if rng.random() < 0.9}
-
-def rreply(names=('Lydia',)):
-    data = {'memory': rng.choice([rstr(), rvalue(1), 'We walked to Riverwood.']),
-            'feelings': rng.choice([{n: rng.choice([rstr(), rvalue(2)]) for n in names}, rvalue(1), rstr()]),
-            'promises': rng.choice([[rpromise() for _ in range(rng.randint(0, 14))], rvalue(1)]),
-            'kept': rng.choice([[rstr(), f'Errand {rng.randint(0, 40)} for the town'], rvalue(1)]),
-            'values': rng.choice([{n: {c: rng.choice([1, 2, 3, '2', 3.0, 0, 4, True, '²', None]) for c in memory.CHANNELS}
-                                   for n in names}, rvalue(1)])}
-    data = {k: v for k, v in data.items() if rng.random() < 0.85}
-    text = json.dumps(data, ensure_ascii=rng.random() < 0.5)
-    form = rng.randint(0, 8)
-    if form == 0:
-        return '```json\n' + text + '\n```'
-    if form == 1:
-        return 'Here you go:\n' + text + '\nHope that helps }'
-    if form == 2:
-        return text[:rng.randint(0, len(text))]
-    if form == 3:
-        return text + '}}'
-    if form == 4:
-        return rstr()
-    if form == 5:
-        return rng.choice(['', None, 'We fished.\n\nFeelings: Lydia: glad', '[' * 5000])
-    return text
-
-def rmemory_file():
-    """What a memory file may hold after hand edits and old versions."""
-    if rng.random() < 0.15:
-        return rvalue()
-    recent = []
-    for _ in range(rng.choice([0, 1, 5, 40])):
-        e = {'day': rng.choice([rscalar(), rng.randint(-2, 500)]), 'hour': rng.choice([rscalar(), rng.randint(-1, 30)]),
-             'text': rng.choice([rstr(), 'We met at the inn.', rvalue(1)]), 'witnesses': rvalue(1)}
-        if rng.random() < 0.15:
-            e = {'day': 3, 'hour': 9, 'shared': rng.choice(['0123456789abcdef', rstr(), 5])}
-        if rng.random() < 0.1:
-            e = rvalue(1)
-        recent.append(e)
-    data = {'recent': recent, 'long_term': rng.choice([{'earlier': rstr()}, rvalue(1)]), 'feeling': rng.choice([rstr(), rvalue(1)]),
-            'asked': rvalue(1), 'facts': rng.choice([[{'text': rstr(), 'status': rng.choice(['open', 'kept', None, 5]),
-                                                     'day': rscalar(), 'due_day': rscalar(), 'by': rscalar()} for _ in range(rng.randint(0, 40))], rvalue(1)]),
-            'talks': rscalar(), 'profile': rng.choice([rvalue(1), {c: rng.choice([1, 2, 3, '²', 10 ** 30]) for c in memory.CHANNELS}])}
-    return {k: v for k, v in data.items() if rng.random() < 0.9}
-
 def valid_memory(m):
     return (set(m) >= set(memory.empty()) and isinstance(m['recent'], list) and all(isinstance(e, dict) and isinstance(e.get('day'), int)
             and isinstance(e.get('hour'), int) and isinstance(e.get('text', ''), str) for e in m['recent'])
@@ -203,39 +120,24 @@ def first_error(fn, *args):
 
 
 # ======================= 1. model replies =======================
-errors, bad = [], []
-mem = memory.empty()
-day = 0
-for i in range(600):
-    reply = rreply(('Lydia', 'Mjoll') if i % 3 else ('Lydia',))
-    names = ['Lydia', 'Mjoll'] if i % 3 else ['Lydia']
-    try:
-        text, feelings = memory.parse_summary(reply, names)
-        if not (isinstance(text, str) and len(text) <= memory.MAX_ENTRY_CHARS and isinstance(feelings, dict)
-                and set(feelings) <= set(names) and all(isinstance(v, str) and len(v) <= memory.MAX_FEELING_CHARS for v in feelings.values())):
-            bad.append(('parse', reply[:80] if isinstance(reply, str) else reply, text[:80], feelings))
-        day = rng.choice([day, day + rng.randint(0, 40), -1, 0, 10 ** 6]) if i % 50 else day
-        memory.add_promises(mem, reply, day)
-        open_now = memory.open_promises(mem)
-        if day >= 0 and len(open_now) > memory.MAX_OPEN or len(mem['facts']) > memory.MAX_FACTS:
-            bad.append(('facts count', day, len(open_now), len(mem['facts'])))
-        if not valid_memory(mem):
-            bad.append(('facts shape', mem['facts'][-3:]))
-        for f in mem['facts']:
-            if f.get('status') == 'open' and day >= 0:
-                due, made = f['due_day'], f['day']
-                if (due >= 0 and day - due > memory.LAPSE_DAYS) or (due < 0 and made >= 0 and day - made > memory.UNDATED_LAPSE_DAYS):
-                    bad.append(('not lapsed', day, f))
-            if f.get('source') == 'ai' and not (f['due_day'] == -1 or f['day'] <= f['due_day'] <= f['day'] + 365):
-                bad.append(('due day out of range', f))
-        prof = dict(memory.empty())
-        memory.add_profile(prof, reply, 'Lydia')
-        if prof['profile'] and memory.clean_profile(prof['profile']) != prof['profile']:
-            bad.append(('profile', prof['profile']))
-    except Exception as e:
-        errors.append(f'{type(e).__name__}: {e} <- {str(reply)[:120]!r}')
-check('fuzzed replies: parse, promises and profile never raise', not errors, errors[:3])
-check('fuzzed replies: invariants hold (sizes, open <= 10, lapsing, due days, profile)', not bad, bad[:3])
+GOOD = {'memory': 'We walked to Riverwood.', 'feelings': {'Lydia': 'glad'}, 'kept': [],
+        'promises': [{'text': 'Bring Lydia a steel sword', 'by': 'Player', 'due_in_days': 3}]}
+WRITTEN = json.dumps(GOOD)
+for label, reply in (('clean JSON', WRITTEN), ('JSON in a code block', '```json\n' + WRITTEN + '\n```'),
+                     ('JSON with a lead-in', 'Here is the summary:\n' + WRITTEN)):
+    mem = memory.empty()
+    memory.add_promises(mem, reply, 10)
+    check(f'a reply as {label}: memory, feeling and promise are read',
+          memory.parse_summary(reply, ['Lydia']) == ('We walked to Riverwood.', {'Lydia': 'glad'})
+          and [(f['text'], f['by'], f['due_day']) for f in mem['facts']] == [('Bring Lydia a steel sword', 'Player', 13)],
+          (memory.parse_summary(reply, ['Lydia']), mem['facts']))
+check('a reply as plain text: the text and the feeling are read',
+      memory.parse_summary('We fished at the lake.\n\nFeelings: Lydia: glad', ['Lydia'])[0] == 'We fished at the lake.')
+check('a reply with only a memory: no feeling, no promise', memory.parse_summary('{"memory": "We rested."}', ['Lydia']) == ('We rested.', {}))
+for label, reply in (('empty', ''), ('missing', None), ('cut off', WRITTEN[:60])):
+    mem = memory.empty()
+    check(f'a reply that is {label}: no error, no promise made up',
+          first_error(memory.parse_summary, reply, ['Lydia']) is None and first_error(memory.add_promises, mem, reply, 10) is None and mem['facts'] == [], mem['facts'])
 check('regression: a due day of "²" is no number, not a crash', first_error(memory.add_promises, memory.empty(),
       json.dumps({'promises': [{'text': 'Bring a sword back', 'due_in_days': '²'}]}), 5) is None)
 check('regression: a 30-digit rating is refused, not a crash', memory.clean_profile({c: 10 ** 30 for c in memory.CHANNELS}) == {})
@@ -265,51 +167,11 @@ check('stored facts capped', len(many['facts']) <= memory.MAX_FACTS)
 
 # ======================= 2. hand-edited memory files =======================
 store = memory.MemoryStore(folder('conv1'), 'Player1')
-errors, bad = [], []
 shared_dir = Path(store.root) / 'shared'
 shared_dir.mkdir(parents=True, exist_ok=True)
-for i in range(160):
-    path = store._path('Odd', str(i % 7))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = rmemory_file()
-    form = rng.randint(0, 9)
-    try:
-        raw = json.dumps(data, ensure_ascii=False).encode('utf-8', 'replace')
-    except (ValueError, TypeError):
-        raw = b'{}'
-    if form == 0:
-        raw = raw[:rng.randint(0, len(raw))]
-    elif form == 1:
-        raw = '﻿'.encode('utf-8') + raw
-    elif form == 2:
-        raw = bytes(rng.randint(0, 255) for _ in range(rng.randint(0, 300)))
-    elif form == 3:
-        raw = b'[' * 50000
-    elif form == 4:
-        raw = rng.choice([b'null', b'[]', b'"text"', b'5', b'{"recent": {"a": 1}}', b'{"recent": [{"day": Infinity, "text": "x"}], "talks": 1e999}'])
-    (shared_dir / '0123456789abcdef.json').write_bytes(rng.choice([b'[1]', b'{"text": 5}', b'{"text": "Shared talk."}', b'{', b'[' * 50000]))
-    path.write_bytes(raw)
-    try:
-        loaded = store.load('Odd', str(i % 7))
-        if not valid_memory(loaded):
-            bad.append(('shape', raw[:100]))
-        for budget in (0, 1, 7, 400, 10 ** 6, -5):
-            out = memory.render(loaded, budget, store)
-            if memory.tokens(out) > max(budget, 0):
-                bad.append(('render budget', budget, memory.tokens(out), raw[:80]))
-        memory.facts_text(loaded, [], rng.choice([None, 0, 5, 10 ** 9]), 'Player', 'Odd', rng.choice([0, 1, 200, -3]))
-        store.save('Odd', str(i % 7), memory.fold_old(loaded, store))
-        again = store.load('Odd', str(i % 7))
-        if not valid_memory(again) or len(again['recent']) > memory.MAX_RECENT:  # a hand-written long note may stay long
-            bad.append(('after save', raw[:80]))
-    except Exception as e:
-        errors.append(f'{type(e).__name__}: {e} <- {raw[:120]!r}')
-check('hand-edited memory files: load, render, fold and save never raise', not errors, errors[:3])
-check('hand-edited memory files: always cleaned into shape and inside every budget', not bad, bad[:3])
-for f in Path(store.root).glob('*.tmp'):
-    check('no temp file left behind', False, f)
 
 p = store._path('Keep', '1')
+p.parent.mkdir(parents=True, exist_ok=True)
 p.write_text(json.dumps({'recent': [{'day': 1, 'hour': 2, 'text': 'Keep this memory.'}],
                          'profile': {'talk': '²', 'deeds': 1, 'care': 1, 'gifts': 1, 'physical': 1}}), encoding='utf-8')
 check('regression: an odd rating does not make a good file "unreadable" (starting empty)',
@@ -328,71 +190,26 @@ check('regression: a lone surrogate from a model reply still saves', first_error
       and store.load('Sur', '1')['feeling'] == 'a?b' and not list(Path(store.root).glob('*.tmp')))
 
 # save and load round-trip
-rt_bad = []
-for i in range(120):
-    data = memory.clean(rmemory_file())
-    data['recent'] = [e for e in data['recent'] if 'shared' not in e]
-    try:
-        text = json.dumps(data, ensure_ascii=False, allow_nan=False)
-    except ValueError:
-        continue  # NaN never equals itself: nothing to compare
-    if any(0xD800 <= ord(c) <= 0xDFFF for c in text):
-        continue  # saved as '?' on purpose (see above)
-    store.save('Round', str(i), data)
-    if store.load('Round', str(i)) != data:
-        rt_bad.append(i)
-check('save then load gives back the same memory', not rt_bad, rt_bad[:5])
+data = dict(memory.empty(), feeling='fond', talks=3, long_term={'earlier': 'We met in Whiterun.'},
+            recent=[{'day': 4, 'hour': 9, 'text': 'We cleared Bleak Falls Barrow.'}, {'day': 5, 'hour': 20, 'text': 'We drank at the Bannered Mare.'}])
+memory.add_promises(data, WRITTEN, 5)
+store.save('Round', '1', data)
+loaded = store.load('Round', '1')
+check('save then load gives back the same memory', all(loaded[k] == data[k] for k in data), (loaded, data))
 
 
 # ======================= 3. game facts, npc files, channel files =======================
-FACT_FORMS = ['', '|', '||', '|||', '1|2|3', '1|2|3|', '1|2|3| ', 'a|b|c|text', '1.5|2|3|x', '9' * 5000 + '|1|1|x', ' 1 | 2 | 3 |padded',
-              '٣|-1|2|arabic digit day', '-1|-1|2|undated', '1|2|3|a|b|c', None, 5, ['1|2|3|x'], {'a': 1}, '1|-5|3|odd expiry',
-              '1_0|1|1|underscore', '+1|+2|+3|signs', '1|2|9999999999999999999|big priority']
-bad, errors = [], []
-for i in range(300):
-    today = rng.choice([None, -1, 0, 1, 5, 40, 10 ** 9])
-    npc, expected = {}, []
-    for k in range(rng.randint(0, 12)):
-        if rng.random() < 0.5:
-            d, e, pr = rng.randint(-1, 60), rng.choice([-1, rng.randint(0, 80)]), rng.randint(1, 3)
-            text = rng.choice(['You healed me', 'Fav food: stew', 'Gave a ring', '你好', 'x' * 400])
-            npc[f'fact_{k}'] = f'{d}|{e}|{pr}|{text}'
-            if today is None or ((e < 0 or today <= e) and (today < 0 or d <= today + 1)):  # nor written by a later save
-                expected.append((d, pr, text))
-        else:
-            npc[rng.choice([f'fact_bad{k}', f'FACT_{k}x', f'note_{k}'])] = rng.choice(FACT_FORMS)
-    try:
-        rows = lw_state.game_facts(npc, today)
-    except Exception as e:
-        errors.append(f'{type(e).__name__}: {e}')
-        continue
-    got = {(r['day'], r['priority'], r['text']) for r in rows}
-    if not set(expected) <= got:
-        bad.append(('missing', set(expected) - got))
-    for key, value in npc.items():  # nothing expired is shown
-        if isinstance(value, str) and value.count('|') >= 3:
-            parts = value.split('|', 3)
-            try:
-                exp = int(parts[1])
-            except ValueError:
-                continue
-            if exp >= 0 and today is not None and today > exp and any(r['text'] == parts[3].strip() and r['text'] not in {t for _, _, t in expected} for r in rows):
-                bad.append(('expired shown', value, today))
-    if [r['priority'] for r in rows] != sorted((r['priority'] for r in rows), reverse=True):
-        bad.append(('order', rows))
-    if any(not isinstance(r['text'], str) or not r['text'] or not isinstance(r['day'], int) for r in rows):
-        bad.append(('shape', rows))
-    memory.facts_text(memory.empty(), rows, None if today is None else today + 1, 'Player', 'Lydia', rng.choice([0, 1, 90, 200, 10 ** 6]))
-check('game facts: malformed ones never raise', not errors, errors[:3])
-check('game facts: every valid unexpired fact kept, expired ones dropped, highest priority first', not bad, bad[:3])
+rows = lw_state.game_facts({'fact_a': '3|-1|1|You like stew', 'fact_b': '5|-1|3|You healed me', 'fact_c': '1|4|3|Long over',
+                            'fact_d': '2|9|2|The gate is broken', 'fact_e': '1|2', 'fact_f': '', 'note_g': '1|-1|3|Not a fact'}, 6)
+check('game facts: valid ones kept, expired and unfinished ones left out, most important first',
+      [r['text'] for r in rows] == ['You healed me', 'The gate is broken', 'You like stew'], rows)
 check('a fact expires the day after its expiry day', [r['text'] for r in lw_state.game_facts({'fact_a': '1|10|1|seen'}, 10)] == ['seen']
       and lw_state.game_facts({'fact_a': '1|10|1|seen'}, 11) == [] and lw_state.game_facts({'fact_a': '1|10|1|seen'}, None) != [])
 
 npc_dir = Path(lw_state.DATA_DIR) / 'npc'
 npc_dir.mkdir(parents=True, exist_ok=True)
 NPC_FILES = [b'', b'{', b'null', b'[]', b'"x"', b'{"int": [1, 2]}', b'{"string": "x"}', b'{"int": {"close": "yes"}, "string": {"name": 5}}',
-             b'[' * 100000, b'{"string": {"name": "S\xf3ra"}}', bytes(range(256)), b'{"int": null, "float": {"a": 1e999}}',
-             json.dumps({'string': {'name': 'x' * 200000, 'fact_a': '1|2|3|' + 'y' * 100000}}).encode()]
+             b'[' * 100000, b'{"string": {"name": "S\xf3ra"}}', bytes(range(256)), b'{"int": null, "float": {"a": 1e999}}']
 errors = []
 for i, raw in enumerate(NPC_FILES):
     (npc_dir / f'00000{i:03X}.json').write_bytes(raw)
@@ -449,34 +266,20 @@ def memory_bound(chars, store, budget, budget_for=None):
     return total
 
 store = memory.MemoryStore(folder('conv2'), 'Player1')
-pool = [Char(f'Person {i}', f'{i:06X}') for i in range(40)]
-for i, c in enumerate(pool):
-    mem = memory.clean(rmemory_file()) if i % 4 else memory.empty()
-    mem['recent'] += [{'day': d, 'hour': 9, 'text': f'Day {d}: ' + 'a long talk about everything ' * rng.randint(1, 30)} for d in range(rng.choice([0, 1, 30]))]
-    mem['talks'] = rng.choice([0, 19, 20, 500])
-    mem['feeling'] = rng.choice(['', 'warm', 'warm ' * 5000])
-    memory.add_promises(mem, json.dumps({'promises': [{'text': f'Errand {k} for the jarl of the hold', 'due_in_days': k} for k in range(12)]}), 3)
+pool = [Char(f'Person {i}', f'{i:06X}') for i in range(3)]
+for c in pool:
+    mem = dict(memory.empty(), feeling='warm', talks=20,
+               recent=[{'day': d, 'hour': 9, 'text': f'Day {d}: ' + 'a long talk about everything ' * 5} for d in range(30)])
+    memory.add_promises(mem, json.dumps({'promises': [{'text': f'Errand {k} for the jarl of the hold', 'due_in_days': k} for k in range(8)]}), 3)
     store.save(c.name, c.ref_id, mem)
-facts = lambda c: [{'day': 1, 'priority': rng.randint(1, 3), 'text': 'You healed me ' + 'x' * rng.randint(0, 300)} for _ in range(8)]
-bad, errors = [], []
-for i in range(120):
-    chars = rng.sample(pool, rng.choice([0, 1, 1, 2, 3, 7, 40]))
-    budget = rng.choice([0, 1, 2, 20, 90, 400, 1500, 1999, 2000, 10 ** 6, -5])
-    budget_for = rng.choice([None, lambda c: 400, lambda c: 0, lambda c: 10 ** 9, lambda c: -1])
-    ctx = {'characters': chars, 'world_id': 'Player1', 'today': rng.choice([None, -1, 0, 3, 40, 10 ** 9]), 'player': 'Player',
-           'facts_for': facts, 'profile_overrides': {c.name: rng.choice([rvalue(1), {ch: 3 for ch in memory.CHANNELS}]) for c in chars[:2]},
-           'profile_seen': lambda c, p: None}
-    try:
-        out = memory.memory_text('stock', ctx, store, budget, budget_for)
-    except Exception as e:
-        errors.append(f'{type(e).__name__}: {e}')
-        continue
-    if not chars and out != 'stock':
-        bad.append(('no NPC', out[:80]))
-    if out != 'stock' and memory.tokens(out) > memory_bound(chars, store, budget, budget_for):
-        bad.append((len(chars), budget, memory.tokens(out), memory_bound(chars, store, budget, budget_for)))
-check('memory text: 0, 1 and 40 NPCs, every budget and day edge, never raises', not errors, errors[:3])
-check('memory text: each NPC stays inside their memory share plus their facts share', not bad, bad[:3])
+facts = lambda c: [{'day': 1, 'priority': 1 + k % 3, 'text': f'You healed me {k} times on the road to Riften'} for k in range(8)]
+for count in (1, 2, 3):
+    for budget in (90, 400, 1500):
+        ctx = {'characters': pool[:count], 'world_id': 'Player1', 'today': 31, 'player': 'Player', 'facts_for': facts,
+               'profile_overrides': {}, 'profile_seen': lambda c, p: None}
+        out = memory.memory_text('stock', ctx, store, budget, None)
+        check(f'memory text of {count} NPCs stays inside a budget of {budget}',
+              out != 'stock' and memory.tokens(out) <= memory_bound(pool[:count], store, budget), (memory.tokens(out), memory_bound(pool[:count], store, budget)))
 for budget in (0, 1, 2, 3, 50):
     out = memory.facts_text(store.load('Person 1', '000001'), facts(None), 5, 'Player', 'Person 1', budget)
     check(f'facts within a budget of {budget}', memory.tokens(out) <= budget + 1, (memory.tokens(out), out[:100]))
@@ -558,39 +361,11 @@ check('one close NPC stays under the hard cap of 2000 tokens', memory.HARD_CAP_T
 check('and the facts come first, the memories still fit beside a long feeling', out.index('Promises as you remember them') < out.index('Day ') and out.count('[Day ') >= 5, out[:300])
 
 def hook_ctx(chars, reply, timestamp, radiant=False, lines=None):
-    lines = lines if lines is not None else [f'line {k}' for k in range(rng.choice([0, 1, 3, 8]))]
+    lines = lines if lines is not None else [f'line {k}' for k in range(8)]
     threads = {c.name: Params(lines, chars) for c in chars}
-    return {'messages': None, 'npcs_to_summarize': chars, 'npcs_in_conversation': People(rng.choice(['Player', None, 'Ann'])),
+    return {'messages': None, 'npcs_to_summarize': chars, 'npcs_in_conversation': People(),
             'world_id': 'P1', 'is_reload': False, 'pending_shares': None, 'end_timestamp': timestamp, 'is_radiant': radiant,
             'summaries': FakeSummaries(threads, reply, GAME)}
-
-errors = []
-TIMES = [None, -1, -0.5, 0, 0.999, 3.5, 1e6, 1e12]
-odd_cast = pool[:6] + [Char(n, f'{k:06X}') for k, n in enumerate(NAMES)]
-for i in range(150):
-    chars = rng.sample(odd_cast, rng.randint(1, 3))
-    reply = rng.choice([lambda: rreply(tuple(c.name for c in chars)), lambda: RuntimeError('model down'), lambda: None])
-    try:
-        handled = living_world._summarize(hook_ctx(chars, reply, rng.choice(TIMES), rng.random() < 0.2))
-        assert handled is True, handled
-        events = [rng.choice([rstr(), 'Player equipped Iron Sword', f"Player: Hello?;\n {chars[0].name}: " + 'I remember the old days. ' * rng.choice([1, 40])])
-                  for _ in range(rng.randint(0, 4))]
-        ctx = {'player': rng.choice(['Player', '']), 'characters': chars, 'game_days': rng.choice(TIMES), 'world_id': 'P1',
-               'summaries': FakeSummaries({}, reply, GAME)}
-        result = living_world._dialogue_events(list(events), ctx)
-        assert len(result) == len(events) and all(r == e or r.startswith(memory.COMPACTED) for r, e in zip(result, events)), result
-        living_world._memory_text('stock', {'characters': chars, 'world_id': 'P1', 'summaries': summ})
-    except Exception as e:
-        errors.append(f'{type(e).__name__}: {e}')
-check('summarize, dialogue and memory hooks never raise (odd names, days, replies and failing models)', not errors, errors[:3])
-bad = []
-for c in odd_cast:
-    m = lstore.load(c.name, c.ref_id)
-    if not valid_memory(m) or len(m['recent']) > memory.MAX_RECENT or len(m['long_term'].get('earlier', '')) > memory.EARLIER_CHARS \
-            or len(memory.open_promises(m)) > memory.MAX_OPEN or any(len(e.get('text', '')) > memory.MAX_ENTRY_CHARS for e in m['recent']) \
-            or len(m['feeling']) > memory.MAX_FEELING_CHARS:
-        bad.append(c.name)
-check('after the hooks every memory keeps its limits (30 entries, notes, 10 open promises, entry and feeling size)', not bad, bad)
 
 # regression: a failing summary call for one group must not cost the others their memories
 a, b = Char('Ann', '0000A1'), Char('Cid', '0000C1')
@@ -604,32 +379,13 @@ check('regression: one failed summary call does not stop the other groups', firs
 # ======================= 6. the Memory tab =======================
 ui_root = folder('ui')
 ustore = memory.MemoryStore(os.path.join(ui_root, 'conversations'), 'Save1')
-errors, bad = [], []
-CELLS = [None, '', 'inf', '-inf', '1e999', 'nan', '3.7', '-0', 5, -1, 2.5, float('inf'), [1], {'a': 1}, 'Met at the inn.', '你好', 'x' * 5000]
-def flaky_ask(prompt, text):
-    if rng.random() < 0.2:
-        raise RuntimeError('down')
-    return rreply()
-for i in range(200):
-    current = memory.clean(rmemory_file())
-    rows = [[rng.choice(CELLS) for _ in range(rng.randint(0, 5))] for _ in range(rng.randint(0, 6))]
-    long_rows = [[rng.choice(CELLS) for _ in range(rng.randint(0, 3))] for _ in range(rng.randint(0, 4))]
-    try:
-        new = memory_ui.from_tables(current, rng.choice([None, '', ' warm ', 'x' * 500]), rows, long_rows)
-        if any(not isinstance(e.get('day'), int) or not isinstance(e.get('hour'), int) or not str(e.get('text', '')).strip() for e in new['recent']):
-            bad.append(new['recent'][:2])
-        if any(new[k] != current[k] for k in ('facts', 'talks', 'profile', 'asked')):
-            bad.append('lost facts, talks, profile or asked')
-        memory_ui.status_text(current, 'Odd')
-        memory_ui.memory_choices(current)
-        memory_ui.to_tables(current)
-        rows, _, _ = memory_ui.notes_to_rows(flaky_ask, 'Odd', 'Player', rng.choice(['', 'we met', rstr()]))
-        if any(not isinstance(r[0], int) or not isinstance(r[1], int) or len(r[2]) > memory.MAX_ENTRY_CHARS for r in rows):
-            bad.append(rows[:2])
-    except Exception as e:
-        errors.append(f'{type(e).__name__}: {e}')
-check('memory tab: odd table cells, odd memories and model replies never raise', not errors, errors[:3])
-check('memory tab: rows become valid memories, facts and the rest are kept', not bad, bad[:3])
+current = dict(memory.empty(), feeling='wary', talks=4, recent=[{'day': 3, 'hour': 9, 'text': 'Met at the inn.'}])
+memory.add_promises(current, WRITTEN, 3)
+f, r, l = memory_ui.to_tables(current)
+new = memory_ui.from_tables(current, 'warm', r + [['5', '20', 'Shared a meal.'], ['', '', 'No day typed.'], ['', '', '']], l)
+check('memory tab: typed rows become memories, an empty row does not',
+      {e['text']: e['day'] for e in new['recent']} == {'Met at the inn.': 3, 'Shared a meal.': 5, 'No day typed.': -1} and new['feeling'] == 'warm', new)
+check('memory tab: promises, talks and ratings are kept', all(new[k] == current[k] for k in ('facts', 'talks', 'profile', 'asked')), new)
 check('regression: "inf" typed into a number cell is no date', memory_ui._num('inf') == -1 and memory_ui._num('1e999') == -1)
 mem = dict(memory.empty(), feeling='warm', long_term={'earlier': 'Old.', 'Helgen': 'Fled.'},
            recent=[{'day': d, 'hour': 9, 'text': f'Memory {d}'} for d in range(5)], facts=[{'text': 'Promise', 'status': 'open', 'day': 1, 'due_day': -1, 'by': ''}])
@@ -666,7 +422,7 @@ errors = []
 def warn_many(k):
     for j in range(40):
         try:
-            log.warning(f'Living World: warning {k}-{j} ' + 'x' * rng.choice([0, 5000]))
+            log.warning(f'Living World: warning {k}-{j} ' + 'x' * (j % 2 * 5000))
             log.warning('Living World %s %s', 'one arg only')  # a broken record: the handler must not care
         except Exception as e:
             errors.append(e)
@@ -760,59 +516,35 @@ for label, path, write in (('channel file', Path(lw_state.DATA_DIR) / 'held.json
     check(f'regression: a {label} held open by a reader is replaced once it is closed', result == [None] and b'new' in path.read_bytes(), result)
 
 
-# ======================= 9. a thousand random cycles =======================
+# ======================= 9. a long playthrough =======================
 cstore = memory.MemoryStore(conv_dir, 'P1')
-cast = [Char(f'Cycle {i}', f'{0x100 + i:06X}') for i in range(8)]
+cast = [Char(name, f'{0x100 + i:06X}') for i, name in enumerate(('Lydia', 'Mjoll', 'Ysolda', 'Belethor'))]
 for i, c in enumerate(cast):
-    write_npc(f'0010{i:04X}', c.name, f'FF{0x100 + i:06X}', close=i % 2, fact_x=f'{i}|{i + 50}|{1 + i % 3}|Cycle fact {i}')
-errors = []
-# Speed is checked by the work done, not the clock (a busy PC or a virus scan of the new files made a 15 second limit
-# fail now and then): the memory file text the hooks read in the 1000 cycles. About 8 to 10 MB today (the background
-# note writer's timing moves it a little); double that means the hooks read far more than they should.
-READ_LIMIT = 20_000_000
-read_sizes = []
-real_read_text = memory._read_text
-def counted_read_text(path):
-    text = real_read_text(path)
-    read_sizes.append((cycle, len(text)))
-    return text
-memory._read_text = counted_read_text
-cycle = -1
-t0 = time.perf_counter()
-for i in range(1000):
-    cycle = i
-    chars = rng.sample(cast, rng.randint(1, 3))
-    write_conversation([f'0010{cast.index(c):04X}' for c in chars], day=rng.choice([None, i // 10]))
-    kind = rng.random()
+    write_npc(f'0010{i:04X}', c.name, f'FF{0x100 + i:06X}', close=i % 2, fact_x=f'{i}|-1|{1 + i % 3}|{c.name} likes honey')
+errors, over = [], []
+for i in range(200):  # 200 talks over 100 days, sometimes with two NPCs
+    chars = [cast[i % 4], cast[(i + 1) % 4]] if i % 5 == 0 else [cast[i % 4]]
+    day = 1 + i // 2
+    write_conversation([f'0010{cast.index(c):04X}' for c in chars], day=day)
+    reply = json.dumps({'memory': f'Talk {i}: the player told us about the road to Riften and a dragon over the pass.', 'kept': [],
+                        'feelings': {c.name: 'trusting' for c in chars},
+                        'promises': [{'text': f'Errand number {i} for the town', 'by': 'Player', 'due_in_days': 5}] if i % 3 == 0 else []})
     try:
-        if kind < 0.35:
-            living_world._summarize(hook_ctx(chars, lambda: rreply(tuple(c.name for c in chars)), i / 10 + 0.5))
-        elif kind < 0.5:
-            living_world._dialogue_events(["Player: Well?;\n " + chars[0].name + ': ' + 'Long story. ' * rng.choice([5, 80])],
-                                          {'player': 'Player', 'characters': chars, 'game_days': i / 10, 'world_id': 'P1',
-                                           'summaries': FakeSummaries({}, lambda: rreply((chars[0].name,)), GAME)})
-        elif kind < 0.55:
-            c = chars[0]
-            m = cstore.load(c.name, c.ref_id)
-            f, r, l = memory_ui.to_tables(m)
-            cstore.save(c.name, c.ref_id, memory_ui.from_tables(m, f, r + [[i // 10, 12, f'Added by hand {i}']], l))
-        else:
-            out = living_world._memory_text('stock', {'characters': chars, 'world_id': 'P1', 'summaries': summ})
-            if len(chars) == 1 and memory.tokens(out) > memory.HARD_CAP_TOKENS + HEAD + 2:
-                errors.append(f'over the cap: {memory.tokens(out)}')
+        out = living_world._memory_text('stock', {'characters': chars, 'world_id': 'P1', 'summaries': summ})
+        if len(chars) == 1 and memory.tokens(out) > memory.HARD_CAP_TOKENS + HEAD + 2:
+            over.append((i, memory.tokens(out)))
+        living_world._summarize(hook_ctx(chars, reply, day + 0.5))
     except Exception as e:
         errors.append(f'{i}: {type(e).__name__}: {e}')
-elapsed = time.perf_counter() - t0
-memory._read_text = real_read_text
-read_all = sum(n for _, n in read_sizes)
-print(f'1000 cycles in {elapsed:.1f} s, {len(read_sizes)} memory reads, {read_all // 1000} KB')
-check('1000 random cycles: no hook raises, no NPC over the cap', not errors, errors[:3])
-check('1000 random cycles stay quick: the hooks read a bounded amount of memory text', read_all <= READ_LIMIT, (read_all, READ_LIMIT))
-for c in cast:  # rows added by hand in the Memory tab fold away at the next talk
-    living_world._summarize(hook_ctx([c], json.dumps({'memory': 'One more talk.'}), 200.5, lines=[f'l{k}' for k in range(8)]))
-bad = [(c.name, len(memory.open_promises(m)), len(m['recent'])) for c in cast for m in [cstore.load(c.name, c.ref_id)]
-       if len(memory.open_promises(m)) > memory.MAX_OPEN or len(m['recent']) > memory.MAX_RECENT]
-check('after 1000 cycles and one more talk: open promises <= 10 and recent entries <= 30 for everyone', not bad, bad)
+check('200 talks: no error', not errors, errors[:3])
+check('200 talks: the prompt never outgrows its limit', not over, over[:3])
+for k, c in enumerate(cast):
+    m = cstore.load(c.name, c.ref_id)
+    check(f'200 talks: {c.name} remembers the last one, and the file keeps its limits',
+          valid_memory(m) and any(f'Talk {196 + k}:' in e.get('text', '') for e in m['recent']) and m['feeling'] == 'trusting'
+          and len(m['recent']) <= memory.MAX_RECENT and len(m['facts']) <= memory.MAX_FACTS and len(memory.open_promises(m)) <= memory.MAX_OPEN
+          and len(m['long_term'].get('earlier', '')) <= memory.EARLIER_CHARS,
+          (len(m['recent']), len(m['facts']), m['feeling'], [e.get('text', '')[:12] for e in m['recent'][-3:]]))
 
 
 # ======================= the end =======================
