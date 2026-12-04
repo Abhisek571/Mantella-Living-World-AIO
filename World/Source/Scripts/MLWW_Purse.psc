@@ -8,10 +8,12 @@ Form Function Gold() global
 	Return Game.GetFormFromFile(0x00000F, "Skyrim.esm")
 EndFunction
 
+; Gold they no longer carry is not theirs any more: what the player stores on them later does not count for it.
 int Function Has(Actor akNpc) global
 	int purse = StorageUtil.GetIntValue(akNpc, "MLWW_Purse")
 	int carried = akNpc.GetItemCount(Gold())
 	If purse > carried
+		StorageUtil.SetIntValue(akNpc, "MLWW_Purse", carried)
 		Return carried
 	EndIf
 	Return purse

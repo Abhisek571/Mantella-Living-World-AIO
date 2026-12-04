@@ -52,7 +52,7 @@ float Property PRICE_MIN = 0.5 AutoReadOnly
 float Property PRICE_MAX = 1.5 AutoReadOnly
 int Property MAX_CARRY = 4 AutoReadOnly   ; items named in carry_items
 int Property MAX_STOCK = 5 AutoReadOnly   ; items named in stock
-int Property MAX_SCAN = 150 AutoReadOnly  ; inventory entries looked at, at most
+int Property MAX_SCAN = 150 AutoReadOnly  ; inventory entries looked at for a list, at most
 int Property AMOUNT_MAX = 250000 AutoReadOnly  ; largest gold amount or price an action can name
 int Property COUNT_MAX = 1000 AutoReadOnly  ; largest count an action can name (the action file's maximum)
 int Property LOAN_DAYS_MAX = 90 AutoReadOnly  ; longest loan an action can name (the action file's maximum)
@@ -721,6 +721,9 @@ Function WriteCarry(Actor akNpc)
 		Return  ; a generic NPC shares the per-base file with others of its kind (as MLWW_Facts.Sync): never written
 	EndIf
 	string path = DIR + MLWW_Util.BaseId(akNpc) + ".json"
+	If MLWW_Util.FileIsOthers(akNpc, path)
+		Return
+	EndIf
 	JsonUtil.SetIntValue(path, "carry_gold", akNpc.GetItemCount(Gold()))
 	JsonUtil.SetStringValue(path, "carry_items", Best(akNpc, akNpc, MAX_CARRY, false))
 	ObjectReference chest = Chest(akNpc)
@@ -917,18 +920,25 @@ Form Function FindItem(ObjectReference akIn, string asName)
 	Form holds = None
 	int holdsLen = 0
 	int i = 0
-	While forms && i < forms.Length && i < MAX_SCAN
+	While forms && i < forms.Length  ; every entry: the item meant may be the last one
 		Form f = forms[i]
-		If Handable(f, akIn, questItems)
-			string name = f.GetName()
-			If name == asName  ; Papyrus compares strings without case
-				Return f
-			EndIf
+		string name = ""
+		If f
+			name = f.GetName()
+		EndIf
+		If name != ""
+			; the name decides first: Handable counts the item, too slow for every entry of a big inventory
 			int len = StringUtil.GetLength(name)
-			If StringUtil.Find(name, asName) >= 0 && (!inside || len < insideLen)
-				inside = f
-				insideLen = len
-			ElseIf StringUtil.Find(asName, name) >= 0 && (!holds || len > holdsLen)
+			If name == asName  ; Papyrus compares strings without case
+				If Handable(f, akIn, questItems)
+					Return f
+				EndIf
+			ElseIf StringUtil.Find(name, asName) >= 0
+				If (!inside || len < insideLen) && Handable(f, akIn, questItems)
+					inside = f
+					insideLen = len
+				EndIf
+			ElseIf StringUtil.Find(asName, name) >= 0 && (!holds || len > holdsLen) && Handable(f, akIn, questItems)
 				holds = f
 				holdsLen = len
 			EndIf

@@ -2,6 +2,7 @@
 the loan mod. No game needed.
 usage: py -3 test/check_debts.py"""
 import os
+import random
 import re
 import sys
 from pathlib import Path
@@ -23,6 +24,7 @@ class LoanMod:
 
     def __init__(self, version):
         self.version, self.owed, self.terms, self.visits, self.accepts = version, {}, {}, [], True
+        self.interest_due = {}  # added by the next payment
 
     def need(self, version):
         if self.version < version:
@@ -42,8 +44,9 @@ class LoanMod:
         return True
 
     def Pay(self, npc, amount, take=True):
-        self.owed[npc] -= amount
-        return amount
+        owed = self.owed[npc] + self.interest_due.pop(npc, 0)
+        self.owed[npc] = owed - min(amount, owed)
+        return min(amount, owed)
 
     def InterestDays(self):
         self.need(120)
@@ -155,6 +158,18 @@ for name, row, want in (('a child owes nothing', {'who': 'Mila', 'whom': 'Bellat
     send(game, request(game, **row))
     check(f'request: {name}', result(game) == want and not game.boxes and rows(game) == [], (result(game), game.boxes))
 
+# typed in a talk: only a save that had that talk asks (an older save of the same day was loaded, the file still has the row)
+game = new_game()
+game.storage.SetStringValue(None, 'MLW_TalkLast', '4-earlier')
+send(game, request(game, who='Lydia', whom='Bellator', talk='5-later'))
+check('request: typed in a talk this save never had', result(game) is None and not game.boxes and rows(game) == [], game.boxes)
+game.answers += ['Make it real'] * 3
+game.storage.SetStringValue(None, 'MLW_TalkId', '6-now')
+game.MLWW_Ledger.HandleRequests()
+game.storage.SetStringValue(None, 'MLW_TalkId', '7-next')
+send(game, *(request(game, n, who='Lydia', whom='Bellator', talk=talk) for n, talk in enumerate(('4-earlier', '6-now', '7-next'), 11)))
+check('request: typed in the last, a former or the running talk of this save', len(rows(game)) == 3, rows(game))
+
 game = new_game()
 game.player.IsInCombat = lambda: True
 send(game, request(game, who='Lydia', whom='Bellator'))
@@ -174,7 +189,104 @@ check('what both owe each other is set off, no gold moves', owed == 300 and (gam
 line = game.MLWW_Loans.Text(nazeem, 'Kai')
 check('the fact says what for', line == 'Kai has a debt to them for the house, 300 gold unpaid, to be repaid within 7 days', line)
 send(game, {'id': 'x-d1', 'kind': 'cancel', 'target': 'd1', 'player': 'Kai', 'day': game.day})
-check('taken back: the debt ends without a question', game.MLWW_Loans.Owed(nazeem) == 0 and result(game) == 'cancelled' and len(game.boxes) == 2)
+check('taken back: the debt ends without a question, what they owe stays', game.MLWW_Loans.Owed(nazeem) == -200 and result(game) == 'cancelled' and len(game.boxes) == 2)
+
+# --- taking back one debt among others --------------------------------------------------------------------------------
+def typed(game, number, gold, npc='Nazeem', **row):
+    """A typed debt made real: gold the player owes, below 0 gold they owe the player."""
+    who, whom = ('Kai', npc) if gold > 0 else (npc, 'Kai')
+    game.answers.append('Make it real')
+    send(game, request(game, number, who=who, whom=whom, amount=abs(gold), **row))
+
+
+def take_back(game, number):
+    send(game, {'id': f'x-d{number}', 'kind': 'cancel', 'target': f'd{number}', 'player': 'Kai', 'day': game.day})
+
+
+def after(*steps, loan_mod=0):
+    """(owed in all, in the loan mod, kept here) with Nazeem after steps: ('lend', gold), ('typed', number, gold), ('pay', gold) to them
+    (below 0: to the player), ('paid in the loan mod', gold), ('days', n), ('back', number)."""
+    game = new_game(loan_mod=loan_mod)
+    npc = game.people['Nazeem']
+    does = {'lend': lambda gold, rate=0: game.MLWW_Loans.Lend(npc, gold, 7, rate), 'typed': lambda n, gold: typed(game, n, gold),
+            'pay': lambda gold: game.MLWW_Loans.Repay(npc, gold), 'paid in the loan mod': lambda gold: game.loans.Pay(npc, gold),
+            'days': lambda n: pass_days(game, n), 'back': lambda n: take_back(game, n)}
+    for name, *values in steps:
+        does[name](*values)
+    return game.MLWW_Loans.Owed(npc), game.loans.Owed(npc), game.MLWW_Loans.Own(npc)
+
+
+for name, steps, want in (
+        ('alone', [('typed', 1, 500), ('back', 1)], 0),
+        ('set off against a loan: the loan is back', [('lend', 300), ('typed', 1, -500), ('back', 1)], 300),
+        ('set off in full, a day later', [('lend', 500), ('typed', 1, -500), ('days', 2), ('back', 1)], 500),
+        ('partly paid, then another loan: the other loan stays', [('typed', 1, 500), ('pay', 400), ('lend', 1000), ('back', 1)], 1000),
+        ('on top of an older loan: payments cleared that first', [('lend', 300), ('typed', 1, 500), ('pay', 400), ('back', 1)], 0),
+        ('paid off: nothing more happens', [('typed', 1, 500), ('pay', 500), ('lend', 200), ('back', 1)], 200),
+        ('what they owe, partly paid', [('typed', 1, -500), ('pay', -200), ('lend', -100), ('back', 1)], -100),
+        ('the first of two typed ones', [('typed', 1, 500), ('typed', 2, 200), ('pay', 100), ('back', 1)], 200),
+        ('both, one after the other', [('typed', 1, 500), ('typed', 2, 200), ('back', 1), ('back', 2)], 0)):
+    owed = after(*steps)[0]
+    check(f'taken back: {name}', owed == want, owed)
+
+for name, steps, want in (
+        ('the real loan is untouched', [('lend', 1000, 10), ('typed', 1, 200), ('back', 1)], (1100, 1100, 0)),
+        ('kept in the loan mod', [('typed', 1, 500), ('lend', 100), ('back', 1)], (100, 0, 100)),
+        ('partly paid in the loan mod itself', [('typed', 1, 500), ('paid in the loan mod', 400), ('back', 1)], (0, 0, 0)),
+        ('set off against what they owe', [('lend', -200), ('typed', 1, 500), ('back', 1)], (-200, 0, -200)),
+        ('set off by what they borrowed later', [('typed', 1, 500), ('lend', -300), ('back', 1)], (-300, 0, -300)),
+        ('what they owe, set off against the loan', [('lend', 1000), ('typed', 1, -300), ('back', 1)], (1000, 700, 300))):
+    owed = after(*steps, loan_mod=131)
+    check(f'taken back with the loan mod: {name}', owed == want, owed)
+
+dice = random.Random(7)
+for _ in range(60):  # any order of debts and payments, against a plain list of who owes what
+    steps, book = [], []  # book: [typed number or 0, gold still unpaid], oldest first
+    for number in range(1, 8):
+        net = sum(gold for _, gold in book)
+        kind = dice.choice(('lend', 'typed', 'pay'))
+        gold = dice.choice((-1, 1)) * dice.randint(1, 9) * 100
+        if kind == 'pay':
+            gold = left = min(abs(gold), abs(net)) * (1 if net > 0 else -1)
+            for row in book:
+                part = min(abs(left), abs(row[1])) * (1 if left > 0 else -1) if left * row[1] > 0 else 0
+                row[1], left = row[1] - part, left - part
+        else:
+            left = gold
+            for row in book[::-1]:  # two loans that no request made, one each way, cancel out (the newest first)
+                if kind == 'lend' and row[0] == 0 and row[1] * left < 0:
+                    part = min(abs(left), abs(row[1])) * (1 if left > 0 else -1)
+                    row[1], left = row[1] + part, left - part
+            book.append([number if kind == 'typed' else 0, left])
+        steps.append((kind, number, gold) if kind == 'typed' else (kind, gold))
+    for number in [n for n, _ in book if n]:
+        steps.append(('back', number))
+        book = [row for row in book if row[0] != number]
+        owed, want = after(*steps)[0], sum(gold for _, gold in book)
+        if owed != want:
+            break
+    else:
+        continue
+    check('taken back: any order of debts and payments', False, (steps, owed, want))
+    break
+else:
+    check('taken back: any order of debts and payments', True)
+
+game = new_game()
+nazeem = game.people['Nazeem']
+typed(game, 1, 500, why='the house', days=5)
+typed(game, 2, 200, why='the horse', days=20)
+take_back(game, 2)
+line = game.MLWW_Loans.Text(nazeem, 'Kai')
+check('the other debt has its own reason and day again', line == 'Kai has a debt to them for the house, 500 gold unpaid, to be repaid within 5 days', line)
+
+game = new_game()
+typed(game, 1, 500)
+for key in [key for key in game.storage.data if key[2].endswith('_tracked')]:
+    del game.storage.data[key]
+take_back(game, 1)
+check('a typed debt made by an older version is taken back as before', game.MLWW_Loans.Owed(game.people['Nazeem']) == 0 and rows(game) == [])
+
 
 game = new_game(loan_mod=131)
 nazeem = game.people['Nazeem']
@@ -188,6 +300,13 @@ check('paying back clears the loan mod first', game.loans.owed[nazeem] == 0 and 
 loans.Lend(nazeem, -80, 7)
 check('lending to a lender pays them, the rest is theirs', loans.Owed(nazeem) == -30 and loans.TheyOwe(nazeem) == 30)
 check('they pay back no more than they owe', loans.Repay(nazeem, -100) == "; that repays Nazeem's loan in full" and loans.Owed(nazeem) == 0)
+for given, left, told in ((400, 40, '; that repays 400 gold of the player\'s loan, 40 gold still unpaid'), (420, 20, '; that repays 420 gold of the player\'s loan, 20 gold still unpaid'),
+                          (440, 0, "; that repays the player's loan in full"), (900, 0, "; that repays the player's loan in full")):
+    loans.Lend(nazeem, 400, 7)
+    game.loans.interest_due[nazeem] = 40
+    clause = loans.Repay(nazeem, given)
+    check(f'interest that is added while paying {given} of 400 counts', loans.Owed(nazeem) == left and clause == told, (loans.Owed(nazeem), clause))
+    loans.Repay(nazeem, left)
 loans.Lend(nazeem, 1_000_000_000, 7)
 loans.Lend(nazeem, 900_000_000, 7)
 loans.Lend(nazeem, 900_000_000, 7)
@@ -210,6 +329,16 @@ check('their own purse pays part of it', (lydia.gold, bellator.gold, rows(game)[
 lydia.teammate = False
 pass_days(game, 1)
 check('nor after she left the party', lydia.gold == 2700)
+
+for name, look in (('a day', lambda: pass_days(game, 1)), ('a talk', lambda: game.MLWW_Ledger.OnNpcAdded(lydia))):
+    game = new_game()
+    lydia, bellator = debt(game)
+    game.MLWW_Purse.Add(lydia, 700)  # handed to her in a talk, and taken back from her inventory
+    lydia.gold = 0
+    look()
+    lydia.gold = 3000  # stored on her
+    pass_days(game, 8)
+    check(f'gold taken back is not hers any more: seen after {name}', (lydia.gold, rows(game)[0][2]) == (3000, 1000), (lydia.gold, rows(game)))
 
 game = new_game()
 game.answers.append('Make it real')
@@ -259,6 +388,28 @@ game.MLWW_Debts.Remove(1)
 game.MLWW_Ledger.OnOtherDebt('SOC_OtherDebt', 'paid', 1000.0, lydia)
 check('paid for a debt that just ended: the gold comes back', game.player.gold == 1000)
 
+game = new_game(loan_mod=131)
+lydia, bellator = debt(game)
+pass_days(game, 10)
+game.answers.append('Yes')
+game.MLWW_Settle.OfferGold(bellator, 800)
+check('part of it paid while they are on their way: they hear the new sum', game.loans.visits[1:] == [(lydia, 'Bellator', 200)], game.loans.visits)
+game.MLWW_Ledger.OnOtherDebt('SOC_OtherDebt', 'paid', 1000.0, lydia)
+check('collectors paid the old sum: the rest comes back', (bellator.gold, game.player.gold, rows(game)) == (250, 5800, [('owe', 'paid_by_player', 0)]), (bellator.gold, game.player.gold, rows(game)))
+
+game = new_game(loan_mod=131)
+lydia, bellator = debt(game)
+pass_days(game, 14)  # sent on the 10th day, and the player saw no open sky since
+check('not heard of for 3 days: sent again', len(game.loans.visits) == 2, game.loans.visits)
+game.MLWW_Ledger.OnOtherDebt('SOC_OtherDebt', 'taken', 1000.0, lydia)
+check('a late answer still counts', rows(game) == [('owe', 'taken', 1000)] and game.MLWW_Loans.Owed(bellator) == 1000, rows(game))
+game = new_game(loan_mod=131)
+lydia, _ = debt(game)
+pass_days(game, 13)
+game.loans.accepts = False
+pass_days(game, 1)
+check('not sent again: they missed them', game.MLWW_Settle.WaitingFor(lydia) == 0 and rows(game) == [('owe', '', 1000)])
+
 # --- contracts --------------------------------------------------------------------------------------------------------
 def contract(first, kind='follow', days=7, gold=700, who='Lydia', whom='Kai'):
     made = new_game()
@@ -282,6 +433,16 @@ for first, answer, owed in ((False, 'They left', 300), (False, 'I sent them away
     game.answers.append(answer)
     pass_days(game, 1)
     check(f'ended after 3 of 7 days, paid first {first}, {answer}: {owed}', game.MLWW_Loans.Owed(lydia) == owed and not rows(game)[0][1] == '', (game.MLWW_Loans.Owed(lydia), rows(game)))
+for name, leaves_after, answer, owed in (('never travelled', 0, 'They left', 0), ('left after 2 hours', 2, 'I sent them away', 58),
+                                         ('left after 14 hours', 14, None, 700), ('stayed', 99, None, 700)):
+    game, lydia = contract(False, days=1)
+    if answer:
+        game.answers.append(answer)
+    for hour in range(30):
+        lydia.teammate = hour < leaves_after
+        game.day += 1 / 24
+        game.MLWW_Ledger.Hourly(True)
+    check(f'one day agreed, {name}: {owed}', game.MLWW_Loans.Owed(lydia) == owed and len(game.boxes) == 1 + (answer is not None), (game.MLWW_Loans.Owed(lydia), rows(game), game.boxes[1:]))
 game, lydia = contract(False)
 lydia.teammate = False
 pass_days(game, 1, may_ask=False)
@@ -330,6 +491,37 @@ for setup in ({'loan_collect': False}, {'loan_mod': 131}):
     game.MLWW_Loans.Lend(game.people['Nazeem'], 900, 2)
     pass_days(game, 5)
     check(f'no letter of ours with {setup}', game.letters == [])
+
+# --- who is meant ------------------------------------------------------------------------------------------------------
+class Actors(list):
+    Length = property(len)
+
+
+def find(name, ref='', near=(), talk=(), aimed=None):
+    """MLWW_People.Find among these people; the whole game (the plugin's FindPerson) has nobody of that name alone."""
+    found = papyrus_sim.Game(SCRIPTS, ('MLWW_People',), PO3_SKSEFunctions=papyrus_sim.Namespace(GetActorsByProcessingLevel=lambda level: Actors(near)),
+                             MLWW_Native=papyrus_sim.Namespace(FindPerson=lambda name, low: None))
+    found.MLWW_People.Game.GetCurrentCrosshairRef = lambda: aimed
+    found.MLWW_People.Game.GetFormEx = lambda form_id: None
+    running = papyrus_sim.Namespace(IsRunning=lambda: True, CountActorsInConversation=lambda: len(talk), GetActorInConversationByIndex=lambda i: talk[i])
+    return found.MLWW_People.Find(name, ref, running if talk else None)
+
+
+guard, other_guard, dead_guard, lydia = (papyrus_sim.Person(None, name, form_id) for name, form_id in
+                                         (('Whiterun Guard', 0x0010AAAA), ('Whiterun Guard', 0x0010BBBB), ('Whiterun Guard', 0x0010CCCC), ('Lydia', 0x000A2C94)))
+dead_guard.dead = True
+GUARD = 'Whiterun Guard'
+check('a name one person nearby has is theirs', find(GUARD, near=[lydia, guard]) is guard)
+check('a name several people nearby have is nobody\'s', find(GUARD, near=[guard, lydia, other_guard]) is None)
+check('nor is one several people in the talk have', find(GUARD, near=[guard, other_guard], talk=[guard, other_guard]) is None)
+check('the one the player looks at is meant', find(GUARD, near=[guard, other_guard], aimed=other_guard) is other_guard)
+check('looking at somebody else changes nothing', find(GUARD, near=[guard, other_guard], aimed=lydia) is None)
+check('the dead do not count', find(GUARD, near=[dead_guard, guard], aimed=dead_guard) is guard)
+check('a number decides between people of one name', find(GUARD, '0010BBBB', near=[guard, other_guard], aimed=guard) is other_guard)
+light, normal = papyrus_sim.Person(None, 'Inigo', 0xFE012ABC), papyrus_sim.Person(None, 'Inigo', 0x05012ABC)
+check('three digits are only for somebody from a light plugin', find('Inigo', 'ABC', near=[normal, light]) is light)
+light.form_id -= 1 << 32  # as Papyrus has it
+check('also with the number below 0', find('Inigo', 'FE012ABC', near=[normal, light]) is light)
 
 # --- the notebook, the texts ------------------------------------------------------------------------------------------
 game = new_game(loan_mod=131)

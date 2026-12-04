@@ -12,6 +12,14 @@ float Function AWAY() global
 	Return 0.17
 EndFunction
 
+; Who was last seen this long before the end served it all: a day, but never more than half of what was agreed.
+float Function DoneGrace(int aiDays) global
+	If aiDays < 2
+		Return 0.5
+	EndIf
+	Return GRACE()
+EndFunction
+
 ; Days to pay what a finished contract is worth, and to give back what was paid for nothing.
 int Function DAYS_TO_PAY() global
 	Return 3
@@ -83,7 +91,7 @@ Function LookAtFollower(int aiRow, bool abMayAsk) global
 		MLWW_Purse.Travelled(worker)
 		seen = now
 	EndIf
-	If now >= due && seen >= due - GRACE()
+	If now >= due && seen >= due - DoneGrace(MLWW_Debts.Number(aiRow, "days"))
 		EndFollow(aiRow, "done", MLWW_Debts.Number(aiRow, "days") as float)
 	ElseIf abMayAsk && now >= MLWW_Debts.Day(aiRow, "ask") && now - seen > AWAY() && now - MLWW_Debts.Day(aiRow, "made") > GRACE()
 		AskWhoEnded(aiRow, worker, seen)

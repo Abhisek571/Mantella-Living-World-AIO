@@ -12,7 +12,7 @@ float Function DAYS_BETWEEN() global
 	Return 7.0
 EndFunction
 
-; Collectors sent to the player who were not heard of for this long missed them.
+; Collectors sent to the player who were not heard of for this long are sent again, or missed them.
 float Function DAYS_OUT() global
 	Return 3.0
 EndFunction
@@ -52,7 +52,7 @@ Function LookAt(int aiRow) global
 	EndIf
 	MLWW_Debts.SetNumber(aiRow, "letter", 1)
 	If sent > 0.0
-		Visited(aiRow, "missed", 0)
+		SendAgain(aiRow, debtor)
 	ElseIf late >= DAYS_LATE() && now >= MLWW_Debts.Day(aiRow, "next")
 		SendCollectors(aiRow, debtor)
 	EndIf
@@ -96,6 +96,16 @@ Function SendCollectors(int aiRow, Actor akDebtor) global
 	EndIf
 EndFunction
 
+; The loan mod's collectors can still be waiting for the player: the row waits with them, or their answer would find none.
+Function SendAgain(int aiRow, Actor akDebtor) global
+	Actor creditor = MLWW_Debts.Side(aiRow, "whom")
+	If creditor && MLWW_LoanMod.SendCollectors(akDebtor, creditor, MLWW_Debts.Left(aiRow))
+		MLWW_Debts.SetDay(aiRow, "crew", Utility.GetCurrentGameTime())
+	Else
+		Visited(aiRow, "missed", 0)
+	EndIf
+EndFunction
+
 ; The row collectors are out for with akDebtor, 0 for none.
 int Function WaitingFor(Actor akDebtor) global
 	int i = MLWW_Debts.Count()
@@ -122,11 +132,15 @@ Function Visited(int aiRow, string asResult, int aiGold) global
 	MLWW_Debts.SetNumber(aiRow, "visits", MLWW_Debts.Number(aiRow, "visits") + 1)
 	MLWW_Debts.SetDay(aiRow, "next", now + DAYS_BETWEEN())
 	If asResult == "paid" && aiGold > 0
+		int taken = MLWW_Loans.Smaller(aiGold, MLWW_Debts.Left(aiRow))  ; less is owed when part was paid while they were on their way
 		If creditor
-			creditor.AddItem(MLWW_Purse.Gold(), aiGold, true)
-			MLWW_Purse.Add(creditor, aiGold)
+			creditor.AddItem(MLWW_Purse.Gold(), taken, true)
+			MLWW_Purse.Add(creditor, taken)
 		EndIf
-		MLWW_Debts.Paid(aiRow, aiGold, "paid_by_player")
+		If aiGold > taken
+			Game.GetPlayer().AddItem(MLWW_Purse.Gold(), aiGold - taken)
+		EndIf
+		MLWW_Debts.Paid(aiRow, taken, "paid_by_player")
 	ElseIf asResult == "taken" && creditor
 		int left = MLWW_Debts.Left(aiRow)
 		MLWW_Debts.Finish(aiRow, "taken")
@@ -158,6 +172,9 @@ string Function OfferGold(Actor akCreditor, int aiGold) global
 			MLWW_Loans.Lend(debtor, -paid, 7, 0, "what was paid to " + akCreditor.GetDisplayName())
 			MLWW_Facts.Sync(debtor)
 			clause += ", and " + who + " owes " + MLWW_Util.PlayerName() + " that gold now"
+		EndIf
+		If debtor && MLWW_Debts.IsOpen(row) && MLWW_Debts.Day(row, "crew") > 0.0
+			MLWW_LoanMod.SendCollectors(debtor, akCreditor, MLWW_Debts.Left(row))  ; on their way: only the sum changes
 		EndIf
 	EndIf
 	MLWW_Debts.Release(row)

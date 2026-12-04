@@ -88,6 +88,13 @@ string Function BaseId(Actor akActor) global
 	Return Hex(akActor.GetActorBase().GetFormID(), 6)
 EndFunction
 
+; npc/<baseid>.json is shared by NPCs of different plugins whose base ids end in the same digits. The Integration Hub
+; gives it to the one in the talk ("base_full"): true when that is another NPC than akActor.
+bool Function FileIsOthers(Actor akActor, string asPath) global
+	string owner = JsonUtil.GetStringValue(asPath, "base_full")
+	Return owner != "" && owner != Hex(akActor.GetActorBase().GetFormID(), 8)
+EndFunction
+
 string Function Replace(string asText, string asFind, string asWith) global
 	int flen = StringUtil.GetLength(asFind)
 	If flen == 0

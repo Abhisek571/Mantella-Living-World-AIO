@@ -113,6 +113,9 @@ Function Sync(Actor akNpc) global
 		Return
 	EndIf
 	string path = "MantellaLivingWorld/npc/" + MLWW_Util.BaseId(akNpc) + ".json"
+	If MLWW_Util.FileIsOthers(akNpc, path)
+		Return  ; akNpc need not be in a talk: their own next join writes these
+	EndIf
 	string player = MLWW_Util.PlayerName()
 	int careDay = Latest(Latest(DayOf(akNpc, "MLWW_SavedDay"), DayOf(akNpc, "MLWW_HealedDay")), DayOf(akNpc, "MLWW_HitDay"))
 	int togetherDay = Latest(Latest(DayOf(akNpc, "MLWW_FoughtDay"), DayOf(akNpc, "MLWW_DefendedDay")), Latest(DayOf(akNpc, "MLWW_DungeonDay"), DayOf(akNpc, "MLWW_BestDay")))

@@ -1,14 +1,20 @@
 Scriptname MLWW_People Hidden
 {Mantella Living World - World: finds the person the Integration Hub means: by name and a reference number. The number has all 8 hex
 digits for somebody who spoke in a talk, otherwise only Mantella's last 6 (3 for someone from a light plugin) or none: then the
-name decides, if it is one person's.}
+name decides, if it is one person's or the player looks at them.}
 
 Actor Function Find(string asName, string asRef, MantellaConversation akTalk) global
 	int low = -1
 	If asRef != ""
 		low = LowPart(asRef)
 	EndIf
-	Actor found = InTalk(asName, low, akTalk)
+	Actor found = None
+	If low < 0
+		found = Aimed(asName)
+	EndIf
+	If !found
+		found = InTalk(asName, low, akTalk)
+	EndIf
 	If !found
 		found = Near(asName, low)
 	EndIf
@@ -21,43 +27,66 @@ Actor Function Find(string asName, string asRef, MantellaConversation akTalk) gl
 	Return found
 EndFunction
 
+; The one the player looks at.
+Actor Function Aimed(string asName) global
+	Actor npc = Game.GetCurrentCrosshairRef() as Actor
+	If npc && IsThem(npc, asName, -1)
+		Return npc
+	EndIf
+	Return None
+EndFunction
+
+; Without a number nobody when several people there have the name; the same for Near.
 Actor Function InTalk(string asName, int aiLow, MantellaConversation akTalk) global
 	If !akTalk || !akTalk.IsRunning()
 		Return None
 	EndIf
+	Actor found = None
 	int i = akTalk.CountActorsInConversation()
 	While i > 0
 		i -= 1
 		Actor npc = akTalk.GetActorInConversationByIndex(i)
 		If npc && npc != Game.GetPlayer() && IsThem(npc, asName, aiLow)
-			Return npc
+			If aiLow >= 0
+				Return npc
+			ElseIf found
+				Return None
+			EndIf
+			found = npc
 		EndIf
 	EndWhile
-	Return None
+	Return found
 EndFunction
 
 ; Around the player now.
 Actor Function Near(string asName, int aiLow) global
+	Actor found = None
 	Actor[] around = PO3_SKSEFunctions.GetActorsByProcessingLevel(0)
 	int i = 0
 	While around && i < around.Length
 		If around[i] && around[i] != Game.GetPlayer() && IsThem(around[i], asName, aiLow)
-			Return around[i]
+			If aiLow >= 0
+				Return around[i]
+			ElseIf found
+				Return None
+			EndIf
+			found = around[i]
 		EndIf
 		i += 1
 	EndWhile
-	Return None
+	Return found
 EndFunction
 
-; The name, and the number when there is one. A name alone is enough only without a number.
+; The name, and the number when there is one. A name alone is enough only without a number, and only for the living.
 bool Function IsThem(Actor akNpc, string asName, int aiLow) global
 	If akNpc.GetDisplayName() != asName
 		Return false
 	ElseIf aiLow < 0
-		Return true
+		Return !akNpc.IsDead()
 	EndIf
 	int id = akNpc.GetFormID()
-	Return Math.LogicalAnd(id, 0x00FFFFFF) == aiLow || Math.LogicalAnd(id, 0x00000FFF) == aiLow
+	bool fromLight = Math.LogicalAnd(Math.RightShift(id, 24), 0xFF) == 0xFE
+	Return Math.LogicalAnd(id, 0x00FFFFFF) == aiLow || (fromLight && Math.LogicalAnd(id, 0x00000FFF) == aiLow)
 EndFunction
 
 Actor Function Named(Form akForm, string asName) global

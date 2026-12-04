@@ -11,6 +11,7 @@ Switches in world_settings.json (missing = on): debts_real (off: typed debts sta
 string Property REQUESTS = "MantellaLivingWorld/deals.json" AutoReadOnly
 string Property RESULTS = "MantellaLivingWorld/deal_results.json" AutoReadOnly
 string Property KEY_DONE = "MLWW_DealsDone" AutoReadOnly  ; on None: ids handled in this save
+string Property KEY_TALKS = "MLWW_Talks" AutoReadOnly   ; on None: the Hub's ids of this save's last talks
 int Property MAX_KEPT = 50 AutoReadOnly
 float Property LOOK_EVERY = 5.0 AutoReadOnly      ; seconds
 float Property LOOK_AFTER_TALK = 60.0 AutoReadOnly
@@ -69,6 +70,7 @@ Event OnNpcAdded(Form akActor)
 		Return
 	EndIf
 	MLWW_Purse.Travelled(npc)
+	MLWW_Purse.Has(npc)  ; notices gold the player took back from them
 	If MLWW_Loans.TheyOwe(npc) > 0  ; lent before there was a list
 		MLWW_Loans.Listed("MLWW_Borrowers", npc, true)
 	EndIf
@@ -112,6 +114,7 @@ Function HandleRequests()
 	EndIf
 	lookingAt = now
 	waiting = false
+	NoteTalk()
 	If JsonUtil.JsonExists(REQUESTS)
 		JsonUtil.Unload(REQUESTS, false, false)  ; the Hub rewrites it: Load alone keeps the old copy
 		JsonUtil.Load(REQUESTS)
@@ -151,10 +154,27 @@ bool Function ForThisPlayer(string asRow)
 	Return name == "" || name == PlayerRef.GetDisplayName()
 EndFunction
 
-; Agreed near this save's day. From a later save, or long ago, it is not this story's.
+; Agreed near this save's day, in a talk this save had. From a later save, or long ago, it is not this story's.
 bool Function Fresh(string asRow)
 	float day = JsonUtil.GetPathFloatValue(REQUESTS, asRow + ".deal_day", -1.0)
-	Return day < 0.0 || Math.Abs(Utility.GetCurrentGameTime() - day) <= OLD
+	Return day < 0.0 || (Math.Abs(Utility.GetCurrentGameTime() - day) <= OLD && HadTalk(Text(asRow, ".deal_talk")))
+EndFunction
+
+; The running talk's id (MLW_Timeline of the Hub keeps it in the save) is kept too, as the Hub only knows the last one.
+Function NoteTalk()
+	string talk = StorageUtil.GetStringValue(None, "MLW_TalkId")
+	If talk == "" || StorageUtil.StringListFind(None, KEY_TALKS, talk) >= 0
+		Return
+	EndIf
+	StorageUtil.StringListAdd(None, KEY_TALKS, talk)
+	While StorageUtil.StringListCount(None, KEY_TALKS) > MAX_KEPT
+		StorageUtil.StringListRemoveAt(None, KEY_TALKS, 0)
+	EndWhile
+EndFunction
+
+; A request of an older Hub names no talk: its day alone counts.
+bool Function HadTalk(string asTalk)
+	Return asTalk == "" || asTalk == StorageUtil.GetStringValue(None, "MLW_TalkLast") || StorageUtil.StringListFind(None, KEY_TALKS, asTalk) >= 0
 EndFunction
 
 ; Keys are written out whole, dot and all: the game keeps one spelling of a word for all scripts, and a path must match the file's
@@ -265,12 +285,12 @@ Function Owe(string asId, Actor akWho, Actor akWhom, string asWhomName, int aiGo
 		MLWW_Debts.SyncBoth(MLWW_Debts.Add("owe", asId, akWho, akWhom, asWhomName, aiGold, aiDays, asWhy))
 		Return
 	EndIf
-	MLWW_Debts.Add("loan", asId, akWho, akWhom, asWhomName, aiGold, aiDays, asWhy)
+	int row = MLWW_Debts.Add("loan", asId, akWho, akWhom, asWhomName, aiGold, aiDays, asWhy)
 	If akWho == PlayerRef
-		MLWW_Loans.Lend(akWhom, aiGold, aiDays, 0, asWhy)
+		MLWW_Loans.LendTyped(row, akWhom, aiGold, aiDays, asWhy)
 		MLWW_Facts.Sync(akWhom)
 	Else
-		MLWW_Loans.Lend(akWho, -aiGold, aiDays, 0, asWhy)
+		MLWW_Loans.LendTyped(row, akWho, -aiGold, aiDays, asWhy)
 		MLWW_Facts.Sync(akWho)
 	EndIf
 EndFunction
@@ -283,14 +303,14 @@ Function Cancel(string asSource)
 	EndIf
 	Actor who = MLWW_Debts.Side(row, "who")
 	Actor whom = MLWW_Debts.Side(row, "whom")
-	int gold = MLWW_Debts.Number(row, "amount")
-	bool loan = MLWW_Debts.Is(row, "loan")
-	MLWW_Debts.Remove(row)
-	If loan && who == PlayerRef && whom
-		MLWW_Loans.Repay(whom, gold)
-	ElseIf loan && who
-		MLWW_Loans.Repay(who, -gold)
+	If MLWW_Debts.Is(row, "loan")
+		If who == PlayerRef && whom
+			MLWW_Loans.TakeBack(row, whom, true)
+		ElseIf who && who != PlayerRef
+			MLWW_Loans.TakeBack(row, who, false)
+		EndIf
 	EndIf
+	MLWW_Debts.Remove(row)
 	If who && who != PlayerRef
 		MLWW_Facts.Sync(who)
 	EndIf
@@ -398,6 +418,13 @@ bool Function LoanRepaid(int aiRow)
 	If !MLWW_Debts.Is(aiRow, "loan")
 		Return false
 	EndIf
+	If MLWW_Debts.Number(aiRow, "tracked") == 1
+		If MLWW_Debts.Number(aiRow, "open") <= 0
+			Return true
+		ElseIf Utility.GetCurrentGameTime() - MLWW_Debts.Day(aiRow, "made") <= DAYS_KEPT
+			Return false  ; set off against another debt: it can still be taken back
+		EndIf
+	EndIf
 	Actor who = MLWW_Debts.Side(aiRow, "who")
 	Actor whom = MLWW_Debts.Side(aiRow, "whom")
 	If !who || !whom
@@ -504,6 +531,7 @@ Function Pay(Actor akLender, int aiGold)
 		Return
 	EndIf
 	MLWW_Loans.SetOwed(akLender, MLWW_Loans.Own(akLender) - aiGold)
+	MLWW_Loans.NotePaid(akLender, true, false, aiGold)
 	int left = MLWW_Loans.Own(akLender)
 	If left > 0
 		Debug.Notification("You still owe " + akLender.GetDisplayName() + " " + MLWW_DebtText.Sum(left))
