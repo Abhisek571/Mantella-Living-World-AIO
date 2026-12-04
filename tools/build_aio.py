@@ -217,7 +217,7 @@ def check_no_overlap(stage):
 
 
 def option_xml(key, folder, name, desc, plugin):
-    img = '\n\t\t\t\t\t\t<image path="fomod\images\map.png"/>'
+    img = '\n\t\t\t\t\t\t<image path="fomod\\images\\map.png"/>'
     if key in ALWAYS_ON:
         type_xml = '<type name="Required"/>'
     elif plugin:
