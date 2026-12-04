@@ -357,7 +357,7 @@ for i in range(300):
             d, e, pr = rng.randint(-1, 60), rng.choice([-1, rng.randint(0, 80)]), rng.randint(1, 3)
             text = rng.choice(['You healed me', 'Fav food: stew', 'Gave a ring', '你好', 'x' * 400])
             npc[f'fact_{k}'] = f'{d}|{e}|{pr}|{text}'
-            if e < 0 or today is None or today <= e:
+            if today is None or ((e < 0 or today <= e) and (today < 0 or d <= today + 1)):  # nor written by a later save
                 expected.append((d, pr, text))
         else:
             npc[rng.choice([f'fact_bad{k}', f'FACT_{k}x', f'note_{k}'])] = rng.choice(FACT_FORMS)

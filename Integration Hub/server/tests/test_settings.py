@@ -24,8 +24,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check('talks saved and trimmed after 8,000 tokens by default', s.get('trim_after_tokens') == 8000, s)
     check('Dragonborn not kept secret by default', s.get('dragonborn_secret') is False, s)
     check('Knowledge in full by default', s.get('knowledge_mode') == 'full', s)
+    path.write_text(json.dumps({'action_filter': False}), encoding='utf-8-sig')  # saved by an editor that adds a byte order mark
+    check('settings with a byte order mark are read', settings.load(str(path))['action_filter'] is False)
     path.write_text('{"memory_budget": ', encoding='utf-8')
     check('defaults when broken', settings.load(str(path)) == settings.DEFAULTS)
+    settings.save(str(path), settings.DEFAULTS)
+    check('a broken settings file is copied aside before it is saved over',
+          [f.read_text(encoding='utf-8') for f in Path(tmp).glob('settings.json.unreadable-*')] == ['{"memory_budget": '], list(Path(tmp).iterdir()))
     # test_settings_saved_and_reloaded
     settings.save(str(path), dict(settings.DEFAULTS, memory_budget=900, disabled_rules=['20_world.txt']))
     s = settings.load(str(path))

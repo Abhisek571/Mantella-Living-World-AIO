@@ -55,7 +55,7 @@ OVERRIDES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'profi
 
 def load(path: str = PATH) -> dict:
     try:
-        with open(path, encoding='utf-8') as f:
+        with open(path, encoding='utf-8-sig') as f:  # a byte order mark from a hand edit is fine
             data = json.load(f)
     except (OSError, ValueError, RecursionError):
         data = {}
@@ -75,6 +75,7 @@ def load(path: str = PATH) -> dict:
 
 def save(path: str, values: dict) -> None:
     from . import lw_state
+    lw_state.read_store_json(path)  # a file with a typo is copied aside first: its settings are not lost for good
     clean = {key: values.get(key, default) for key, default in DEFAULTS.items()}
     tmp = lw_state.temp_path(path)  # this thread's own temp file, replaced with a retry while a reply reads the file
     with open(tmp, 'w', encoding='utf-8') as f:

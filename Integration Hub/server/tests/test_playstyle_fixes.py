@@ -152,6 +152,18 @@ with tempfile.TemporaryDirectory() as tmp:
     left = [f['text'] for f in store.load('Hulda', '013BA3')['facts']]
     check('promise of the deleted talk removed, others kept', left == ['Visit'] and '1 promise' in removed, (left, removed))
 
+    # two talks on one day: only the promise of the deleted talk goes (R16)
+    m = memory.empty()
+    m['recent'] = [{'day': 7, 'hour': 9, 'text': 'Promised to bring mead.', 'talk': 'a', 'seq': 1},
+                   {'day': 7, 'hour': 15, 'text': 'Promised to visit.', 'talk': 'b', 'seq': 2}]
+    promise = {'kind': 'promise', 'by': 'Player', 'day': 7, 'due_day': -1, 'status': 'open', 'source': 'ai'}
+    m['facts'] = [dict(promise, text='Bring mead', talk='a', seq=1), dict(promise, text='Visit', talk='b', seq=2)]
+    store.save('Ysolda', '01A69E', m)
+    label = next(l for l in memory_ui.memory_choices(store.load('Ysolda', '01A69E')) if 'mead' in l)
+    memory_ui.delete_one(store, 'Ysolda', '01A69E', label, backup_root=str(Path(tmp) / 'bk'))
+    left = [f['text'] for f in store.load('Ysolda', '01A69E')['facts']]
+    check('two talks on one day: the other talk keeps its promise', left == ['Visit'], left)
+
 # EXP-11: away from home
 bio = basic_bio.text({'name': 'Vigilant Tolan', 'hold': 'Pale', 'here_hold': 'Falkreath', 'location': 'Falkreath', 'race': 'Imperial', 'sex': 'male'})
 check('away from home said plainly', 'You are at Falkreath, in Falkreath, far from your home in the Pale.' in bio, bio)

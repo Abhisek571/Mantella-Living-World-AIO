@@ -100,7 +100,8 @@ def _locked(fn):
 
 def empty() -> dict:
     return {'text': '', 'locked': False, 'auto': False, 'day': -1, 'talks': 0, 'after': None, 'version': 0, 'history': [],
-            'now': True, 'due': [], 'notes': [], 'gaps': [], 'others': '', 'values': '', 'talk': '', 'seq': None}
+            'now': True, 'due': [], 'notes': [], 'gaps': [], 'others': '', 'values': '', 'talk': '', 'seq': None,
+            'after_talk': '', 'after_seq': None, 'others_talk': '', 'others_seq': None}
 
 
 def _strings(value, limit: int, count: int) -> list[str]:
@@ -129,8 +130,10 @@ def load(store, name: str, ref_id: str) -> dict:
         if isinstance(data.get('gaps'), list) else []
     for key, limit in (('others', MAX_OTHERS), ('values', MAX_VALUES)):
         state[key] = ' '.join(data[key].split())[:limit] if isinstance(data.get(key), str) else ''
-    state['talk'] = data['talk'][:64] if isinstance(data.get('talk'), str) else ''
-    state['seq'] = data['seq'] if isinstance(data.get('seq'), int) and not isinstance(data.get('seq'), bool) else None
+    for part in ('', 'after_', 'others_'):  # the paragraph, the newest memory it was written from, the note for others
+        talk, seq = data.get(part + 'talk'), data.get(part + 'seq')
+        state[part + 'talk'] = talk[:64] if isinstance(talk, str) else ''
+        state[part + 'seq'] = seq if isinstance(seq, int) and not isinstance(seq, bool) else None
     if data.get('now') is not True:  # an old "how they have changed" note: the first Now is written from it
         state['now'] = True
         if state['text'] and OLD_NOTE not in state['due']:
@@ -173,7 +176,7 @@ def _shown(mem: dict, store=None) -> list[dict]:
 def new_memories(mem: dict, state: dict, store=None) -> list[dict]:
     """The memories since the paragraph was last written: shown ones (not hidden), not trims mid-talk. Memories saved
     under an absolute command count too (the writer is told which ones they are)."""
-    after = tuple(state['after']) if state.get('after') else None
+    after = tuple(state['after']) if state.get('after') and _after_fits(store, state) else None
     out = _shown(mem, store)
     if after is not None:
         out = [e for e in out if _key(e) > after]
@@ -267,16 +270,17 @@ def write(store, name: str, ref_id: str, bio: str, ask, language: str = 'English
         lines = '\n'.join(_label(e, labels) + memory._line(e, store) for e in recent) or '(none)'
         player = context.get('player') or 'the player'
         reasons = state['due'] + state['notes']
+        others_now = state['others'] if _stamp_fits(store, state['others_talk'], state['others_seq']) else ''
         gaps = '\n'.join(f"- {g['text']}" for g in state['gaps'])
         text = (f"Bio:\n{(bio or '(none)').strip()[:3000]}\n\n"
                 f"Background facts (from the game and the player's notes):\n{context.get('facts') or '(none)'}\n\n"
                 + (f"{context['events']}\n\n" if context.get('events') else '')  # custom events: true, never undone
-                + f"The paragraph so far:\n{state['text'] or '(none yet)'}\n\n"
+                + f"The paragraph so far:\n{_for_save(store, state) or '(none yet)'}\n\n"
                 + (f"Kept apart (sent anyway):\n{gaps}\n\n" if gaps else '')
                 + (f"Why it is due now:\n" + '\n'.join(f"- {r}" for r in reasons) + '\n\n' if reasons else '')
                 + (f"Absolute commands in force on them (they obey; unless a command says so they do not know it was "
                    f"given):\n{context['commands']}\n\n" if context.get('commands') else '')
-                + (f"How others see them now (note for others):\n{state['others']}\n\n" if state['others'] else '')
+                + (f"How others see them now (note for others):\n{others_now}\n\n" if others_now else '')
                 + f"Recent memories:\n{lines}")
         ask_values = not context.get('values_given') and not state['values']
         extra = OTHERS_ASK.format(name=name, others=MAX_OTHERS) + (VALUES_ASK.format(name=name, values=MAX_VALUES) if ask_values else '')
@@ -304,11 +308,11 @@ def write(store, name: str, ref_id: str, bio: str, ask, language: str = 'English
             latest = load(store, name, ref_id)
             if latest['locked'] or latest['version'] != state['version']:
                 return None  # the player locked or edited it meanwhile: theirs wins
-            if not nothing and paragraph != latest['text']:
+            if not nothing and (paragraph != latest['text'] or not _stamp_fits(store, latest['talk'], latest['seq'])):
                 _keep_old(latest)
                 latest.update(text=paragraph, auto=True, **stamp)
-            if others is not None:
-                latest['others'] = others
+            if others is not None and others != others_now:
+                latest.update(others=others, others_talk=stamp['talk'], others_seq=stamp['seq'])
             if values and not latest['values']:
                 latest['values'] = values
             last = new[-1] if new else (recent[-1] if recent else None)
@@ -317,7 +321,7 @@ def write(store, name: str, ref_id: str, bio: str, ask, language: str = 'English
             latest['notes'] = [n for n in latest['notes'] if n not in done]
             latest.update(talks=memory._int(mem.get('talks'), 0), version=latest['version'] + 1)
             if last is not None:
-                latest.update(day=_key(last)[0], after=list(_key(last)))
+                latest.update(day=_key(last)[0], after=list(_key(last)), after_talk=stamp['talk'], after_seq=stamp['seq'])
             save(store, name, ref_id, latest)
         if not nothing:
             logger.log(23, f"Living World: {name} now: {paragraph}")
@@ -335,6 +339,19 @@ def _now_stamp(store) -> dict:
     except Exception:
         found = {}
     return {'talk': found.get('talk') or '', 'seq': found.get('seq')}
+
+
+def _stamp_fits(store, talk: str, seq, after=None) -> bool:
+    """Something written after this talk belongs to the save now loaded; always without a stamp (a file of an older
+    version, the player's own text) or without the game's talk counter. Never raises."""
+    return not talk or timeline.usable(timeline.current(store), {'talk': talk, 'seq': seq, 'after': after})
+
+
+def _after_fits(store, state: dict) -> bool:
+    """The newest memory the paragraph was written from is one the loaded save has; else every memory of that save counts
+    as new. It has its own stamp: an answer that changes nothing moves 'after' on but leaves the paragraph's stamp."""
+    own = 'after_' if state.get('after_talk') else ''
+    return _stamp_fits(store, state.get(own + 'talk') or '', state.get(own + 'seq'), state.get('after'))
 
 
 def _keep_old(state: dict) -> None:
@@ -413,7 +430,7 @@ def clear_gaps(store, name: str, ref_id: str) -> int:
 def _check(store, npc, ask, language: str, every: int, blocked=None, context_for=None):
     """One NPC after a talk: the paragraph is written when it is due. Never raises."""
     try:
-        if due(load(store, npc.name, npc.ref_id), _quick(store, npc.name, npc.ref_id), every):
+        if due(load(store, npc.name, npc.ref_id), _quick(store, npc.name, npc.ref_id), every, store):
             context = None
             if context_for is not None:
                 try:
@@ -544,12 +561,13 @@ def add_to_parts(ordered: dict, text: str) -> dict:
     return ordered
 
 
-_others_cache: dict = {}  # path -> (mtime, name, note)
+_others_cache: dict = {}  # path -> (mtime, note, its talk, its seq)
 
 
 def _all_others(store) -> list[tuple[str, str, str]]:
-    """(name, ref id, note for others) of every NPC in this save with one."""
+    """(name, ref id, note for others) of every NPC in this save with one that belongs to the save now loaded."""
     out = []
+    branch = timeline.current(store)
     for name, ref in people_with(store):
         path = _path(store, name, ref)
         try:
@@ -558,9 +576,10 @@ def _all_others(store) -> list[tuple[str, str, str]]:
             continue
         cached = _others_cache.get(path)
         if not cached or cached[0] != stamp:
-            cached = (stamp, load(store, name, ref)['others'])
+            state = load(store, name, ref)
+            cached = (stamp, state['others'], state['others_talk'], state['others_seq'])
             _others_cache[path] = cached
-        if cached[1]:
+        if cached[1] and timeline.usable(branch, {'talk': cached[2], 'seq': cached[3]}):
             out.append((name, ref, cached[1]))
     return out
 
@@ -599,8 +618,8 @@ def edit(store, name: str, ref_id: str, text: str | None = None, locked: bool | 
             state.update(text=clean, auto=False, edited_at=time.time(), talk='', seq=None)
     if locked is not None:
         state['locked'] = bool(locked)
-    if others is not None:
-        state['others'] = clip(others, MAX_OTHERS)
+    if others is not None and clip(others, MAX_OTHERS) != state['others']:
+        state.update(others=clip(others, MAX_OTHERS), others_talk='', others_seq=None)
     if values is not None:
         state['values'] = clip(values, MAX_VALUES)
     state['version'] += 1
@@ -616,7 +635,7 @@ def reset(store, name: str, ref_id: str) -> dict:
     mem = _quick(store, name, ref_id)
     shown = [e for e in mem.get('recent', []) if not e.get('hidden')]
     _keep_old(state)
-    state.update(text='', auto=False, talk='', seq=None, talks=memory._int(mem.get('talks'), 0), due=[], notes=[],
+    state.update(text='', auto=False, talk='', seq=None, after_talk='', after_seq=None, talks=memory._int(mem.get('talks'), 0), due=[], notes=[],
                  after=list(_key(shown[-1])) if shown else state.get('after'), version=state['version'] + 1)
     save(store, name, ref_id, state)
     return state
@@ -632,7 +651,7 @@ def restore(store, name: str, ref_id: str, snapshot: dict) -> bool:
         return False
     _keep_old(state)
     after = snapshot.get('after')
-    state.update(talk='', seq=None, text=str(snapshot.get('text') or ''), auto=bool(snapshot.get('text')), day=memory._int(snapshot.get('day')),
+    state.update(talk='', seq=None, after_talk='', after_seq=None, text=str(snapshot.get('text') or ''), auto=bool(snapshot.get('text')), day=memory._int(snapshot.get('day')),
                  talks=memory._int(snapshot.get('talks'), 0), after=list(after) if isinstance(after, list) and len(after) == 2 else None,
                  version=state['version'] + 1)
     save(store, name, ref_id, state)
@@ -653,7 +672,7 @@ def roll_back(store, name: str, ref_id: str, day: int) -> bool:
     keep = older[-1] if older else None
     _keep_old(state)
     state.update(talk=str((keep or {}).get('talk') or ''), seq=(keep or {}).get('seq'), text=keep['text'] if keep else '', day=memory._int(keep.get('day')) if keep else -1,
-                 after=[memory._int(keep.get('day')), -1] if keep else None, talks=0, version=state['version'] + 1)
+                 after=[memory._int(keep.get('day')), -1] if keep else None, after_talk='', after_seq=None, talks=0, version=state['version'] + 1)
     save(store, name, ref_id, state)
     logger.log(23, f"Living World: {name}'s Now paragraph was put back, memories in it were forgotten")
     return True

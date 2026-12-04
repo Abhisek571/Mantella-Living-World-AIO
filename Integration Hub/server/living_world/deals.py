@@ -9,13 +9,14 @@ Typed in a custom event with "deal:" (effects.py) or as a sentence of an Absolut
 was: memory and prompt only. Nothing is limited but children, who never have debts or contracts.
 
     deals.json         the Hub writes it: {stamp, requests: [{id, kind, who, who_ref, who_player, whom, whom_ref,
-                       whom_player, amount, days, why, pay_first, target, player, day, at}]}, every key but "at" with
+                       whom_player, amount, days, why, pay_first, target, player, day, talk, at}]}, every key but "at" with
                        "deal_" in front: the game keeps one spelling of a word for all scripts, so it may look for "Kind"
                        when the file has "kind", and only words nobody else uses are safe. kind: owe (who owes whom),
                        follow (who follows whom, the player), task (who does "why" for whom) or cancel (target: the id
                        taken back). who_ref / whom_ref: hex reference id ('' for a name nobody has met: the game looks for
                        them by name); *_player and
-                       pay_first 0 or 1; player: the character it was typed for; day: GameDaysPassed, -1 unknown; at:
+                       pay_first 0 or 1; player: the character it was typed for; day: GameDaysPassed, -1 unknown; talk: the
+                       talk it was typed in, '' unknown (a save that never had that talk does not ask); at:
                        real time. stamp changes with every write.
     deal_results.json  World writes it: {results: [{id, result}]}, result real / story / not_possible / cancelled.
 World handles each id once per save."""
@@ -25,7 +26,7 @@ import threading
 import time
 import uuid
 
-from . import contracts, lw_state, worldlog
+from . import contracts, lw_state, timeline, worldlog
 
 logger = logging.getLogger('Mantella')
 
@@ -39,8 +40,9 @@ MAX_ROWS = 50
 PREFIX = 'deal_'
 KEEP_SECONDS = 24 * 3600  # a request the game never picked up in that time is from a session long over
 
-SELF_WORDS = {'i', 'me', 'myself'}
+SELF_WORDS = {'i', 'me', 'myself', 'the player'}
 PRONOUNS = {'you', 'he', 'him', 'she', 'her', 'they', 'them', 'it', 'we', 'us', 'someone', 'somebody', 'everyone', 'everybody'}
+SUBJECTS = {'i', 'you', 'he', 'she', 'they', 'we'}
 NUMBERS = {'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'eight': 8,
            'nine': 9, 'ten': 10}
 UNIT_DAYS = {'day': 1, 'week': 7, 'month': 30}
@@ -54,6 +56,18 @@ END = r"\s*[.!]?$"
 WILL = r"(?:will|must|shall|agrees?\s+to)"
 WORK = r"(?P<verb>follow|guard|serve|protect|accompany|accompanies|travel|work)(?:e?s)?(?:\s+(?P<with>with|for))?"
 PAID_FIRST = re.compile(r"now|first|front|advance", re.I)
+FROM_NOW_ON = re.compile(r"\bfrom\s+(?:now|today|this day)\s+on\b,?\s*", re.I)
+NOW_STILL = re.compile(r"(?:\s+(?:now|still))+$", re.I)
+CALLED_AFTER = re.compile(r"^you,\s*(?P<name>[^,]+)$", re.I)  # "you, Lydia"
+KNOW = r"(?:know|remember|note|recall|understand|accept|realize|realise)"
+# what only says that the rest is so; always a whole word before a space or comma, so "So'rakh" and "Nowell" are names
+LEAD_IN = re.compile(rf"""^(?:
+    (?:please|so|now|well|okay|ok|also|then|from\s+(?:now|today)(?!\s+on\b)|(?:starting|as\s+of)\s+(?:now|today))(?:\s*,\s*|\s+)
+    | (?:(?:you\s+)?(?:(?:now|also|must|should|will|all)\s+)*{KNOW}|keep\s+in\s+mind|bear\s+in\s+mind|be\s+aware
+       |(?:do\s+not|don't|never)\s+forget)(?:\s+well)?(?:\s*[,:]\s*(?:that\s+)?|\s+that\s+)
+    | (?:remember|(?:do\s+not|don't|never)\s+forget)\s+(?!when\b|how\b|what\b|why\b))""", re.I | re.X)
+TOLD = re.compile(rf"\b(?:{KNOW}|forget|mind|aware)\b", re.I)  # in such a lead-in: someone is told that it is so
+NOT_SO = re.compile(r"^(?:forget|pretend|imagine|if)\b|(?:\bno longer|\bnever|\bnot|n't)$", re.I)
 
 OWES = re.compile(rf"^(?P<who>.+?)\s+owes?\s+(?P<whom>.+?)\s+{GOLD}(?:\s+for\s+(?P<what>.+?))?{WITHIN}{END}", re.I)
 FOLLOWS = re.compile(rf"^(?P<who>.+?)\s+(?:{WILL}\s+)?{WORK}\s+(?P<whom>.+?)\s+for\s+{SPAN}\s+for\s+{GOLD}{PAID}{END}", re.I)
@@ -78,6 +92,40 @@ def _party(words: str, player: str, you: str = '') -> str:
     return you if words.lower() == 'you' else words
 
 
+def _without_lead_in(words: str, known: set) -> str:
+    """words without the words that only lead up to them (LEAD_IN), one after the other; a known name is never cut."""
+    while words.lower() not in known:
+        rest = LEAD_IN.sub('', words, count=1)
+        if not rest or rest == words:
+            break
+        words = rest
+    return words
+
+
+def _doer(words: str, player: str, you: str = '', names=()) -> str:
+    """The side before the verb as a name (_party), without what only leads up to it ("From now on, you", "Lydia, you",
+    "you, Lydia", "you now", "Remember that Lydia"). '' when the sentence does not say that it is so ("Forget that I",
+    "Lydia no longer", "Lydia thinks she"). names: the NPCs of the talk."""
+    here = {part for n in names if n for part in (str(n).lower(), *str(n).lower().split()[:1])}
+    known = here | {str(player or '').lower()}
+    words = _without_lead_in(' '.join(words.split()), known)
+    words = NOW_STILL.sub('', FROM_NOW_ON.sub('', words).strip(' ,')).strip(' ,')
+    words = _without_lead_in(words, known)  # "From now on, remember that Lydia"
+    addressed = CALLED_AFTER.match(words)
+    if addressed is not None:  # "you, Lydia"; "you, my friend"
+        return addressed['name'] if addressed['name'].lower() in here else you
+    called, _, rest = words.partition(',')
+    said = _without_lead_in(rest.strip(), known)
+    if called.lower() in here and said.lower() == 'you':
+        return called  # "Lydia, you", "Lydia, remember that you", also with others in the talk
+    if said.lower() in ('you', 'i') or TOLD.search(rest[:len(rest) - len(said)]):  # "Lydia, remember that Ysolda"
+        words = said
+    spoken = words.lower().replace(',', ' ').split()
+    if NOT_SO.search(words) or (len(spoken) > 1 and SUBJECTS & set(spoken)):
+        return ''
+    return _party(words, player, you)
+
+
 def _amount(found) -> int:
     return int(found['amount'].replace(',', ''))
 
@@ -91,13 +139,13 @@ def _days(found) -> int | None:
     return number * UNIT_DAYS[found['unit'].lower()]
 
 
-def parse_deal(text: str, player: str, you: str = '') -> dict | None:
+def parse_deal(text: str, player: str, you: str = '', names=()) -> dict | None:
     """{debtor, creditor, amount, what, days, text} for "<who> owes <whom> <n> gold [for <what>] [in N days]", text in
-    the shape the summary writes debts; None for looser wording."""
+    the shape the summary writes debts; None for looser wording. names: the NPCs of the talk."""
     found = OWES.match(_plain(text))
     if found is None:
         return None
-    debtor, creditor = _party(found['who'], player, you), _party(found['whom'], player, you)
+    debtor, creditor = _doer(found['who'], player, you, names), _party(found['whom'], player, you)
     amount, what = _amount(found), (found['what'] or '').strip()
     if not debtor or not creditor or debtor.lower() == creditor.lower() or amount <= 0:
         return None
@@ -149,11 +197,14 @@ def parse_contract(text: str, player: str, you: str = '', names=()) -> dict | No
     """{kind: follow | task, who, whom, amount, days, why, pay_first} for one of the contract wordings above; who works,
     whom pays. None for anything else. names: the NPCs of the talk."""
     text = _plain(text)
+    condition = _without_lead_in(text, set())
+    if re.match(r"if\b", condition, re.I):  # "Remember that if you ..."
+        text = condition
     if re.match(r"^(?:if\b|.+?\s+if\s+)", text, re.I):
         return _conditional(text, player, you, names)
     found = FOLLOWS.match(text)
     if found is not None:
-        who, whom = _party(found['who'], player, you), _party(found['whom'], player, you)
+        who, whom = _doer(found['who'], player, you, names), _party(found['whom'], player, you)
         days = _days(found)
         verb = 'accompany' if found['verb'].lower() == 'accompanies' else found['verb']
         doing = f"{verb} {found['with']}" if found['with'] else verb
@@ -162,7 +213,7 @@ def parse_contract(text: str, player: str, you: str = '', names=()) -> dict | No
     found = TASK.match(text)
     if found is None:
         return None
-    who = _party(found['who'], player, you)
+    who = _doer(found['who'], player, you, names)
     named = _party(found['payer'], player, you) if found['payer'] else ''
     by_player = who.lower() == (player or 'the player').lower()
     payer = named or (you if by_player else (player or 'the player'))
@@ -171,7 +222,7 @@ def parse_contract(text: str, player: str, you: str = '', names=()) -> dict | No
 
 def parse(text: str, player: str, you: str = '', names=()) -> dict | None:
     """One debt or contract as request fields {kind, who, whom, amount, days, why, pay_first}; None for anything else."""
-    deal = parse_deal(text, player, you)
+    deal = parse_deal(text, player, you, names)
     if deal is None:
         return parse_contract(text, player, you, names)
     return {'kind': 'owe', 'who': deal['debtor'], 'whom': deal['creditor'], 'amount': deal['amount'],
@@ -180,9 +231,13 @@ def parse(text: str, player: str, you: str = '', names=()) -> dict | None:
 
 # --- who is meant -----------------------------------------------------------------------------------------------------
 
+def names_of(npcs) -> list[str]:
+    return [n['name'] for n in npcs or [] if isinstance(n, dict) and n.get('name')]
+
+
 def sole_npc(npcs) -> str:
     """Who "you" is: the NPC of the talk when there is exactly one, else ''."""
-    names = [n['name'] for n in npcs or [] if isinstance(n, dict) and n.get('name')]
+    names = names_of(npcs)
     return names[0] if len(names) == 1 else ''
 
 
@@ -292,12 +347,17 @@ def cancel(request_id: str, player: str, day=-1) -> None:
                  'day': contracts._float(day)}], drop={request_id})
 
 
+def _talk_of(store, day) -> str:
+    """The id of the talk a deal agreed on day was typed in; '' when the day is unknown (edited or restored on a page)."""
+    return '' if contracts._float(day) < 0 else str(timeline.stamp_now(store).get('talk') or '')
+
+
 def from_event(store, row: dict, request_id: str, day) -> str:
     """Hands a "deal:" event to the game, agreed on day. The request id, '' when its words make no real deal."""
     npcs, player = row.get('npcs') or [], row.get('player') or ''
-    found = parse(row.get('text', ''), player, sole_npc(npcs), [n.get('name') for n in npcs if isinstance(n, dict)])
+    found = parse(row.get('text', ''), player, sole_npc(npcs), names_of(npcs))
     request = build(store, found, npcs, player, day, row.get('minors') or ())
-    return request_id if request and _write([dict(request, id=request_id)]) else ''
+    return request_id if request and _write([dict(request, id=request_id, talk=_talk_of(store, day))]) else ''
 
 
 def sentences(text: str) -> list[str]:
@@ -317,7 +377,7 @@ def from_command(store, record: dict, player: str, speakers=()) -> list[str]:
             found = parse(sentence.rstrip(';'), player, sole_npc(bound), [n['name'] for n in here])
             request = build(store, found, here, player, record.get('given'), minors)
             if request:
-                rows.append(dict(request, id=f"{record['id']}-{i}"))
+                rows.append(dict(request, id=f"{record['id']}-{i}", talk=_talk_of(store, record.get('given'))))
         return [r['id'] for r in rows] if rows and _write(rows) else []
     except Exception as e:
         logger.warning(f"Living World: could not read the deals of an absolute command ({e})")

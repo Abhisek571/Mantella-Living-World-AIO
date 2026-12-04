@@ -61,7 +61,8 @@ string[] Function Groups() global
 	Return groups
 EndFunction
 
-; The lookup table: "group|kind|plugin|where|switch|on value". Off is always 0.
+; The lookup table: "group|kind|plugin|where|switch|on value|0". Off is always 0. The last column only stands on a
+; switch its module ships off: an allowed group turns it on (ApplyRow).
 ;   global: where = the global's FormID (hex) in plugin
 ;   json:   where = the module's own PapyrusUtil file; plugin = the module, which must be loaded
 ;   hub:    where = the Hub's bridge file read by Mantella's side and the Hub server (plugin "-"): off writes 0, on
@@ -98,8 +99,8 @@ string[] Function Rows() global
 	rows[14] = "scenes|global|" + O + "|815|MAE_PartnerPlace|1"
 	rows[15] = "scenes|json|" + A + "|mood_blockers|1"
 	rows[16] = "scenes|json|" + A + "|couple_glances|1"
-	rows[17] = "favour|global|" + R + "|808|MRB_StandingDown|1"
-	rows[18] = "favour|global|" + R + "|803|MRB_Losses|1"
+	rows[17] = "favour|global|" + R + "|808|MRB_StandingDown|1|0"
+	rows[18] = "favour|global|" + R + "|803|MRB_Losses|1|0"
 	rows[19] = "favour|global|" + T + "|801|MLWT_PartnerSees|1"
 	rows[20] = "money|json|" + WJ + "|loan_collect|1"
 	rows[21] = "reminders|json|" + WJ + "|undress_line|1"
@@ -257,8 +258,13 @@ int Function GroupState(int aiGroup) global
 	Return (setting.GetValueInt() != 0) as int
 EndFunction
 
+; Raised when Rows() or ApplyRow() change what a save already in step must get: every save then applies once more.
+int Function TABLE_VERSION() global
+	Return 2
+EndFunction
+
 string Function Fingerprint() global
-	string print = Game.GetModCount() + "." + Game.GetLightModCount() + ":"
+	string print = TABLE_VERSION() + "/" + Game.GetModCount() + "." + Game.GetLightModCount() + ":"
 	int count = Groups().Length
 	int i = 0
 	While i < count
@@ -294,17 +300,22 @@ Function ApplyRow(string[] akRow, int aiState, bool abChanged) global
 	EndIf
 	string doneKey = "MLW_AnnoySwitch_" + akRow[4]
 	bool known = StorageUtil.HasIntValue(None, doneKey)
+	bool shipsOff = akRow.Length > 6 && akRow[6] == "0"
+	int done = aiState
+	If shipsOff && aiState == 1
+		done = 2  ; saves from before 1.4.1 hold 1 here without the switch ever written
+	EndIf
 	If !abChanged
-		If known && StorageUtil.GetIntValue(None, doneKey) == aiState
+		If known && StorageUtil.GetIntValue(None, doneKey) == done
 			Return
 		EndIf
-		If !known && aiState == 1
+		If !known && aiState == 1 && !shipsOff
 			StorageUtil.SetIntValue(None, doneKey, 1)  ; an allowed group leaves the module's own value as it is
 			Return
 		EndIf
 	EndIf
 	If WriteSwitch(akRow, aiState)
-		StorageUtil.SetIntValue(None, doneKey, aiState)
+		StorageUtil.SetIntValue(None, doneKey, done)
 	EndIf
 EndFunction
 

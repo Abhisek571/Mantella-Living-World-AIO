@@ -14,7 +14,7 @@ import shutil
 import time
 
 from . import (action_filter, archive, arcs, bio_evolve, bio_optimise, characters, command, contracts, embed, facts_history, lw_state, memory,
-               memory_ui, npc_block, release, ui_help, ui_overrides)
+               memory_ui, npc_block, release, timeline, ui_help, ui_overrides)
 from . import awareness, fill_all, mod_facts, ui_mode
 
 logger = logging.getLogger('Mantella')
@@ -1068,7 +1068,7 @@ def memories_view(ctx: Ctx, query: str = '') -> dict:
     mood = memory.mood_line((ctx.name, ctx.ref), ctx.store)
     arc_list = arcs.list_arcs(ctx.store, ctx.name, ctx.ref)
     arc_choices = [f"{a['label']} ({len(a['memories'])}) #{a['id']}" for a in arc_list]
-    promises = memory.open_promises(mem)
+    promises = memory.open_promises(mem, timeline.current(ctx.store))
     return {'m_mood': f"**Mood:** {mood}" if mood else '**Mood:** neutral (nothing since their last talk).',
             'm_count': count + '.' + (f" Open promises: {'; '.join(promises)}" if promises else ''),
             'm_table': rows, 'm_pick': upd(choices=[memory_label(m) for m in reversed(cut)], value=None), 'm_edit': '',
@@ -1233,6 +1233,8 @@ def save_feeling(ctx: Ctx, feeling: str) -> str:
     with ctx.store.lock(ctx.name, ctx.ref):
         mem = ctx.store.load(ctx.name, ctx.ref)
         mem['feeling'] = _norm(feeling)[:memory.MAX_FEELING_CHARS]
+        mem.pop('feeling_talk', None)  # typed by the player: true in every save, not only after the talk it came from
+        mem.pop('feeling_seq', None)
         ctx.store.save(ctx.name, ctx.ref, mem)
     return f"Saved how {ctx.name} feels about you. Used from the next conversation."
 
@@ -2096,6 +2098,7 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None, last_wo
             if ctx is None:
                 return (NO_PICK,) + tuple(gr.update() for _ in range(extra_outputs + len(keys)))
             result = fn(ctx, *args)
+            ctx.row = character_row(ctx.p)  # what is drawn below is what was just saved, not the row read before it
             message, extra = (result[0], tuple(result[1:])) if isinstance(result, tuple) else (result, ())
             view = {'summary': summary_html(ctx)}  # a Release or Save changes what is in force: the line follows
             for s in sections:
@@ -2108,11 +2111,11 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None, last_wo
         kwargs = {'js': js} if js else {}
         button.click(handler, inputs=[world, pick] + inputs, outputs=[status, *extra] + comps(keys), **kwargs)
 
-    def wire_sure(button, fn, sections, inputs, status, question):
+    def wire_sure(button, fn, sections, inputs, status, question, extra=()):
         """A button that asks first: the hidden checkbox gets the browser's answer (it must be the first input)."""
-        handler, keys = act(lambda ctx, ok, *a: fn(ctx, *a, ok), sections)
+        handler, keys = act(lambda ctx, ok, *a: fn(ctx, *a, ok), sections, len(extra))
         button.click(lambda ok, w, label, *a: handler(w, label, ok, *a), inputs=[sure, world, pick] + inputs,
-                     outputs=[status] + comps(keys), js=ui_overrides._confirm_js(question))
+                     outputs=[status, *extra] + comps(keys), js=ui_overrides._confirm_js(question))
 
     # picking
     pick.change(lambda l: 'Loading...' if l else '', inputs=[pick], outputs=[said]).then(
@@ -2172,9 +2175,16 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None, last_wo
          [fl[k] for k in FILL_INPUTS], p_said, extra=(fill_panel,))
     fl['fl_close'].click(lambda: (gr.update(visible=False), 'Draft discarded; nothing saved.'), outputs=[fill_panel, p_said])
 
-    wire(preset_btn, lambda ctx, n, b: save_preset(ctx, n, b), ['personality'], [preset_name, c['bio']], p_said)
-    wire_sure(preset_del, lambda ctx, v, ok: delete_preset(ctx, v) if ok else 'Not deleted.', ['personality'],
-              [c['version']], p_said, 'Delete this preset? A saved override using the same text stays as it is.')
+    def with_versions(ctx, message, bio):
+        """A preset was saved or deleted: the Version list is read again for the text in the bio box. The box itself and
+        the voice are left alone, they may hold text not saved yet."""
+        return message, to_gr(version_choices(ctx.row, bio)), badge(ctx.row, running())
+    versions = (c['version'], c['badge'])
+    wire(preset_btn, lambda ctx, n, b: with_versions(ctx, save_preset(ctx, n, b), b), [], [preset_name, c['bio']], p_said,
+         extra=versions)
+    wire_sure(preset_del, lambda ctx, v, b, ok: with_versions(ctx, delete_preset(ctx, v) if ok else 'Not deleted.', b), [],
+              [c['version'], c['bio']], p_said,
+              'Delete this preset? A saved override using the same text stays as it is.', extra=versions)
     wire_sure(reset_bio_btn, lambda ctx, ok: reset_personality(ctx, config) if ok else 'Not reset.', ['personality', 'preview'],
               [], p_said, "Reset this NPC to Mantella's default bio and voice?")
 
@@ -2189,15 +2199,16 @@ def build(gr, config=None, game_fn=lambda: None, conversations_dir=None, last_wo
         same = text is None or _norm(text) == _norm(current)
         bg = {}
         if profile:  # a preset saved with its Background fills those fields too (saved with Save background)
-            ctx.entry = lambda: profile
+            ctx.entry = ctx.sheet_entry = lambda: profile
             bg = background_view(ctx)
             bg.pop('sh_shown', None)  # the boxes now hold the preset's values: Save compares them with what was loaded
         if same and not profile:
             return (gr.update(), '', *(gr.update() for _ in keys))
         note = f"'{choice}' is in the bio box" + (' and Background' if profile else '') + '. Nothing is saved until you press Save.'
         return (gr.update() if same else text, note, *outs(keys, bg))
-    c['version'].change(guard(version_pick, 2 + len(SECTION['background'])), inputs=[world, pick, c['version'], c['bio']],
-                        outputs=[c['bio'], p_said] + comps(SECTION['background']))
+    # input, not change: only your own pick fills the boxes, not the page showing an NPC whose bio is one of the presets
+    c['version'].input(guard(version_pick, 2 + len(SECTION['background'])), inputs=[world, pick, c['version'], c['bio']],
+                       outputs=[c['bio'], p_said] + comps(SECTION['background']))
 
     flag_end = 8 + len(flags)
     wire(save_bg_btn, lambda ctx, *v: save_background(ctx, *v[:8], list(v[8:flag_end]), sheet=sheet_fields(v[flag_end:])),

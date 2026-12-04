@@ -74,11 +74,53 @@ ROWS = [
     ('Lydia will never fight for 500 gold', '', None),
     ('Lydia will pay me back someday', '', None),
     ('Forget the robbery at the Bannered Mare', 'Lydia', None),
+    ('Lydia owes the player 50 gold', '', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('The player owes Lydia 50 gold', '', ('owe', 'Kai', 'Lydia', 50, 7, '', False)),
+    ('From now on, you will follow me for 7 days for 100 gold', 'Lydia', ('follow', 'Lydia', 'Kai', 100, 7, 'follow Kai for 7 days', False)),
+    ('Lydia, you will follow me for 7 days for 100 gold', 'Lydia', ('follow', 'Lydia', 'Kai', 100, 7, 'follow Kai for 7 days', False)),
+    ('Lydia, from now on you will clean the house for 5 gold', 'Lydia', ('task', 'Lydia', 'Kai', 5, 7, 'clean the house', False)),
+    ('You now owe me 500 gold', 'Lydia', ('owe', 'Lydia', 'Kai', 500, 7, '', False)),
+    ('Lydia still owes me 50 gold', '', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('Forget that I owe you 500 gold', 'Lydia', None),
+    ('Pretend that Lydia owes me 500 gold', 'Lydia', None),
+    ('Lydia no longer owes me 500 gold', 'Lydia', None),
+    ('You no longer owe me 500 gold', 'Lydia', None),
+    ('Lydia does not owe me 500 gold', 'Lydia', None),
+    ('Lydia will not follow me for 7 days for 100 gold', 'Lydia', None),
+    ('Lydia believes she owes me 500 gold', 'Lydia', None),
+    *[(f'{lead} Lydia owes me 50 gold', '', ('owe', 'Lydia', 'Kai', 50, 7, '', False)) for lead in (
+        'Remember that', 'Remember', 'remember,', 'Please remember that', 'Know that', 'Note that', 'So', 'So,', 'Now', 'Well, now',
+        'Now remember that', 'Keep in mind that', "Don't forget that", 'Never forget:', 'From now on,', 'From now on, remember that',
+        'Remember that from now on', 'From today', 'As of now,', 'You know that', 'You must remember that', 'Ysolda, remember that')],
+    ('You, Lydia, owe me 50 gold', '', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('you, lydia, now owe me 50 gold', 'Lydia', ('owe', 'lydia', 'Kai', 50, 7, '', False)),
+    ('So you, Lydia, owe Ysolda 50 gold', '', ('owe', 'Lydia', 'Ysolda', 50, 7, '', False)),
+    ('You, my friend, owe me 50 gold', 'Lydia', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('You, my friend, owe me 50 gold', '', None),
+    ('Lydia, you owe me 50 gold', '', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('Lydia, remember that you owe me 50 gold', '', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('Listen, now you owe me 50 gold', 'Lydia', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('Remember that you owe me 50 gold', 'Lydia', ('owe', 'Lydia', 'Kai', 50, 7, '', False)),
+    ('Remember that I owe you 50 gold', 'Lydia', ('owe', 'Kai', 'Lydia', 50, 7, '', False)),
+    ('Remember that Lydia will clean the house for 40 gold', '', ('task', 'Lydia', 'Kai', 40, 7, 'clean the house', False)),
+    ('Know that Lydia follows me for 7 days for 100 gold', '', ('follow', 'Lydia', 'Kai', 100, 7, 'follow Kai for 7 days', False)),
+    ('Remember that if you follow me for 7 days, I will give you 100 gold', 'Lydia',
+     ('follow', 'Lydia', 'Kai', 100, 7, 'follow me for 7 days', False)),
+    ('Remember that Lydia no longer owes me 50 gold', '', None),
+    ('Now forget that Lydia owes me 50 gold', '', None),
+    ('Remember that Lydia thinks she owes me 50 gold', '', None),
+    # names that begin like such a word stay whole
+    *[(f'{name} owes me 50 gold', '', ('owe', name, 'Kai', 50, 7, '', False)) for name in (
+        'Ysolda, now wife of Alvor', 'Alvor, also a smith', "So'rakh", 'Sorex Vinius', 'Nowell', 'Noteworthy Nils', 'Knowles', 'Wellan', 'Please-His-Kin', 'The Nowhere Man', 'Remembers-Nothing')],
+    ('The old smith of Falkreath owes me 5 gold', '', ('owe', 'The old smith of Falkreath', 'Kai', 5, 7, '', False)),
 ]
 for text, you, want in ROWS:
     got = told(text, you)
     check(f'"{text}" (you = {you or "nobody"})', got == want, got)
 check('the debt in memory has no empty "for"', D.parse_deal('Lydia owes me 5 gold', PLAYER)['text'] == 'Lydia owes Kai 5 gold')
+check('a known name is never cut, whatever it begins with', told('Now Then owes me 5 gold', '', ('Now Then',))
+      == ('owe', 'Now Then', 'Kai', 5, 7, '', False))
+check('the debt in memory names the debtor alone', D.parse_deal('Remember that Lydia owes me 5 gold', PLAYER)['text'] == 'Lydia owes Kai 5 gold')
 check('sentences of a command', D.sentences('You love me. You owe me 5 gold; Lydia owes me 1,000 gold!')
       == ['You love me.', 'You owe me 5 gold;', 'Lydia owes me 1,000 gold!'])
 
@@ -95,11 +137,23 @@ with tempfile.TemporaryDirectory() as tmp:
         lw_state.write_json(D.RESULTS, {'results': rows})
         E.settle_deals(store)
 
+    # --- which talk it was typed in: a save that never had that talk does not ask --------------------------------------
+    real_stamp = D.timeline.stamp_now
+    D.timeline.stamp_now = lambda store: {'talk': '5-9-1', 'seq': 5}
+    try:
+        check('a request names its talk; one edited or restored later names none',
+              (D._talk_of(store, 12.25), D._talk_of(store, -1), D._talk_of(store, None)) == ('5-9-1', '', ''))
+        noted = typed(store, 'deal: Lydia follows me for 3 days for 30 gold', 12.0)['effect_state']['deal']['request']
+        check('...in the file', requests()[noted]['talk'] == '5-9-1', requests())
+    finally:
+        D.timeline.stamp_now = real_stamp
+        lw_state.write_json(D.FILE, {'stamp': 's', 'requests': []})
+
     # --- a deal: event -------------------------------------------------------------------------------------------------
     row = typed(store, 'deal: Lydia owes me 1,000 gold for the horse', 12.25)
     rid = row['effect_state']['deal']['request']
     want = {'id': rid, 'kind': 'owe', 'who': 'Lydia', 'who_ref': '0A2C94', 'who_player': 0, 'whom': 'Kai', 'whom_ref': '',
-            'whom_player': 1, 'amount': 1000, 'days': 7, 'why': 'the horse', 'pay_first': 0, 'target': '', 'player': 'Kai', 'day': 12.25}
+            'whom_player': 1, 'amount': 1000, 'days': 7, 'why': 'the horse', 'pay_first': 0, 'target': '', 'player': 'Kai', 'day': 12.25, 'talk': ''}
     check('deal: a request in the file', {k: v for k, v in requests()[rid].items() if k != 'at'} == want, requests())
     check('...and the debt in memory until it is answered', open_debts(lydia) == ['Lydia owes Kai 1000 gold for the horse'])
     check('...under names no other script uses (the game mixes up upper and lower case)',
@@ -124,12 +178,12 @@ with tempfile.TemporaryDirectory() as tmp:
     lw_state.write_json('conversation.json', {'int': {'day': 15}})
     E.restore(store, row['id'])
     again = E.find(store, row['id'])['effect_state']['deal']
-    check('restored: asked again under a new id, from today', again['request'] == rid + '-r1' and requests()[rid + '-r1']['day'] == 15
+    check('restored: asked again under a new id, with no day (the last talk may be days ago)', again['request'] == rid + '-r1' and requests()[rid + '-r1']['day'] == -1
           and 'answer' not in again, (again, requests()))
     E.change(store, row['id'], text='deal: Lydia owes Nazeem 45 gold')
     ids = {r['id']: r['kind'] for r in requests().values()}
     check('an edit: the old one is cancelled, the new one asked', ids.get('x-' + rid + '-r1') == 'cancel' and rid + '-r1' not in ids
-          and [r['amount'] for r in requests().values() if r['kind'] == 'owe'] == [45], requests())
+          and [(r['amount'], r['day']) for r in requests().values() if r['kind'] == 'owe'] == [(45, -1)], requests())
 
     contract = typed(store, 'deal: if Lydia follows me for 7 days, I will give her 1,000 gold', 15.1)
     check('a contract is a request without a memory debt', requests()[contract['effect_state']['deal']['request']]['kind'] == 'follow'

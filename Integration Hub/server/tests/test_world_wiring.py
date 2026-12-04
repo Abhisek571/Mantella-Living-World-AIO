@@ -275,6 +275,12 @@ check('spell mark: an archived memory made under the command is marked', marked 
       (marked, row))
 check('spell mark: recalled, it reads with the mark', row and memory._line(row).find("(while under Inga's spell)") > 0, row and memory._line(row))
 check('spell mark: other memories untouched', all(not r.get('spell') for r in rows if 'Riverwood' in r['text']))
+ids = release._period_memories(st2, 'Lydia', PEOPLE['Lydia'][1], 'c-x', -1)
+check('release, forget: a memory of the command that was folded away is found', row and ids == [row['id']], (ids, row))
+ids = release._period_memories(st2, 'Lydia', PEOPLE['Lydia'][1], 'c-x', 30)
+check('...and every memory since the day it was given, each once', len(ids) == 2 == len(set(ids)), ids)
+hid = [h for i in ids for h in release._hide_id(st2, 'Lydia', PEOPLE['Lydia'][1], i, 'forgotten')]
+check('...and both can be hidden', len(hid) == 2 and release._period_memories(st2, 'Lydia', PEOPLE['Lydia'][1], 'c-x', 30) == [], hid)
 
 # --- 6. the Now paragraph follows the loaded save -------------------------------------------------------------------------
 st3 = memory.MemoryStore(str(tmp / 'conv3'), 'Inga3')
@@ -313,6 +319,171 @@ check('reload: the event counts in the save it happened in', 'no threat' in R.re
 talk('Faendal', talk_fields={'talk_seq': 2, 'talk_id': '', 'talk_parent': 'T1', 'talk_open': 0, 'talk_time': 31.0})
 check('reload: a save from before it: no reputation from it', R.reputation_line(faendal, st5, PLAYER, 40, {'store': st5}) == '')
 check('reload: ...and no news of it', N.catch_up(st5, W.identify(faendal, {'store': st5}), 40) == [])
+talk('Faendal')
+
+# --- 6b. an older save loaded: what was made in the talks after it neither counts nor blocks -------------------------------
+from living_world import events as E, facts_history
+
+
+def talk_in(st, talk_id, parent, seq, time, *names):
+    """The running talk of the loaded save's line; returns that line."""
+    talk(*names, day=int(time), talk_fields={'talk_seq': seq, 'talk_id': talk_id, 'talk_parent': parent, 'talk_open': 1, 'talk_time': float(time)})
+    return timeline.current(st)
+
+
+def speaker(name):
+    base, ref, extra = PEOPLE[name]
+    return dict(extra, name=name, ref_id=ref, base_id=base, minor=0)
+
+
+def line_store(number):
+    return memory.MemoryStore(str(tmp / f'line{number}'), 'Inga')
+
+
+def log_killing(st, name, day, event_id, present=()):
+    W.log_event(st, 'killing', f'Inga murdered {name}.', f'Inga murdered {name}.', day, {'town': 'Riverwood', 'hold': 'Whiterun'},
+                [W.player_person(PLAYER), person(name)], [person(p) for p in present], event_id=event_id)
+
+
+(channel / 'marriages.json').unlink(missing_ok=True)
+REF_OF = lambda name: PEOPLE[name][1]
+
+# news heard in a talk the player went back from comes again
+st = line_store(1)
+hear = lambda now: [d['id'] for d in N.catch_up(st, W.identify(speaker('Faendal'), {'store': st}), now, {'store': st})]
+usable_news = lambda line: [e for e in st.load('Faendal', REF_OF('Faendal'))['recent'] if timeline.usable(line, e)]
+talk_in(st, 'T1', '', 1, 39.0, 'Faendal')
+log_killing(st, 'Lydia', 39.1, 'k1', ['Faendal'])
+talk_in(st, 'T2', 'T1', 2, 39.5, 'Faendal')
+check('reload, news: heard in the first talk', hear(39.5) == ['k1'] and hear(39.5) == [])
+line = talk_in(st, 'T2b', 'T1', 2, 39.5, 'Faendal')
+check('...heard again in the loaded save, which never had that talk', hear(39.5) == ['k1'] and hear(39.6) == [])
+check('...as one memory of this save, also in the archive', len(usable_news(line)) == 1
+      and [timeline.usable(line, r) for r in st.archive_for('Faendal', REF_OF('Faendal')).rows()] == [True], usable_news(line))
+line = talk_in(st, 'T3', 'T2', 3, 39.7, 'Faendal')
+check('...and the newer save, loaded again, has it too', hear(39.7) == ['k1'] and len(usable_news(line)) == 1, usable_news(line))
+
+# a promise or debt of a talk the player went back from does not block the same one, and is no open promise here
+st = line_store(2)
+debt = json.dumps({'promises': [{'text': 'Inga owes Lydia 100 gold', 'by': 'Inga', 'due_in_days': 3}]})
+owed = memory.empty()
+line = talk_in(st, 'T2', 'T1', 2, 31.0, 'Lydia')
+memory.add_promises(owed, debt, 32, line.stamp(), line)
+check('reload, debt: deal in the newer save', memory.add_debt(st, 'Lydia', REF_OF('Lydia'), 'Lydia owes Inga 500 gold', 'Lydia', 32, 40, 'ev1'))
+line = talk_in(st, 'T2b', 'T1', 2, 31.0, 'Lydia')
+check('...not open in the older save', memory.open_promises(owed, line) == [] and memory.open_promises(owed) != []
+      and memory.open_promises(memory._peek(st, 'Lydia', REF_OF('Lydia'))) == [])
+memory.add_promises(owed, debt, 32, line.stamp(), line)
+check('...agreed again there: a debt of that save', [f['talk'] for f in owed['facts']] == ['T2', 'T2b']
+      and memory.open_promises(owed, line) == ['Inga owes Lydia 100 gold'], owed['facts'])
+check('...also by "deal:"', memory.add_debt(st, 'Lydia', REF_OF('Lydia'), 'Lydia owes Inga 500 gold', 'Lydia', 32, 40, 'ev2')
+      and not memory.add_debt(st, 'Lydia', REF_OF('Lydia'), 'Lydia owes Inga 500 gold', 'Lydia', 32, 40, 'ev3'))
+paid = memory.settle_by_trade(owed, ['(Inga handed Lydia 100 gold; it was handed over.)'], 'Lydia', PLAYER, 33, line.stamp(), line)
+check('...paid by a trade there: that debt alone, remembered once', len(paid) == 1 and [f['status'] for f in owed['facts']] == ['open', 'kept']
+      and len(owed['recent']) == 1, owed)
+
+# a death of a talk the player went back from: the couple stays, or comes back
+st = line_store(3)
+spouse = lambda: [l['status'] for l in facts_history.load(st)['links'] if l['kind'] == 'spouse']
+sync = lambda day: facts_history.sync_talk(st, [speaker('Sigrid')], PLAYER, day, commands=[])
+talk_in(st, 'T1', '', 1, 38.0, 'Sigrid')
+sync(38)
+talk_in(st, 'T2', 'T1', 2, 40.1, 'Sigrid')
+log_killing(st, 'Alvor', 40.1, 'k1')
+talk_in(st, 'T2b', 'T1', 2, 40.05, 'Sigrid')
+sync(40)
+check('reload, death: the couple stays a couple', spouse() == ['current'], spouse())
+data = facts_history.load(st)
+for link in data['links']:
+    if link['kind'] == 'spouse':
+        link.update(status='ended', ended=40, why=facts_history.DIED)  # as an earlier version left it
+facts_history.save(st, data)
+sync(41)
+check('...one ended by it before comes back', spouse() == ['current'] and not any('why' in l or 'ended' in l for l in facts_history.load(st)['links']
+      if l['kind'] == 'spouse'), facts_history.load(st)['links'])
+talk_in(st, 'T3', 'T2', 3, 40.5, 'Sigrid')
+sync(40)
+check('...in the save where he died they are none', spouse() == ['ended'], spouse())
+W.change_log(st, lambda log: log.update(events=[]) or True)
+sync(41)
+check('...and a death the log no longer holds stays a death', spouse() == ['ended'], spouse())
+
+# the same person killed again, and a town attacked again, after going back
+st = line_store(4)
+murder = lambda day: {'id': f'murder-{int(day * 1000)}', 'crime': 'murder', 'day': day, 'place': 'Riverwood', 'town': 'Riverwood', 'hold': 'Whiterun',
+                      'victim': {'base': '013BA0', 'ref_id': '00013BA5', 'name': 'Alvor'}, 'witnesses': [], 'by_player': True, 'player': PLAYER}
+raid = lambda number, day: {'id': f'f{number}', 'start': day, 'end': day, 'active': 0, 'place': 'Riverwood', 'fighters': []}
+from living_world import battle
+real_sides = battle._sides
+battle._sides = lambda fight, index: ([], [{'hostile': 1, 'dragon': 1}])
+talk_in(st, 'T2', 'T1', 2, 39.5, 'Faendal')
+W.from_crimes(st, PLAYER, {'crimes': [murder(39.1)]}, [])
+first = W.town_attack(st, raid(1, 39.2), [])
+talk_in(st, 'T2b', 'T1', 2, 39.3, 'Faendal')
+W.from_crimes(st, PLAYER, {'crimes': [murder(39.6)]}, [])
+second = W.town_attack(st, raid(2, 39.7), [])
+W.from_crimes(st, PLAYER, {'crimes': [dict(murder(39.6), id='same-killing')]}, [])
+battle._sides = real_sides
+line = timeline.current(st)
+check('reload, killing: killed again after going back, it is logged, once', [e['id'] for e in W.events(st) if e['kind'] == 'killing' and W.usable(e, line)]
+      == ['crime-murder-39600'], [(e['id'], e.get('talk')) for e in W.events(st)])
+check('reload, town attack: the second one is news of its own', first and second and first['id'] != second['id'] and W.usable(second, line), (first, second))
+
+# a custom event typed after the loaded save is not yet true
+st = line_store(5)
+type_event = lambda text, days: E.process([text + '\n'], {'player': PLAYER, 'characters': [Char('Lydia')], 'game_days': days, 'is_first': False,
+                                                         'speakers': [speaker('Lydia')]}, st)
+talk_in(st, 'T1', '', 1, 20.0, 'Lydia')
+talk_in(st, 'T2', 'T1', 2, 40.0, 'Lydia')
+type_event('Inga saved Lydia from a vampire in the crypt.', 41.1)
+check('reload, custom event: true in the save it was typed in', 'vampire' in E.established_text(st, 'Lydia') and E.live(E.load(st)[-1]))
+talk_in(st, 'T2b', 'T1', 2, 20.5, 'Lydia')
+check('...not in an older one', E.established(st, 'Lydia') == [], E.established(st, 'Lydia'))
+talk_in(st, 'T3', 'T2', 3, 41.0, 'Lydia')
+check('...and true again in the newer one', len(E.established(st, 'Lydia')) == 1)
+E.save(st, [{k: v for k, v in row.items() if not k.startswith('line_')} for row in E.load(st)])
+talk_in(st, 'T2b', 'T1', 2, 20.5, 'Lydia')
+check('...a row from an earlier version belongs to every save', len(E.established(st, 'Lydia')) == 1)
+
+# gifts and great deeds of set-aside talks are neither counted nor merged
+st = line_store(6)
+before, aside = talk_in(st, 'T1', '', 1, 10.0, 'Lydia'), talk_in(st, 'T2', 'T1', 2, 20.0, 'Lydia')
+here = talk_in(st, 'T2b', 'T1', 2, 20.0, 'Lydia')
+deed = lambda flag, text, day, line_of, **more: dict({'day': day, 'hour': 1, 'text': text, 'flags': [flag], 'witnesses': ['Lydia'], **line_of.stamp()}, **more)
+gifts = dict(memory.empty(), recent=[deed('gift', f'Inga gave you {gold} gold.', 20, line_of, gift_gold=gold)
+                                     for gold, line_of in ((1000, aside), (2000, aside), (5, here))])
+memory.thin_flag(gifts, 'gift', total_key='gift_gold', branch=here)
+check('reload, gifts: only those of this save are counted', gifts['recent'][-1]['text'] == 'Inga gave you 5 gold.'
+      and all(e['flags'] == ['gift'] for e in gifts['recent']), [e['text'] for e in gifts['recent']])
+saved = dict(memory.empty(), recent=[deed('rescue', 'Inga saved you from a dragon.', 10, before)]
+             + [deed('rescue', f'Inga saved you from wolf {i}.', 20, aside) for i in range(memory.ALWAYS_CAP)]
+             + [deed('rescue', 'Inga saved you from a bear.', 21, here)])
+memory.fold_old(saved, branch=here)
+check('reload, great deeds: none of this save is merged into a set-aside one',
+      [e['text'] for e in saved['recent'] if timeline.usable(here, e)] == ['Inga saved you from a dragon.', 'Inga saved you from a bear.']
+      and len(saved['recent']) == memory.ALWAYS_CAP + 2, [e['text'] for e in saved['recent']])
+for moment in (10, 11, 12):  # the first joining, the leaving, the second joining, each in its own talk
+    talk_in(st, f'F{moment}', f'F{moment - 1}' if moment > 10 else '', moment, float(moment), 'Lydia')
+    memory.add_memory(st, 'Lydia', REF_OF('Lydia'), f'Change {moment}.', day=moment - 3, flags={'follower': True})
+talk_in(st, 'F11b', 'F10', 11, 10.5, 'Lydia')
+npc_block.fact_memories(st, 'Lydia', REF_OF('Lydia'), [{'fact': 'follower', 'old': 'yes', 'new': 'no'}], PLAYER)
+check('reload, follower changes: the set-aside ones are not counted', 'earlier' not in next(
+      e['text'] for e in st.load('Lydia', REF_OF('Lydia'))['recent'] if 'Stopped travelling' in e['text']))
+talk('Faendal')
+
+# --- 6c. news of a death never comes from the dead person ------------------------------------------------------------------
+st = line_store(7)
+talk('Sigrid', day=42)
+W.from_death(st, '013BA0', 'Alvor', 40.1, 'Riverwood', False, True, [], '00013BA5', 'Riverwood', 'Whiterun', 'death-alvor')
+got = N.catch_up(st, W.identify(speaker('Sigrid'), {'store': st}), 42.0, {'store': st})
+told = [(memory._line(e), e.get('flags')) for e in st.load('Sigrid', REF_OF('Sigrid'))['recent']]
+check('a death: the widow hears of it as early as before, but not from him', [d['ring'] for d in got] == [2] and len(told) == 1
+      and 'Alvor told you' not in told[0][0] and 'You were told: Alvor has died' in told[0][0] and 'death_close' in told[0][1], (got, told))
+st = line_store(8)
+log_killing(st, 'Alvor', 40.1, 'k-seen', ['Dorthe'])
+N.catch_up(st, W.identify(speaker('Sigrid'), {'store': st}), 42.0, {'store': st})
+told = [memory._line(e) for e in st.load('Sigrid', REF_OF('Sigrid'))['recent']]
+check('...but from a child who saw it, when there is one', len(told) == 1 and 'Dorthe told you' in told[0], told)
 talk('Faendal')
 
 # --- 7. news talk detection, private events, the Now paragraph after a wipe ------------------------------------------------

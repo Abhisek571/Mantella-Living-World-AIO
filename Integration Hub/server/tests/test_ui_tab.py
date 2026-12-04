@@ -28,6 +28,8 @@ class FakeComponent:
     def change(self, fn, inputs=None, outputs=None, show_api=True):
         self.kwargs['on_change'] = fn
         return self
+    def input(self, fn, inputs=None, outputs=None):
+        return self
     def then(self, fn, inputs=None, outputs=None):
         self.kwargs['on_then'] = fn
         return self
@@ -90,6 +92,30 @@ _V.value = 'Saved later.'
 check('player box value read on page load', callable(box.kwargs['value']) and box.kwargs['value']() == 'Saved later.', box.kwargs.get('value'))
 
 # test_pages: a Mantella exe with tabs of its own gets one Living World tab with its pages, in this order
+# Export: a save made after the page was drawn goes in when every save is ticked, and Refresh lists it
+with tempfile.TemporaryDirectory() as tmp:
+    from unittest import mock
+    saves_dir = Path(tmp) / 'data' / 'Skyrim' / 'conversations'
+    (saves_dir / 'A').mkdir(parents=True)
+    (saves_dir / 'B').mkdir()
+    gr = FakeGradio()
+    gr.update = lambda **kwargs: kwargs
+    gr.Info = lambda text: None
+    with mock.patch.object(ui_overrides, 'user_folder', lambda: tmp):
+        ui_tab.build_transfer(gr, _C, str(Path(tmp) / 'settings.json'))
+    buttons = {c.kwargs.get('elem_id'): c for c in gr.made if c.kind == 'Button'}
+    (saves_dir / 'Prisoner').mkdir()
+    part = ui_tab.data_io.PART_NAMES['memory']
+    packed = []
+    with mock.patch.object(ui_tab.data_io, 'export_zip', lambda path, paths, parts, saves, **kw: packed.append(saves) or path):
+        buttons['lw-b-export'].kwargs['on_click']([part], ['A', 'B'], ['A', 'B'])
+        buttons['lw-b-export'].kwargs['on_click']([part], ['A'], ['A', 'B'])
+    check('Export: every save ticked includes the new one, a picked few stay a picked few', packed == [['A', 'B', 'Prisoner'], ['A']], packed)
+    listed = buttons['lw-b-export-refresh'].kwargs['on_click'](['A', 'B'], ['A', 'B'])
+    check('Export Refresh: the new save is listed and ticked', listed == ({'choices': ['A', 'B', 'Prisoner'], 'value': ['A', 'B', 'Prisoner']}, ['A', 'B', 'Prisoner']), listed)
+    listed = buttons['lw-b-export-refresh'].kwargs['on_click'](['A'], ['A', 'B'])
+    check('Export Refresh: with some unticked the new one is listed, not ticked', listed[0] == {'choices': ['A', 'B', 'Prisoner'], 'value': ['A']}, listed)
+
 gr = FakeGradio()
 ui_tab.build_pages(gr, FakeApi([]), _C, lambda: None)
 tabs = [c.args[0] for c in gr.made if c.kind == 'Tab']
@@ -118,6 +144,18 @@ with tempfile.TemporaryDirectory() as tmp:
     (actions / 'mantella_mlws_share_food.json').write_text('{}', encoding='utf-8')
     found = ui_tab.installed_modules(str(actions), str(Path(tmp) / 'extensions'))
     check('Survival found by its action prefix, and mlws does not count Followers', 'Survival' in found and found.count('Followers') == 1, found)
+    check('Quests not found without its action file', 'Quests' not in found)
+    (actions / 'mantella_mlwq_use_dialogue_line.json').write_text('{}', encoding='utf-8')
+    found = ui_tab.installed_modules(str(actions), str(Path(tmp) / 'extensions'))
+    check('Quests found by its action prefix, and mlwq does not count Followers', 'Quests' in found and found.count('Followers') == 1, found)
+# every module the build makes is on the map under the name of its version file, and found by a file it really ships
+repo = SERVER.parent.parent
+build_spec = importlib.util.spec_from_file_location('hub_build', repo / 'Integration Hub' / 'tools' / 'build.py')
+hub_build = importlib.util.module_from_spec(build_spec); build_spec.loader.exec_module(hub_build)
+built = {name for name, _ in hub_build.MODULE_INFO.values()}
+check('every module is in the module list and on the map', {m[0] for m in ui_tab.MODULES} == built == {'Integration Hub', *ui_tab.MAP_ROW}, built)
+check('the action file Quests ships is found', 'Quests' in ui_tab.installed_modules(
+    str(repo / 'Quests' / 'SKSE' / 'Plugins' / 'MantellaSoftware' / 'data' / 'actions')))
 # test_module_status: green when nothing is missing that the tab can see, yellow with the missing step, grey when absent
 with tempfile.TemporaryDirectory() as tmp:
     data, ext = Path(tmp) / 'MantellaLivingWorld', Path(tmp) / 'extensions'

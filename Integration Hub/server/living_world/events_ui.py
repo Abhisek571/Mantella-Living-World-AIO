@@ -15,7 +15,7 @@ EVENTS_HELP = ("Custom events are what you type with Mantella's Add Custom Game 
 
 # hover text of the Custom events buttons and of their settings' Save button (ui_help.button_tips), by elem_id
 BUTTON_TIPS = {
-    'lw-b-events-refresh': "Reads the custom events of the picked save again. Changes nothing.",
+    'lw-b-events-refresh': "Reads the list of saves and the custom events of the picked save again. Changes nothing.",
     'lw-b-event-save': "Saves your edit of the picked event (text and mode). In a talk still going on it applies from "
                        "the next reply; a memory already written from it is hidden and rewritten with your edit.",
     'lw-b-event-restore': "Brings back a taken-back event: memories hidden for it come back, and the ones rewritten "
@@ -92,8 +92,10 @@ def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, config=None) ->
         return (*ev_list(w, npc)[:3], gr.update(), gr.update(), ui_overrides._notify(gr, note))
 
     lists = [ev_npc, ev_table, ev_pick, ev_text, ev_mode]
-    for trigger in (ev_world.change, ev_npc.change, ev_refresh.click):
+    for trigger in (ev_world.change, ev_npc.change):
         trigger(ev_list, inputs=[ev_world, ev_npc], outputs=lists)
+    ev_refresh.click(lambda w: memory_ui.saves_reread(gr, w, conversations_dir), inputs=[ev_world], outputs=[ev_world]).then(
+        ev_list, inputs=[ev_world, ev_npc], outputs=lists)
     ev_pick.change(ev_show, inputs=[ev_world, ev_pick], outputs=[ev_text, ev_mode])
     ev_save.click(ev_change, inputs=[ev_world, ev_npc, ev_pick, ev_text, ev_mode], outputs=lists + [ev_said])
     ev_remove.click(lambda w, n, l, t, m: ev_change(w, n, l, t, m, remove=True), inputs=[ev_world, ev_npc, ev_pick, ev_text, ev_mode],

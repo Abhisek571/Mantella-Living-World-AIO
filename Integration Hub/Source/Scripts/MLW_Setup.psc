@@ -45,8 +45,9 @@ Event OnInit()
 EndEvent
 
 ; Keeps the hotkey registrations and the setup power in step with the MCM: once after each loading screen and when
-; the MCM closes (MLW_MCM), not on a timer.
+; the MCM closes (MLW_MCM), not on a timer. The talk counter in the file follows the loaded save too.
 Event OnUpdate()
+	MLW_Timeline.Loaded("MantellaLivingWorld/conversation.json")
 	Sync()
 EndEvent
 

@@ -193,7 +193,7 @@ def _rejected_once(text: str) -> None:
 # out, so every gate reading them stays shut (the file names that character in 'player').
 STANDING = ('close', 'intimate', 'follower', 'rank', 'spouse', 'housecarl', 'allow_intimacy', 'rated', 'scene', 'affection',
             'trades_free', 'home', 'job')
-STANDING_PREFIXES = ('maras', 'nff')
+STANDING_PREFIXES = ('maras', 'nff', 'fact_')  # fact_*: what the modules say happened with that character
 NUMBERED_NAME = re.compile(r'^(.*\S)\s+\d+\Z')  # Mantella numbers two people of one name in a talk: "Guard 2"
 
 
@@ -425,7 +425,8 @@ def fact_owner(key: str) -> str | None:
 def game_facts(npc: dict, today: int | None, installed=None, prefix: str = 'fact_') -> list[dict]:
     """Definite facts any module wrote into this NPC's file, with no module depending on another. A string value named
     fact_<anything> holding "day|expires_day|priority|text": day and expires_day are game days (-1 = no date, never
-    expires), priority 1 to 3 (3 first). Expired or malformed ones are left out; newest first within a priority.
+    expires), priority 1 to 3 (3 first). Expired or malformed ones are left out, and one dated after tomorrow: a later save
+    wrote it (tomorrow's is kept, for a talk that goes past midnight); newest first within a priority.
     installed: the module names present; facts of a module not in it are left out (None = no check). prefix: only the
     keys starting with it (one module's facts). Each row: day, expires, priority, text and key (lowercase)."""
     rows = []
@@ -442,7 +443,7 @@ def game_facts(npc: dict, today: int | None, installed=None, prefix: str = 'fact
             day, expires, priority = int(parts[0]), int(parts[1]), int(parts[2])
         except ValueError:
             continue
-        if expires >= 0 and today is not None and today > expires:
+        if today is not None and (0 <= expires < today or 0 <= today < day - 1):
             continue
         rows.append({'day': day, 'expires': expires, 'priority': priority, 'text': parts[3].strip(), 'key': str(key).lower()})
     # an undated fact describes right now, so it sorts as newest within its priority

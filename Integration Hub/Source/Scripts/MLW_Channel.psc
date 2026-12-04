@@ -117,6 +117,9 @@ Event OnUpdate()
 	If npc.IsDead() || PlayerRef.IsInCombat() || Utility.IsInMenuMode() || npc.GetDistance(PlayerRef) > PREPARE_DISTANCE || InMantellaTalk(npc)
 		Return
 	EndIf
+	If FileIsOthers(npc, DIR + "npc/" + BaseId(npc) + ".json")  ; its owner may be in a talk; a join takes the file over
+		Return
+	EndIf
 	preparing = true
 	preparingNpc = npc
 	MLW_Timing.Mark("hub", "prepare_start", npc.GetDisplayName())
@@ -191,10 +194,11 @@ Function TurnRequested()
 EndFunction
 
 ; A module changed what it tells the file (Arousal's standing, M.A.R.A.S, a follower joining): only the fields that
-; change from moment to moment are written again (WriteNpcChanging), not the whole file.
+; change from moment to moment are written again (WriteNpcChanging), not the whole file. Someone in no talk never takes
+; the file from another plugin's NPC who may be in one (ClaimFile would empty it): their own join writes it.
 Event OnRefreshNpc(Form akActor)
 	Actor npc = akActor as Actor
-	If npc && npc != PlayerRef
+	If npc && npc != PlayerRef && (InMantellaTalk(npc) || !FileIsOthers(npc, DIR + "npc/" + BaseId(npc) + ".json"))
 		WriteNpcChanging(npc, BaseId(npc))
 	EndIf
 EndEvent
@@ -360,13 +364,16 @@ EndFunction
 ; that NPC's values are cleared, so nothing (a child flag, standing, facts) carries over. A file from an older version
 ; has no base_full and is kept.
 Function ClaimFile(Actor akNpc, string asPath)
-	string full = Hex(akNpc.GetActorBase().GetFormID())
-	string stored = JsonUtil.GetStringValue(asPath, "base_full", "")
-	If stored != "" && stored != full
+	If FileIsOthers(akNpc, asPath)
 		JsonUtil.ClearAll(asPath)
 		StorageUtil.UnsetFloatValue(akNpc, "MLW_PreparedAt")  ; the prepared static part went with it: written again in full
 	EndIf
-	JsonUtil.SetStringValue(asPath, "base_full", full)
+	JsonUtil.SetStringValue(asPath, "base_full", Hex(akNpc.GetActorBase().GetFormID()))
+EndFunction
+
+bool Function FileIsOthers(Actor akNpc, string asPath)
+	string stored = JsonUtil.GetStringValue(asPath, "base_full", "")
+	Return stored != "" && stored != Hex(akNpc.GetActorBase().GetFormID())
 EndFunction
 
 Function WriteNpc(Actor akNpc, string asId)
@@ -577,11 +584,21 @@ EndFunction
 ; Reads Mantella's side's files again (it rewrites them while the game runs: Load alone keeps the old copy), and brings
 ; the Intimacy setting in step on both sides (SyncIntimacy).
 Function ReadMantellaSide()
+	FreshModuleSettings()
 	JsonUtil.Unload(FLAGS, false, false)
 	JsonUtil.Load(FLAGS)
 	JsonUtil.Unload(INTIMACY, false, false)
 	JsonUtil.Load(INTIMACY)
 	SyncIntimacy()
+EndFunction
+
+; The module switches on Mantella's Settings page (module_switches.py writes these files): the modules read them through
+; PapyrusUtil's copy, which is dropped here so their next read gets the file as it is now.
+Function FreshModuleSettings()
+	MLW_Annoyances.Fresh(DIR + "followers_settings.json")
+	MLW_Annoyances.Fresh(DIR + "missives_settings.json")
+	MLW_Annoyances.Fresh(DIR + "survival_settings.json")
+	MLW_Annoyances.Fresh(DIR + "world_settings.json")
 EndFunction
 
 ; Both sides change the Intimacy setting: Mantella's Settings page writes the shared file, the MCM sets the global (and

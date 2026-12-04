@@ -6,7 +6,7 @@ from pathlib import Path
 
 SERVER = Path(sys.argv[1])
 sys.path.insert(0, str(SERVER))
-from living_world import (archive, arcs, bio_evolve, characters as C, command, embed, facts_history as F, lw_state, memory,
+from living_world import (archive, arcs, bio_evolve, characters as C, command, embed, facts_history as F, lw_state, memory, timeline,
                           memory_ui, npc_page_ui as P, release, ui_overrides as U, ui_tab)
 embed.use(None)
 
@@ -538,6 +538,75 @@ with tempfile.TemporaryDirectory() as tmp:
           and picked['value'] == 'A0' and said == 'List read again.', picked)
     picked, _, _ = fn('Gone', False, None)
     check('Refresh list: a picked save that is gone falls back to the last talk save', picked['value'] == 'B1', picked)
+
+# what the page shows after a bio, reset or preset button: the row read again, and the bio box left alone by presets
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    (tmp / 'conversations' / 'P1').mkdir(parents=True)
+    lw_state.DATA_DIR = str(tmp / 'channel')
+    C.PATH = str(tmp / 'chars.json')
+    csv = tmp / 'skyrim_characters.csv'
+    csv.write_text('name,voice_model,bio,race,base_id,ref_id\nLydia,FemaleEvenToned,Lydia is a housecarl.,Nord,0A2C94,0A2C8E\n', encoding='utf-8')
+    P.CSV, P.OVERRIDES, P.PRESETS = str(csv), str(tmp / 'overrides'), str(tmp / 'presets.json')
+    gr = Gr()
+    P.build(gr, None, lambda: None, str(tmp / 'conversations'))
+    labelled = lambda kind, label: next(c for c in gr.made if c.kind == kind and c.kwargs.get('label') == label)
+    bio_box, voice_box = next(c for c in gr.made if c.kwargs.get('placeholder') == 'Their bio.'), labelled('Dropdown', 'Voice model')
+    version_box = next(c for c in gr.made if c.kind == 'Dropdown' and str(c.kwargs.get('label')).startswith('Version'))
+    def press(elem_id, *values, sure=()):
+        """A button's click with the page's values: {component: what it shows now}."""
+        _, fn, inputs, outputs = next(c for c in gr.made if c.kwargs.get('elem_id') == elem_id).fns[0]
+        out = fn(*sure, 'P1', 'Lydia', *values)
+        check(f'{elem_id}: one value per output', len(out) == len(outputs) and len(sure) + 2 + len(values) == len(inputs), (len(out), len(outputs)))
+        return dict(zip(outputs, out))
+    saved_bio = lambda: U._own_bio({'name': 'Lydia', 'race': 'Nord'}, P.OVERRIDES)
+    shown = press('lw-b-save-bio', 'Lydia guards the hall.', 'FemaleNord')
+    check('Save bio: the boxes show what was saved', (shown[bio_box], shown[voice_box]) == ('Lydia guards the hall.', 'FemaleNord'),
+          (shown[bio_box], shown[voice_box]))
+    press('lw-b-save-bio', shown[bio_box], 'FemaleSultry')
+    check('Save bio again with what the page shows keeps the new bio', saved_bio() == 'Lydia guards the hall.', saved_bio())
+    shown = press('lw-b-save-version', 'Wife', 'Lydia is my wife, not saved yet.')
+    check('Save as preset leaves the typed bio and voice alone', bio_box not in shown and voice_box not in shown, shown.get(bio_box))
+    check('Save as preset: it is in the list and picked', 'Wife' in shown[version_box]['choices'] and shown[version_box]['value'] == 'Wife', shown[version_box])
+    shown = press('lw-b-del-version', 'Wife', 'Still typing.', sure=(True,))
+    check('Delete preset leaves the typed bio alone and takes it off the list', bio_box not in shown
+          and 'Wife' not in shown[version_box]['choices'] and shown[version_box]['value'] is None, shown.get(version_box))
+    shown = press('lw-b-reset-bio', sure=(True,))
+    check("Reset: the box shows Mantella's bio again", shown[bio_box] == 'Lydia is a housecarl.' and not saved_bio(), shown[bio_box])
+
+    # a preset saved with a Background fills the Background boxes too, whatever the sheet holds now
+    wife = dict(pinned={'role': 'wife'}, religion='follows Mara', values='honour', custom='Likes sweetrolls')
+    U.save_npc_preset(P.PRESETS, {'name': 'Lydia', 'race': 'Nord'}, 'Wife', 'Lydia is my wife.', wife)
+    P.save_background(P.context(str(tmp / 'conversations'), 'P1', 'Lydia'), 'Nord', 'female', 'guard', True, 'follows Talos', 'gold', [],
+                      'Likes cheese', [False] * len(C.FLAG_KEYS))
+    event, pick_version, _, outputs = version_box.fns[0]
+    check("picking a version fills the boxes only on the player's own pick", [kind for kind, *_ in version_box.fns] == ['input'], event)
+    shown = dict(zip(outputs, pick_version('P1', 'Lydia', 'Wife', 'Lydia is a housecarl.')))
+    boxes = {label: next(v for c, v in shown.items() if c.kwargs.get('label') == label) for label in ('Role', 'Religion', 'Cares about and will not do', 'Custom lines (one per line)')}
+    check('picking a preset shows its Background', shown[bio_box] == 'Lydia is my wife.'
+          and list(boxes.values()) == ['wife', 'follows Mara', 'honour', 'Likes sweetrolls'], boxes)
+
+# the save before a talk is loaded: what that talk left is not shown, and a feeling the player types counts in every save
+with tempfile.TemporaryDirectory() as tmp:
+    lw_state.DATA_DIR = str(Path(tmp) / 'channel')
+    Path(lw_state.DATA_DIR).mkdir()
+    store = memory.MemoryStore(str(Path(tmp) / 'conversations'), 'P1')
+    def game_talk(talk_id, parent, seq, days):
+        Path(lw_state.DATA_DIR, 'conversation.json').write_text(json.dumps({'string': {'player': 'P1', 'talk_id': talk_id, 'talk_parent': parent},
+            'int': {'talk_seq': seq, 'talk_open': 1}, 'float': {'talk_time': days}}), encoding='utf-8')
+        return timeline.current(store)
+    game_talk('T1', '', 1, 10.0)
+    later = game_talk('T2', 'T1', 2, 20.0).stamp()
+    branch = game_talk('T2b', 'T1', 2, 11.0)
+    mem = dict(memory.empty(), feeling='Hates you.', feeling_talk='T2', feeling_seq=2)
+    promise = {'kind': 'promise', 'by': 'P1', 'day': 10, 'due_day': -1, 'status': 'open', 'source': 'ai'}
+    mem['facts'] = [dict(promise, text='Bring the old sword'), dict(promise, text='Bring the later sword', **later)]
+    store.save('Lydia', '0A2C94', mem)
+    ctx = P.Ctx(str(Path(tmp) / 'conversations'), 'P1', {'name': 'Lydia', 'ref_id': '0A2C94'})
+    count = P.memories_view(ctx)['m_count']
+    check('promises of a talk the loaded save never had are not shown', 'old sword' in count and 'later sword' not in count, count)
+    P.save_feeling(ctx, 'Trusts you.')
+    check('a typed feeling counts in the loaded save', memory._feeling(store.load('Lydia', '0A2C94'), branch) == 'Trusts you.')
 
 # no save at all and no optional modules (no Relationships, no World, no Knowledge): the page and the tab still build
 with tempfile.TemporaryDirectory() as tmp:

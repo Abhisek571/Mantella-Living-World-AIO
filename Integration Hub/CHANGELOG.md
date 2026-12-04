@@ -2,6 +2,41 @@
 
 Every change to Mantella Living World - Integration Hub. The Nexus page lists only the main changes for each version.
 
+## 1.4.1 (2026-12-04)
+
+### Fixed
+- Annoyances: Losing favour, when on, was shown as on but did nothing in a new game, or when Relationships was added later. It now turns on its two switches (NPCs can lower your standing, marriage losses). If you had turned one of those two off by hand with the group on, it is turned on once by this update; turn it off again if you like.
+- Module switches changed on Mantella's Settings page while the game runs now count from the next talk, not only after loading a save.
+- NPCs page: after Save bio the boxes showed the old bio and voice, and pressing Save again wrote the old bio back. Reset to Mantella's default had the same problem. The page now shows what was saved.
+- NPCs page: Save as preset and Delete preset no longer replace text in the bio box that you have not saved yet.
+- NPCs page: picking a preset in Version fills in the Background saved with it again.
+- A save character made while Mantella runs shows up with Refresh on the Events page (custom events, Absolute commands, delete a save's memories) and in Export. With every save ticked, Export includes the new one by itself.
+- Presets and the Living World settings are still read when an editor saved the file with a byte order mark (Notepad, PowerShell). A file with a typo is copied aside before a save replaces it.
+- Status page: the Quests module is on the module map and in the module list.
+- After loading an older save, what came after it no longer gets in the way: news an NPC heard in a talk you went back from reaches them again, the same debt or promise can be made again, a second killing of the same person or attack on the same town is news again, a spouse who died only in the other save is still the spouse (couples already split this way come back at the next talk), custom events from later on are not told as true, and gifts and great deeds from there are not counted or merged.
+- A debt that was paid can be made again later; before, the NPC did not remember the new one when it was worded the same.
+- Absolute Commands: "Forget the necklace I gave you yesterday" makes them forget the necklace, not both days. "Forget yesterday" and "Forget everything that happened today" still wipe the day.
+- News of a death no longer comes from the dead person ("Alvor told you: Alvor has died"). The family still hears of it as early as before.
+- Releasing an Absolute Command with "forget" also takes the older memories of that time, not only the newest ones.
+- Typed debts and contracts: "the player" means you; "From now on, you ...", "Lydia, you ...", "You, Lydia, ...", "You now owe me ...", "Remember that Lydia ...", "Now Lydia ...", "So ...", "Know that ..." and the like work; "Forget that I owe you ...", "Lydia no longer owes me ..." and the like no longer make a debt.
+- A typed debt or contract you edited or restored on the Events page is asked in the game also when your last talk was more than a day ago.
+- A talk whose memory could not be made because the model did not answer is reported to Direct AI Connect, which can then keep it and try again (needs its new version).
+- After loading an older save, the "Now" paragraph and the note for other NPCs no longer take in what only happened in the other save, and new memories count towards the next paragraph again.
+- After loading an older save, a scene or menu talk saved when a talk starts no longer folds the other save's memories into the older ones for good, and a scene only the other save remembers is remembered again.
+- Short bios: a damaged file is copied aside and a locked one is left alone; before, your hand-made short bios and "Use original" choices could be lost.
+- NPCs page: how they feel about you, typed by you, now counts in older saves too. Open promises made after the loaded save are no longer shown.
+- Character sheet: what came up in a talk (partner, standing, likes, dislikes, religion, feelings toward groups and so on) belongs to the save that had the talk. Load a save from before it and the value from before shows again; load the newer save and it is back. What you type on the NPCs page counts in every save, and changes made before this update stay as they are.
+- A new character no longer hears what your modules noted about the last one (days in the party, orders, a wedding) when an NPC's file still holds it, and after loading an older save, notes dated later than the save are not told.
+- Character sheet: that a relative married you is no longer shown as the NPC's own partner.
+- Deleting one memory only takes the promises of that talk, not those of every talk that day.
+- A talk is no longer lost when an NPC's memory file is locked (cloud sync, antivirus): it is kept and saved at the next launch. Needs Direct AI Connect 1.6.1.
+- After a failed summary, an NPC no longer remembers the same menu dialogue twice, and the talk counts once.
+- After loading an older save, NPCs no longer know your name from a talk that save never had.
+- The follower diary only writes about talks of the loaded save, and is no longer held back by a day another save had reached.
+- Two NPCs from different mods whose ids end in the same digits: news about one of them no longer empties what the other one, in your talk, is known for.
+- A typed debt or contract is no longer asked about in a save from shortly before the talk it was typed in (needs World 1.4.1).
+- Going from one save to another (an older one and back) no longer makes NPCs miss their newest memories in the first talk after loading.
+
 ## 1.4.0 (2026-12-03)
 
 ### New

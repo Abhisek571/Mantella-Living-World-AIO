@@ -244,25 +244,25 @@ def read_words(text: str) -> dict:
     return {'forget': forget, 'hours': hours, 'aware': bool(_AWARE.search(text))}
 
 
-def leaves_gap(text: str, today: int | None = None) -> bool:
+def leaves_gap(text: str, today: int | None = None, forget: str = '') -> bool:
     """A forget leaves a gap the NPC notices only when a whole period is wiped (a day range or "everything" in the
     words: whole_period) or the words ask them to notice; one forgotten thing is clean: they simply do not remember it.
     Words that say they never notice always mean clean."""
     text = str(text or '')
     if _CLEAN.search(text):
         return False
-    return bool(_NOTICE.search(text)) or whole_period(text, today)
+    return bool(_NOTICE.search(text)) or whole_period(text, today, forget)
 
 
-def whole_period(text: str, today: int | None = None) -> bool:
+def whole_period(text: str, today: int | None = None, forget: str = '') -> bool:
     """The command wipes a whole stretch of time ("the last three days", "between day 12 and 40", "today",
-    "everything"), not one thing."""
+    "everything"), not one thing. forget: what it makes them forget, where "today" must stand alone (news.parse_days)."""
     text = str(text or '')
     if _WHOLE.search(text):
         return True
     try:
         from . import news
-        return news.parse_days(text, today if today is not None else lw_state.load_today()) is not None
+        return news.parse_days(text, today if today is not None else lw_state.load_today(), forget) is not None
     except Exception:
         return False
 
@@ -519,7 +519,7 @@ def finish(mem_store, record_id: str, values: dict, ask) -> None:
                     memory.unhide(mem_store, h['name'], h['ref_id'], h['id'])
                 return
             current.update(forget=read['forget'], aware=read['aware'], status='active', read_by=how,
-                           forget_mode='gap' if leaves_gap(record['text'], _day_of(record)) else 'clean')  # the world log reads it
+                           forget_mode='gap' if leaves_gap(record['text'], _day_of(record), read['forget']) else 'clean')  # the world log reads it
             _set_hours(current, read['hours'], values)
             current['hidden'] = current['hidden'] + hidden
             save(mem_store, data)
@@ -578,8 +578,8 @@ def _note_forgets(mem_store, record: dict, hidden: list[dict], what: str, once: 
     try:
         from . import release
         day = _day_of(record)
-        gap = 'gap' if leaves_gap(record['text'], day) else 'clean'
-        period = whole_period(record['text'], day)
+        gap = 'gap' if leaves_gap(record['text'], day, what) else 'clean'
+        period = whole_period(record['text'], day, what)
         speakers = lw_state.load_conversation()  # the sex the game sends, for the gap line's pronoun
         for npc in record['npcs']:
             mine = [h for h in hidden if h['name'] == npc['name'] and h['ref_id'] == npc['ref_id']]

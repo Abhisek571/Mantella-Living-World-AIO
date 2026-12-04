@@ -24,6 +24,13 @@ def saves(conversations_dir=DEFAULT_CONVERSATIONS) -> list[str]:
         return []
 
 
+def saves_reread(gr, picked, conversations_dir=DEFAULT_CONVERSATIONS):
+    """A save dropdown's update with the saves there are now (a character made while Mantella runs shows up); the picked
+    save stays picked while it exists."""
+    worlds = saves(conversations_dir)
+    return gr.update(choices=worlds, value=picked if picked in worlds else worlds[0] if worlds else None)
+
+
 def mantella_ref(ref_id) -> str:
     """A ref id the way Mantella files NPCs (Mantella - Direct AI Connect, game_manager.load_character): the last 6
     hex digits, zero padded; a light plugin's 'FE' id keeps its last 3. Mantella's csv often has short ids ('837')."""
@@ -263,11 +270,13 @@ def _delete_one(store, name, ref_id, label, backup_root) -> str:
     removed = recent.pop(index)
     forget_in_archive(store, name, ref_id, [removed])  # or it would come back when a talk is about it
     # the promises that talk added go with it (read from the same summary, same day); an open one would stay overdue
-    day = removed.get('day', -1)
+    day, talk = removed.get('day', -1), removed.get('talk')
+    same_talk = lambda f: not talk or not f.get('talk') or f['talk'] == talk  # without a stamp on both, the day decides
     before = len(mem.get('facts') or [])
     if isinstance(day, int) and day >= 0:
         mem['facts'] = [f for f in mem.get('facts') or []
-                        if not (f.get('status') == 'open' and f.get('day') == day and f.get('source', 'ai') == 'ai')]
+                        if not (f.get('status') == 'open' and f.get('day') == day and f.get('source', 'ai') == 'ai'
+                                and same_talk(f))]
     gone = before - len(mem.get('facts') or [])
     store.save(name, ref_id, mem)
     text = removed.get('text') or '(a shared group memory)'
@@ -367,6 +376,7 @@ def purge_save(conversations_dir, world, backup_root=DEFAULT_BACKUPS) -> int:
 
 # hover text of the delete-a-whole-save buttons (ui_help.button_tips), by elem_id
 SAVE_BUTTON_TIPS = {
+    'lw-b-purge-refresh': "Reads the list of saves again, so a new character's save shows up. Changes nothing.",
     'lw-b-purge-save': "Shows how many NPCs and memories the picked save would lose and asks you to confirm. Deletes "
                        "nothing yet.",
     'lw-b-purge-save-yes': "Asks once more, then every NPC in the save forgets you: memories, feelings, notes and "
@@ -386,6 +396,7 @@ def build_save(gr, conversations_dir=DEFAULT_CONVERSATIONS) -> None:
                               "move to living_world_memory_removed. One NPC's memories: the NPCs page."))
         with gr.Row():
             world = gr.Dropdown(choices=worlds, value=worlds[0] if worlds else None, label='Save (your character)', interactive=True, scale=3)
+            refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120, elem_id='lw-b-purge-refresh')
             purge_btn = gr.Button("Delete every NPC's memories in this save...", variant='stop', size='sm', elem_classes=['lw-danger'], scale=0, min_width=160, elem_id='lw-b-purge-save')
         with gr.Column(visible=False) as purge_box:
             purge_text = gr.Markdown('')
@@ -413,6 +424,7 @@ def build_save(gr, conversations_dir=DEFAULT_CONVERSATIONS) -> None:
         return (gr.update(visible=False),
                 ui_overrides._notify(gr, f"Every NPC in {w} has forgotten you ({moved} file(s)/folder(s) moved to living_world_memory_removed)."))
 
+    refresh.click(lambda w: saves_reread(gr, w, conversations_dir), inputs=[world], outputs=[world])
     purge_btn.click(purge_ask, inputs=[world], outputs=[purge_box, purge_text, said])
     purge_no.click(lambda: (gr.update(visible=False), 'Nothing deleted.'), outputs=[purge_box, said])
     purge_yes.click(purge, inputs=[sure, world], outputs=[purge_box, said],

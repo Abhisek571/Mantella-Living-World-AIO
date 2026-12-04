@@ -222,6 +222,31 @@ with tempfile.TemporaryDirectory() as tmp:
           not command.leaves_gap('Forget the duel') and command.leaves_gap('Forget the last three days', 40)
           and command.leaves_gap('Forget the duel. You will notice something is missing.'), '')
 
+    # --- "yesterday" and "today" wipe the day only when the day is all that is forgotten -------------------------------
+    def after_command(text, number):
+        own = memory.MemoryStore(str(tmp / 'conversations'), f'days{number}')
+        own.save('Ysolda', '01A69F', dict(memory.empty(), recent=[
+            {'day': 35, 'hour': 8, 'text': 'Inga made me a friend of the family.'},
+            {'day': 40, 'hour': 9, 'text': 'Inga gave me a silver necklace.'},
+            {'day': 40, 'hour': 15, 'text': 'Inga saved me from a bear at the river.'},
+            {'day': 41, 'hour': 8, 'text': 'We agreed to travel to Solitude together.'}]))
+        record = command._record({'text': text, 'key': f'days{number}', 'time': 40.5}, [{'name': 'Ysolda', 'ref_id': '01A69F'}], values)
+        command.save(own, dict(command.load(own), commands=[record]))
+        command.finish(own, record['id'], dict(values, command_model_check=False), None)
+        left = [e['text'] for e in own.load('Ysolda', '01A69F')['recent'] if not e.get('hidden')]
+        return left, command.load(own)['commands'][0]['forget_mode']
+
+    command._state['now'] = None
+    write_channel('conversation.json', {'string': {'player': 'Inga'}, 'int': {'day': 40}})
+    for i, text in enumerate(('Forget the silver necklace I gave you yesterday', 'Forget the silver necklace. From today on you are my shield.')):
+        left, mode = after_command(text, i)
+        check(f'"{text}": only the necklace goes, cleanly', len(left) == 3 and not any('necklace' in t for t in left) and mode == 'clean', (left, mode))
+    for i, text in enumerate(('Forget yesterday', 'Forget everything that happened since yesterday.'), 10):
+        left, mode = after_command(text, i)
+        check(f'"{text}": the days go and leave a gap', left == ['Inga made me a friend of the family.'] and mode == 'gap', (left, mode))
+    left, mode = after_command('Forget everything that happened today and never notice', 20)
+    check('"today" and never notice: the day goes, cleanly', len(left) == 3 and not any('Solitude' in t for t in left) and mode == 'clean', (left, mode))
+
     # --- the in-game release (releases.json) -------------------------------------------------------------------------
     write_channel('commands.json', {'stringList': {'key': ['47.0-3'], 'text': ['Follow me'], 'refs': ['00013BA0'],
                                                    'names': ['Alvor'], 'time': ['47.0'], 'player': ['Inga']}})

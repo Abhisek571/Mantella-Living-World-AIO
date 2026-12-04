@@ -534,6 +534,35 @@ with tempfile.TemporaryDirectory() as tmp:
     memory.summarize(dict(hook, is_radiant=True), store)
     check('talks among NPCs add no promises', len(store.load('Mjoll', 'FE1DD821')['facts']) == 1)
 
+    # a debt paid long ago can be made again; the same promise settled and named in one reply is not
+    again = memory.empty()
+    debt = json.dumps({'promises': [{'text': 'Player owes Mjoll 100 gold', 'by': 'Player', 'due_in_days': 3}]})
+    memory.add_promises(again, debt, 30)
+    memory.add_promises(again, debt, 31)
+    check('an open debt is not doubled', [f['status'] for f in again['facts']] == ['open'], again['facts'])
+    memory.add_promises(again, json.dumps({'kept': ['Player owes Mjoll 100 gold'], 'promises': json.loads(debt)['promises']}), 33)
+    check('repaid, and listed again in the same reply: paid', [f['status'] for f in again['facts']] == ['kept'], again['facts'])
+    memory.add_promises(again, debt, 50)
+    check('borrowed again later: a new open debt', [(f['status'], f['day']) for f in again['facts']] == [('kept', 30), ('open', 50)]
+          and memory.open_promises(again) == ['Player owes Mjoll 100 gold'], again['facts'])
+    taken_over = memory.empty()
+    memory.add_promises(taken_over, debt, 30)
+    taken_over['facts'][0]['status'] = memory.WITHDRAWN
+    memory.add_promises(taken_over, debt, 31)
+    check('a debt the game took over is not added beside it', len(taken_over['facts']) == 1, taken_over['facts'])
+
+    # a talk whose summary request failed is named in ctx failed, so the caller can keep it; nothing to remember is no failure
+    def failed_names(reply, *chars):
+        failed = []
+        summaries = FakeSummaries({c.name: Params(long_talk, list(chars)) for c in chars}, reply)
+        memory.summarize(dict(hook, npcs_to_summarize=list(chars), summaries=summaries, end_timestamp=80.0, failed=failed), store)
+        return failed
+    check('failed summary: every NPC of the group is named, once', failed_names('', mjoll, jenassa) == ['Mjoll', 'jenassa'])
+    check('a summary that came, with or without a memory in it: nobody is', failed_names(json.dumps({'memory': 'We talked.'}), mjoll) == []
+          and failed_names(json.dumps({'memory': ''}), mjoll) == [])
+    check('a caller without the list: as before', memory.summarize(dict(hook, npcs_to_summarize=[mjoll], end_timestamp=80.0,
+          summaries=FakeSummaries({'Mjoll': Params(long_talk, [mjoll])}, '')), store) is True)
+
     # what wins them over: rated once, in the summary call that was happening anyway
     check('an unrated NPC is asked about', 'what wins each of them over' in summaries.calls[0][1])
     rating = {'talk': 1, 'deeds': 3, 'care': 2, 'gifts': 2, 'physical': 1}
@@ -556,6 +585,179 @@ with tempfile.TemporaryDirectory() as tmp:
     out = memory.memory_text('stock', {'characters': [mjoll], 'world_id': 'Player1', 'profile_seen': lambda c, p: seen.update(p),
                                        'profile_overrides': {'Mjoll': dict(rating, physical=3, deeds=1)}}, store)
     check('your override wins', seen.get('physical') == 3 and 'physical closeness' in out and 'brave deeds' not in out, out[:200])
+
+# a talk that cannot be written into an NPC's memory file (locked by sync or antivirus) is not lost: they are named in ctx
+# failed like a failed summary request, nothing half-written stays, and the talk saved again later is there once
+from living_world import lw_state, npc_block, timeline
+real_read, real_replace = memory._read_text, lw_state.replace_file
+
+
+def refuse(real, part, at):
+    def call(*args):
+        if part in str(args[at]):
+            raise PermissionError(13, 'locked')
+        return real(*args)
+    return call
+
+
+for what, module, attribute, real, at in (('opened', memory, '_read_text', real_read, 0), ('written', lw_state, 'replace_file', real_replace, 1)):
+    with tempfile.TemporaryDirectory() as tmp:
+        store = memory.MemoryStore(str(Path(tmp) / 'conversations'), 'Player1')
+        old = [{'day': 1, 'hour': 1, 'text': f'Old memory {i}.', 'witnesses': ['Mjoll']} for i in range(memory.MAX_RECENT)]
+        for c in (mjoll, jenassa):
+            store.save(c.name, c.ref_id, dict(memory.empty(), recent=list(old)))
+        before = store._path('Mjoll', mjoll.ref_id).read_text(encoding='utf-8')
+        ids = set(store.archive_for('Mjoll', mjoll.ref_id).ids())
+        def end(chars, failed):
+            summaries = FakeSummaries({c.name: Params(long_talk, [mjoll, jenassa]) for c in chars}, json.dumps({'memory': 'We shared a sweetroll.'}))
+            return memory.summarize({'messages': [], 'npcs_to_summarize': chars, 'npcs_in_conversation': People(), 'world_id': 'Player1',
+                                     'is_reload': False, 'end_timestamp': 5.5, 'is_radiant': False, 'summaries': summaries, 'failed': failed}, store)
+        def talks_of(c):
+            return [e['text'] for e in store.load(c.name, c.ref_id)['recent']].count('We shared a sweetroll.')
+        failed = []
+        setattr(module, attribute, refuse(real, store._path('Mjoll', mjoll.ref_id).name, at))
+        try:
+            handled = end([mjoll, jenassa], failed)
+        finally:
+            setattr(module, attribute, real)
+        check(f'a memory file that cannot be {what}: that NPC is named, so the talk is kept for them; the other has it',
+              handled is True and failed == ['Mjoll'] and talks_of(jenassa) == 1, (failed, talks_of(jenassa)))
+        check('...the file is as it was, and the archive recalls nothing of a talk the file never got',
+              store._path('Mjoll', mjoll.ref_id).read_text(encoding='utf-8') == before
+              and set(store.archive_for('Mjoll', mjoll.ref_id).ids()) == ids)
+        again = []
+        end([mjoll], again)
+        check('...saved again later: there once, nobody left over, the other not told twice',
+              again == [] and talks_of(mjoll) == 1 and talks_of(jenassa) == 1 and store.load('Mjoll', mjoll.ref_id)['talks'] == memory.MAX_RECENT + 1,
+              (again, talks_of(mjoll), store.load('Mjoll', mjoll.ref_id)['talks']))
+
+# the archive locked for a moment, then the file too: undoing the failed save must not take the memories kept only there
+for locked_read in (1, 2):
+    with tempfile.TemporaryDirectory() as tmp:
+        store = memory.MemoryStore(str(Path(tmp) / 'conversations'), 'Player1')
+        kept = memory.empty()
+        for i in range(memory.MAX_RECENT * 2):
+            kept['recent'].append({'day': i, 'hour': 1, 'text': f'Old memory {i}.', 'witnesses': ['Mjoll']})
+            memory._fold_and_save(store, 'Mjoll', mjoll.ref_id, kept, None)
+            kept = store.load('Mjoll', mjoll.ref_id)
+        ids = set(store.archive_for('Mjoll', mjoll.ref_id).ids())
+        while len(kept['recent']) <= memory.MAX_RECENT:
+            kept['recent'].append({'day': 100, 'hour': 1, 'text': f'New memory {len(kept["recent"])}.', 'witnesses': ['Mjoll']})
+        archive_class = type(store.archive_for('Mjoll', mjoll.ref_id))
+        real_ids, reads = archive_class.ids, []
+
+        def locked_once(self):
+            reads.append(1)
+            if len(reads) == locked_read:
+                raise memory.sqlite3.OperationalError('database is locked')
+            return real_ids(self)
+        archive_class.ids = locked_once
+        lw_state.replace_file = refuse(real_replace, store._path('Mjoll', mjoll.ref_id).name, 1)
+        try:
+            memory._fold_and_save(store, 'Mjoll', mjoll.ref_id, kept, None)
+            raised = False
+        except PermissionError:
+            raised = True
+        finally:
+            archive_class.ids, lw_state.replace_file = real_ids, real_replace
+        left = set(store.archive_for('Mjoll', mjoll.ref_id).ids())
+        check(f'archive locked at read {locked_read} and the file locked: no archived memory is lost',
+              raised and len(ids) >= memory.MAX_RECENT * 2 and ids <= left, (raised, len(ids), len(left)))
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = memory.MemoryStore(str(Path(tmp) / 'conversations'), 'Player1')
+    failed = []
+    summaries = FakeSummaries({'Mjoll': Params(long_talk, [mjoll])}, json.dumps({'memory': 'We talked.'}))
+    real_prompts = memory.arcs.prompt_list
+    memory.arcs.prompt_list = lambda *a: 1 / 0
+    try:
+        memory.summarize({'messages': [], 'npcs_to_summarize': [mjoll], 'npcs_in_conversation': People(), 'world_id': 'Player1', 'is_reload': False,
+                          'end_timestamp': 5.5, 'is_radiant': False, 'summaries': summaries, 'failed': failed}, store)
+    finally:
+        memory.arcs.prompt_list = real_prompts
+    check('any other error before the talk is written: kept for later too', failed == ['Mjoll'], failed)
+
+# what an NPC knows follows the loaded save: the player's name, and the days their diary already had
+real_data_dir = lw_state.DATA_DIR
+try:
+    with tempfile.TemporaryDirectory() as tmp:
+        lw_state.DATA_DIR = tmp
+        store = memory.MemoryStore(str(Path(tmp) / 'conversations'), 'Player1')
+
+        def running(talk_id, parent, seq, days):
+            Path(tmp, 'conversation.json').write_text(json.dumps(
+                {'string': {'player': 'Kai', 'talk_id': talk_id, 'talk_parent': parent},
+                 'int': {'talk_seq': seq, 'talk_open': 1}, 'float': {'talk_time': float(days)}}), encoding='utf-8')
+            return timeline.current(store)
+
+        def stranger(c=alvor):
+            return npc_block.nameless(memory._peek(store, c.name, c.ref_id), {'hold': 'Whiterun'}, 'Kai', False)
+
+        def entry(line, day, text, **more):
+            return dict({'day': day, 'hour': 9, 'text': text, 'witnesses': ['Alvor']}, **line.stamp(), **more)
+
+        running('A', '', 1, 10)
+        later = running('B', 'A', 2, 12)
+        store.save('Alvor', alvor.ref_id, dict(memory.empty(), recent=[entry(later, 13, 'Kai told me his name.')]))
+        check('the save where they talked: they know the name', not stranger())
+        older = running('C', 'A', 2, 11)
+        check('an older save loaded: a talk it never had does not tell them the name', stranger())
+        # the same once those memories have folded into 'earlier'
+        running('B', 'A', 2, 12)
+        data = dict(memory.empty(), recent=[entry(later, 13, 'Kai told me his name.')]
+                    + [entry(later, 14, f'A stranger passed, number {i}.', source='news') for i in range(memory.MAX_RECENT)])
+        store.save('Alvor', alvor.ref_id, memory.fold_old(data, store, None, later))
+        saved = store.load('Alvor', alvor.ref_id)
+        check('folded into "earlier": the file says which talk gave the name', 'Kai told me' in saved['long_term']['earlier']
+              and [(i.get('talk'), i.get('day')) for i in saved.get('name_known') or []] == [('B', 13)], saved.get('name_known'))
+        check('...known in that save', not stranger())
+        older = running('C', 'A', 2, 11)
+        check('...not known in the older one', stranger())
+        data = store.load('Alvor', alvor.ref_id)
+        data['recent'] = [entry(older, 12, 'Kai greeted me by the forge.')] \
+            + [entry(older, 12, f'A cart passed, number {i}.', source='news') for i in range(memory.MAX_RECENT)]
+        store.save('Alvor', alvor.ref_id, memory.fold_old(data, store, None, older))
+        check('...until they learn it there too: both lines are noted', not stranger()
+              and [i.get('talk') for i in store.load('Alvor', alvor.ref_id).get('name_known') or []] == ['B', 'C'], store.load('Alvor', alvor.ref_id).get('name_known'))
+        data = memory.empty()
+        data['long_term']['earlier'] = 'Day 2: We talked by the forge.'
+        store.save('Alvor', alvor.ref_id, data)
+        check('a file from before this was noted: older memories count as knowing the name', not stranger())
+        data = dict(memory.empty(), recent=[entry(older, 12, f'A cart passed, number {i}.', source='news') for i in range(memory.MAX_RECENT + 1)])
+        store.save('Alvor', alvor.ref_id, memory.fold_old(data, store, None, older))
+        check('only news that names nobody folded: still a stranger', store.load('Alvor', alvor.ref_id)['long_term']['earlier'] and stranger())
+
+        class Diary:
+            def __init__(self):
+                self.asked = []
+            def summarize_conversation(self, text, prompt):
+                self.asked.append(text)
+                return 'Dear diary.'
+
+        def write(mem, line, day):
+            diary = Diary()
+            memory.write_diary(store, 'Lydia', '0A2C94', mem, diary, day, stamp=line.stamp(), branch=line)
+            return diary.asked
+
+        later = running('B', 'A', 2, 12)
+        first = dict(entry(later, 13, 'We fought a dragon.'))
+        mem = dict(memory.empty(), recent=[first])
+        check('the diary of one save is written about its talk', ['dragon' in t for t in write(mem, later, 14)] == [True])
+        older = running('C', 'A', 2, 11)
+        mem['recent'].append(entry(older, 12, 'We rode to Rorikstead.'))
+        asked = write(mem, older, 14)
+        check('an older save loaded: its own day is written, nothing of the talk it never had, and not held back by its day',
+              len(asked) == 1 and 'Rorikstead' in asked[0] and 'dragon' not in asked[0], asked)
+        check('...each day once', write(mem, older, 14) == [])
+        check('...also when the memory file of that talk could not be saved (the entry is in the archive)',
+              write(dict(memory.empty(), recent=list(mem['recent'])), older, 14) == [])
+        rows = [(r['day'], r.get('talk')) for r in store.archive_for('Lydia', '0A2C94').rows() if r.get('type') == 'diary']
+        check('...and each entry belongs to its save', sorted(rows) == [(12, 'C'), (13, 'B')], rows)
+        old_file = dict(memory.empty(), diary_day=12, recent=[{'day': 12, 'hour': 9, 'text': 'We ate.', 'witnesses': ['Lydia']}])
+        check('a file from before the diary knew its save: its day counts as written',
+              memory.write_diary(store, 'Faendal', '013480', old_file, Diary(), 14, branch=older) == '')
+finally:
+    lw_state.DATA_DIR = real_data_dir
 
 print('RESULT: ' + ('ALL PASS' if not FAILS else f'{len(FAILS)} FAILED: {FAILS}'))
 sys.exit(1 if FAILS else 0)

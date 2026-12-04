@@ -80,7 +80,7 @@ def fact_memories(store, name: str, ref_id: str, changes: list[dict], player: st
         if any('companion' in t or 'Stopped travelling' in t for t in made):
             with store.lock(name, ref_id):
                 mem = store.load(name, ref_id)
-                memory.thin_flag(mem, 'follower', keep_first=True, keep_last=1)
+                memory.thin_flag(mem, 'follower', keep_first=True, keep_last=1, branch=memory.timeline.current(store))
                 store.save(name, ref_id, mem)
     except Exception as e:
         logger.warning(f"Living World: {name}'s change could not be remembered ({e})")
@@ -319,22 +319,30 @@ def _names_player(entry: dict, player: str) -> bool:
     return bool(player) and re.search(rf"(?<![\w']){re.escape(player)}(?![\w'])", str(entry.get('text') or ''), re.I) is not None
 
 
+def tells_name(entry: dict, player: str) -> bool:
+    """From this memory the NPC knows the player's name: a talk in which they knew who it was, or a text that names them."""
+    met = not (entry.get('source') or entry.get('radiant') or entry.get('nameless') or entry.get('unrecognised'))
+    return met or _names_player(entry, player)
+
+
 def nameless(memory: dict | None, world: dict | None, player: str, knows_personally: bool) -> bool:
     """True when this NPC has no way to know the player's name: they do not know the player personally (a tie, rank,
     command or several talks), the player is not famous or Thane in this hold, they never talked with the player
     knowing who it was (a talk where they did not learn the name, flagged nameless or unrecognised, does not count), no
-    memory of theirs (news, rumours, being told) names the player and they hold no folded older memories. Errs toward
-    knowing the name: any doubt, or a missing fact, gives False."""
+    memory of theirs (news, rumours, being told) names the player and they hold no folded older memories that did
+    (name_known; an older file does not say, and counts as knowing). memory is the loaded save's (memory._peek). Errs
+    toward knowing the name: any doubt, or a missing fact, gives False."""
     if knows_personally or not player or player.lower() == 'the player' or famous_here(world):
         return False
     memory = memory if isinstance(memory, dict) else {}
-    if memory.get('name_known') or str(memory.get('earlier') or '').strip():
+    earlier = memory.get('earlier') or (memory.get('long_term') or {}).get('earlier')
+    name_known = memory.get('name_known')
+    if name_known or (name_known is None and str(earlier or '').strip()):
         return False
     for entry in memory.get('recent') or []:
         if not isinstance(entry, dict) or entry.get('hidden'):
             continue
-        met = not (entry.get('source') or entry.get('radiant') or entry.get('nameless') or entry.get('unrecognised'))
-        if met or _names_player(entry, player):
+        if tells_name(entry, player):
             return False
     return True
 

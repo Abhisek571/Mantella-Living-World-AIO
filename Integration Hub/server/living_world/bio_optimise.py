@@ -1203,21 +1203,20 @@ def _empty() -> dict:
 
 
 def load(path=None) -> dict:
-    """{version, bios: {hash: entry}, use_original: [lowercase names]}; re-read when it changed. Never raises."""
+    """{version, bios: {hash: entry}, use_original: [lowercase names]}; re-read when it changed. A file that is not JSON
+    is copied aside, one that could not be opened is not saved over (_write raises). Never raises."""
     path = path or PATH
     with _lock:
         try:
             stamp = lw_state.file_stamp(path)
         except OSError:
-            return _empty()
-        if _cache['path'] == path and _cache['stamp'] == stamp:
+            stamp = None
+        if stamp is not None and _cache['path'] == path and _cache['stamp'] == stamp and not lw_state.read_failed(path):
             return _cache['data']
-        try:
-            with open(path, encoding='utf-8-sig') as f:
-                data = json.load(f)
-        except (OSError, ValueError, RecursionError):
-            data = {}
+        data = lw_state.read_store_json(path)
         out = _empty()
+        if stamp is None or lw_state.read_failed(path):
+            return out  # never cached: another thread would save it over the file
         if isinstance(data, dict):
             if isinstance(data.get('bios'), dict):
                 # an entry of an older format is never used (the original is sent until a current one exists) and
@@ -1234,6 +1233,8 @@ def load(path=None) -> dict:
 
 
 def _write(path, data) -> None:
+    """Raises OSError when the file could not be read before or cannot be replaced now."""
+    lw_state.guard_save(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if len(data['bios']) > MAX_ENTRIES:  # oldest first out
         keep = sorted(data['bios'].items(), key=lambda kv: kv[1].get('at', 0))[-MAX_ENTRIES:]
@@ -1407,7 +1408,8 @@ def due(name: str, original: str, values: dict, path=None) -> bool:
     not tried without an answer this session."""
     original = str(original or '').strip()
     return bool(values.get('bio_optimise', True) and len(original) >= MIN_CHARS and not uses_original(name, path)
-                and entry(name, original, path) is None and bio_hash(original) not in _tried)
+                and entry(name, original, path) is None and bio_hash(original) not in _tried
+                and not lw_state.read_failed(path or PATH))  # its short bio may be in the file, and could not be saved now
 
 
 def run_one(name: str, original: str, background_lines, ask, path=None) -> dict:
@@ -1417,7 +1419,11 @@ def run_one(name: str, original: str, background_lines, ask, path=None) -> dict:
         _tried.add(bio_hash(original))
         logger.warning(f"Living World: no short bio for {name} this session ({detail['why']})")
     else:
-        remember(name, original, detail, path)
+        try:
+            remember(name, original, detail, path)
+        except OSError as e:
+            logger.warning(f"Living World: the short bio for {name} could not be saved ({e}); written again after a later talk")
+            return detail
         if detail['status'] == 'done':
             logger.log(23, f"Living World: short bio for {name}: {len(original.strip())} -> {len(detail['text'])} characters")
         elif detail['status'] == 'kept':
@@ -1541,7 +1547,11 @@ def optimise_overrides(overrides_dir, ask_for, background_for=None, progress=Non
         if detail.get('error'):
             result['failed'].append((name, detail['why']))
             continue
-        remember(name, original, detail, path, source='button')
+        try:
+            remember(name, original, detail, path, source='button')
+        except OSError as e:
+            result['failed'].append((name, f"could not be saved ({e})"))
+            continue
         if detail['status'] == 'done':
             result['shortened'] += 1
             result['before'] += len(original)
@@ -1607,10 +1617,14 @@ def write_into_overrides(overrides_dir, path=None, backup_root=None) -> dict:
                 continue
             found = entry(row['name'], row['bio'].strip(), path)
             if found and found['status'] == 'done' and found['text'] and found['text'] != row['bio']:
+                try:
+                    remember(row['name'], found['text'], {'status': 'kept', 'text': found['text'],
+                                                          'why': 'already the short bio (written into your override file)'},
+                             path, source=WRITTEN)
+                except OSError as e:  # without that mark it would be shortened again: their override stays as it is
+                    logger.warning(f"Living World: {row['name']}'s short bio was not written into the override file ({e})")
+                    continue
                 row['bio'] = found['text']
-                remember(row['name'], found['text'], {'status': 'kept', 'text': found['text'],
-                                                      'why': 'already the short bio (written into your override file)'},
-                         path, source=WRITTEN)
                 changed = True
                 changed_bios += 1
         if changed:

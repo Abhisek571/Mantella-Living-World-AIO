@@ -354,6 +354,12 @@ check('scope: relation kinds', N.parse_scope('your husband forgets it')['kinds']
 check('days: between', N.parse_days('everything between day 12 and 40', 50) == (12, 40))
 check('days: the last three days', N.parse_days('forget the last three days', 50) == (47, 50))
 check('days: none', N.parse_days('forget the theft', 50) is None)
+named = lambda forget: N.parse_days('the whole command', 50, forget)
+check('days: yesterday or today alone, also with who else forgets', [named(f) for f in (
+    'yesterday', 'today', 'everything that happened today', 'what we did yesterday', 'yesterday evening', 'today and never notice',
+    'yesterday, and everyone in Riverwood too')] == [(49, 50), (50, 50), (50, 50), (49, 50), (49, 50), (50, 50), (49, 50)])
+check('days: one thing of that day is not the day', [named(f) for f in (
+    'the necklace I gave you yesterday', "yesterday's fight", 'what I told you about Lydia today', '')] == [None] * 4)
 
 # --- strangeness -------------------------------------------------------------------------------------------------------
 cmds = [{'id': 'c9', 'text': 'You adore me', 'status': 'active', 'given': 70, 'until': -1, 'npcs': [{'name': 'Sigrid', 'ref_id': '013BA1'}]}]
