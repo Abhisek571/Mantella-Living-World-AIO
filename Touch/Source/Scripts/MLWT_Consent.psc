@@ -7,8 +7,8 @@ The rules are set with Awww.Refuse before the player tries: when the player aims
 touch scene starts (Awwww forgets refusals when a save is loaded, so they are set again each time). Each refusal lasts
 REFUSAL_SECONDS and is set anew at the next aim, so a rule that stops applying never sticks.
 - Children: only head pats, hugs and boops, always (no switch).
-- Busy (touch_busy): fighting, bleeding out, in a scene, working at a forge, anvil, tanning rack and the like, eating,
-  or a guard on duty: the whole scene is refused, and a scene that starts anyway ends at once.
+- Busy (touch_busy): fighting, bleeding out, in a scene, working at a forge, anvil, tanning rack and the like, or
+  a guard on duty: the whole scene is refused, and a scene that starts anyway ends at once.
 - Consent (touch_consent): each touch needs a relation tier (stranger, friend, close, partner) from Awwww's rel= and
   lover=, the game, and the Relationships module's npc file field "maras" when it is there (a marriage in crisis
   counts as a friend).
@@ -51,6 +51,7 @@ float Property PREF_FADE_DAYS = 7.0 AutoReadOnly
 ; The NPC file's preference fact for the Integration Hub's character sheet (fact_mlwt_ is this module's prefix there),
 ; naming at most PREFS_SHOWN liked and PREFS_SHOWN disliked touches.
 string Property FACT_PREFS = "fact_mlwt_prefs" AutoReadOnly
+string Property KEY_PREFS_FACT = "MLWT_PrefsFact" AutoReadOnly  ; on the NPC: the fact as this save wrote it
 int Property PREFS_SHOWN = 4 AutoReadOnly
 ; Relation tiers.
 int Property TIER_STRANGER = 0 AutoReadOnly
@@ -61,8 +62,10 @@ int Property TIER_PARTNER = 3 AutoReadOnly
 int Property TRAIT_SHY = 0 AutoReadOnly
 int Property TRAIT_NORMAL = 1 AutoReadOnly
 int Property TRAIT_BOLD = 2 AutoReadOnly
-; po3's package procedure numbers (CommonLib PACKAGE_PROCEDURE_TYPE).
-int Property PROCEDURE_EAT = 5 AutoReadOnly
+; Awwww's SKSE plugin version that brought Refuse, Allow and Interrupt (2.2.1, as SKSE.GetPluginVersion gives it).
+int Property AWWW_WITH_RULES = 0x02020010 AutoReadOnly
+; The touches Awwww's end summary has no count for: told from this script's own list (UncountedTouches).
+string Property UNCOUNTED = "caress,ears,hug,sit,feetup,thigh" AutoReadOnly
 
 ; Per NPC (StorageUtil): the keys this script refused last, the end of the no-touch window, the last no, the retry
 ; flag and the note for the scene line, the touches of the scene running, Awwww's last rel= and lover=, the trait.
@@ -231,7 +234,7 @@ EndFunction
 ; The player aims at someone close: their refusals are set before G is pressed (at most every AIM_EVERY seconds each).
 Event OnCrosshairRefChange(ObjectReference akRef)
 	Actor npc = akRef as Actor
-	If !npc || npc == PlayerRef || npc.IsDead() || PlayerRef.GetDistance(npc) > AIM_RANGE || !IsPerson(npc)
+	If !npc || npc == PlayerRef || !AwwwHasRules() || npc.IsDead() || PlayerRef.GetDistance(npc) > AIM_RANGE || !IsPerson(npc)
 		Return
 	EndIf
 	float now = Utility.GetCurrentRealTime()
@@ -242,6 +245,16 @@ Event OnCrosshairRefChange(ObjectReference akRef)
 	StorageUtil.SetFloatValue(npc, KEY_AIMED_AT, now)
 	ApplyRules(npc, "", false)
 EndEvent
+
+; Awwww 2.2.1 or later is there (the aim is heard without it too). A version SKSE cannot tell counts as new enough: the
+; child rule must not depend on it.
+bool Function AwwwHasRules()
+	If !Game.IsPluginInstalled("Awww.esp")
+		Return false
+	EndIf
+	int version = SKSE.GetPluginVersion("Awww")
+	Return version < 0 || version >= AWWW_WITH_RULES
+EndFunction
 
 ; strArg "v=1;rel=<rel>;lover=0|1;seated=0|1;asleep=0|1"
 Event OnAwwwSceneStarted(string asEventName, string asArgs, float afNum, Form akSender)
@@ -289,12 +302,17 @@ Event OnAwwwTouchStarted(string asEventName, string asArgs, float afCount, Form 
 	EndIf
 EndEvent
 
-; An NPC who joins a talk while their scene runs gets the field at once (a file that did not exist is made now).
+; An NPC who joins a talk while their scene runs gets the field at once (a file that did not exist is made now). The
+; preference fact is written anew at every join: the file is shared by every save.
 Event OnNpcAdded(Form akActor)
 	Actor npc = akActor as Actor
-	If npc && npc == Touch().AwwwTarget(None)
+	If !npc || npc == PlayerRef
+		Return
+	EndIf
+	If npc == Touch().AwwwTarget(None)
 		MarkInScene(npc, true, true)
 	EndIf
+	WritePreferences(npc)
 EndEvent
 
 ; ---------------------------------------------------------------------------
@@ -413,15 +431,15 @@ bool Function NeedsPrivacy(Actor akNpc, int aiTier)
 	Return aiTier < TIER_PARTNER
 EndFunction
 
-; Nobody awake (other than the two of them) within PRIVACY_RANGE who can see the player or the NPC.
+; No person awake (other than the two of them) within PRIVACY_RANGE who can see the player or the NPC; animals do not count.
 bool Function IsPrivate(Actor akNpc)
-	Actor[] nearby = MiscUtil.ScanCellNPCs(PlayerRef, PRIVACY_RANGE, None, true)
+	Actor[] nearby = Touch().LivingAround(PRIVACY_RANGE)
 	int i = nearby.Length
 	While i > 0
 		i -= 1
 		Actor onlooker = nearby[i]
 		If onlooker && onlooker != PlayerRef && onlooker != akNpc && !onlooker.IsDead() && onlooker.GetSleepState() < 3 \
-				&& (onlooker.HasLOS(PlayerRef) || onlooker.HasLOS(akNpc))
+				&& IsPerson(onlooker) && (onlooker.HasLOS(PlayerRef) || onlooker.HasLOS(akNpc))
 			Return false
 		EndIf
 	EndWhile
@@ -531,8 +549,6 @@ string Function BusyWith(Actor akNpc)
 		Return "busy"
 	ElseIf IsWorking(akNpc)
 		Return "working"
-	ElseIf IsEating(akNpc)
-		Return "eating"
 	ElseIf OnGuardDuty(akNpc)
 		Return "on duty"
 	EndIf
@@ -565,12 +581,6 @@ bool Function IsWorking(Actor akNpc)
 		i += 1
 	EndWhile
 	Return false
-EndFunction
-
-; Running an Eat package (eating in a sandbox package is not seen).
-bool Function IsEating(Actor akNpc)
-	Package current = akNpc.GetCurrentPackage()
-	Return current && PO3_SKSEFunctions.GetPackageType(current) == PROCEDURE_EAT
 EndFunction
 
 ; A guard who is not the player's follower, standing and awake.
@@ -639,12 +649,19 @@ int Function NpcFileInt(Actor akNpc, string asKey)
 	Return JsonUtil.GetIntValue(path, asKey, -1)
 EndFunction
 
+; "" without the Integration Hub, and while the file is another NPC's: NPCs of different plugins whose base ids end in
+; the same digits share it, and the Hub gives it to the one in the talk ("base_full").
 string Function NpcPath(Actor akNpc)
 	MLW_Channel channel = Game.GetFormFromFile(0x000823, HUB_PLUGIN) as MLW_Channel
 	If !channel
 		Return ""
 	EndIf
-	Return NPC_DIR + channel.BaseId(akNpc) + ".json"
+	string path = NPC_DIR + channel.BaseId(akNpc) + ".json"
+	string owner = JsonUtil.GetStringValue(path, "base_full")
+	If owner != "" && owner != channel.Hex(akNpc.GetActorBase().GetFormID())
+		Return ""
+	EndIf
+	Return path
 EndFunction
 
 ; Shy, normal or bold, fixed per NPC: Confidence 0-1 shy, 4 bold, else one in six each by the form id. A value set on
@@ -805,6 +822,24 @@ EndFunction
 ; The end of a scene (called by MLWT_Touch when Awwww's scene ends)
 ; ---------------------------------------------------------------------------
 
+; What the player did this scene that Awwww's end summary does not count, with "@" for the NPC ("hugged @"); "" after
+; the last one. To be asked before SceneOver, which clears the scene's touches.
+string[] Function UncountedTouches(Actor akNpc)
+	EnsureTables()
+	string[] uncountedKeys = PapyrusUtil.StringSplit(UNCOUNTED, ",")
+	string[] done = new string[6]
+	int n = 0
+	int i = 0
+	While i < uncountedKeys.Length
+		If StorageUtil.StringListFind(akNpc, KEY_SCENE_TOUCHES, uncountedKeys[i]) >= 0
+			done[n] = keyDone[KeyIndex(uncountedKeys[i])]
+			n += 1
+		EndIf
+		i += 1
+	EndWhile
+	Return done
+EndFunction
+
 ; Learns from the scene, clears its state and returns the note for the scene line: how it was ended, else that the
 ; player tried again soon after a no, else a touch newly liked or disliked; "" when none.
 string Function SceneOver(Actor akNpc, string asSummary, float afMoodWeight)
@@ -894,8 +929,8 @@ EndFunction
 ; The npc file's preference fact (the Integration Hub's character sheet)
 ; ---------------------------------------------------------------------------
 
-; Rebuilt from the faded scores at every scene end, so a touch newly liked or disliked, or one faded back, shows on the
-; sheet. Written only to a file that exists (the NPC has talked); never for a child, removed when nothing is liked or
+; Rebuilt from the faded scores at every scene end and join, so a touch newly liked or disliked, or one faded back, shows
+; on the sheet. The day is the one this text was first written on in this save. Written only to a file that exists (the NPC has talked); never for a child, removed when nothing is liked or
 ; disliked or preferences are off.
 Function WritePreferences(Actor akNpc)
 	string path = NpcPath(akNpc)
@@ -907,21 +942,40 @@ Function WritePreferences(Actor akNpc)
 		text = PreferencesText(akNpc)
 	EndIf
 	string old = JsonUtil.GetStringValue(path, FACT_PREFS, "")
-	If text == ""
-		If old == ""
-			Return
-		EndIf
-		JsonUtil.UnsetStringValue(path, FACT_PREFS)
-	ElseIf FactText(old) == text
+	string fact = PreferencesFact(akNpc, text, old)
+	If fact == old
 		Return
+	ElseIf fact == ""
+		JsonUtil.UnsetStringValue(path, FACT_PREFS)
 	Else
-		JsonUtil.SetStringValue(path, FACT_PREFS, (Utility.GetCurrentGameTime() as int) + "|-1|2|" + text)
+		JsonUtil.SetStringValue(path, FACT_PREFS, fact)
 	EndIf
 	JsonUtil.Save(path)
 EndFunction
 
+; The fact for asText with the day this save first wrote it, kept on the NPC. asInFile gives the day for a save from
+; before it was kept there.
+string Function PreferencesFact(Actor akNpc, string asText, string asInFile)
+	If asText == ""
+		StorageUtil.UnsetStringValue(akNpc, KEY_PREFS_FACT)
+		Return ""
+	EndIf
+	int today = Utility.GetCurrentGameTime() as int
+	string fact = StorageUtil.GetStringValue(akNpc, KEY_PREFS_FACT)
+	If fact == "" && FactText(asInFile) == asText && (StringUtil.Split(asInFile, "|")[0] as int) <= today
+		fact = asInFile
+	ElseIf FactText(fact) != asText
+		fact = today + "|-1|2|" + asText
+	EndIf
+	StorageUtil.SetStringValue(akNpc, KEY_PREFS_FACT, fact)
+	Return fact
+EndFunction
+
 ; The text of a "day|expires|priority|text" fact, "" when it has none.
 string Function FactText(string asFact)
+	If asFact == ""
+		Return ""
+	EndIf
 	string[] parts = StringUtil.Split(asFact, "|")
 	If parts.Length < 4
 		Return ""

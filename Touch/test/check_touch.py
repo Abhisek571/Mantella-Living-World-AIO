@@ -222,7 +222,7 @@ def check_partner(src):
           and 'TellPartnersWhoSaw(npc, line)' in call, 'only romantic touches of someone not a spouse or lover')
     check('TellPartnersWhoSaw' not in body(src, 'Event OnGyhHug'), 'hugs never make a partner jealous')
     tell = body(src, 'Function TellPartnersWhoSaw')
-    check(tell.find('PartnerSees.GetValueInt() == 0') < tell.find('ScanCellNPCs'), 'the setting is read before any scan')
+    check(tell.find('PartnerSees.GetValueInt() == 0') < tell.find('LivingAround('), 'the setting is read before any scan')
     check('KeepForLater(witness' in tell, "kept for the partner's next talk")
     check('IsPartnerWhoSaw(witness, akNpc, talk) && FirstSightToday(witness)' in tell,
           'the day stamp is checked only for a partner who really saw it')
