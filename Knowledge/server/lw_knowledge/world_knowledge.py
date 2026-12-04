@@ -31,6 +31,7 @@ NPC joins a talk: the server lists what to read in knowledge_checks.json, the ga
 condition whose data is missing counts as not met. Nothing here raises: a broken pack or entry is left out and its
 problems are shown on the World Knowledge page."""
 import json
+import logging
 import os
 import re
 import shutil
@@ -39,6 +40,8 @@ import time
 
 from . import knowledge as K
 from . import levels as LV
+
+_log = logging.getLogger('Mantella')
 
 PACKS_DIR = os.path.join('data', 'living_world', 'knowledge_packs')
 STATE_FILE = os.path.join('data', 'living_world', 'knowledge_packs_enabled.json')  # the player's on/off choices
@@ -221,7 +224,7 @@ def _quote(value) -> str:
 
 
 def conditions_text(cond) -> str:
-    """The text form of a parsed condition (parse_conditions(conditions_text(c)) == c)."""
+    """The text form of a parsed condition: parse_conditions(conditions_text(c)) means the same as c."""
     if not cond:
         return ''
     if 'all' in cond:
@@ -229,22 +232,17 @@ def conditions_text(cond) -> str:
     if 'any' in cond:
         return ' or '.join(conditions_text(c) for c in cond['any'])
     if 'not' in cond:
-        inner = cond['not']
-        return 'not ' + (f'({conditions_text(inner)})' if 'all' in inner or 'any' in inner else conditions_text(inner))
+        inner = conditions_text(cond['not'])  # a quest's stages can be two conditions, so the text decides
+        return 'not ' + (f'({inner})' if re.search(r' (and|or) ', inner) else inner)
     if 'quest' in cond:
-        text = f"quest: {cond['quest']}"
         lo, hi = cond.get('stage_min'), cond.get('stage_max')
         if lo is not None and lo == hi:
-            text += f' = {lo}'
-        elif lo is not None and hi is not None:
-            return f"{text} >= {lo} and quest: {cond['quest']} <= {hi}"
-        elif lo is not None:
-            text += f' >= {lo}'
-        elif hi is not None:
-            text += f' <= {hi}'
+            checks = [f' = {lo}']
+        else:
+            checks = ([f' >= {lo}'] if lo is not None else []) + ([f' <= {hi}'] if hi is not None else [])
         if 'completed' in cond:
-            text += ' done' if cond['completed'] else ' not done'
-        return text
+            checks.append(' done' if cond['completed'] else ' not done')
+        return ' and '.join(f"quest: {cond['quest']}{check}" for check in checks or [''])  # one check per "quest:"
     if 'global' in cond:
         return f"global: {cond['global']} {cond.get('op', '==')} {cond.get('value')}"
     key = next(k for k in LEAVES if k in cond)
@@ -379,8 +377,9 @@ def parse_pack(data, file_id: str) -> dict:
 def pack_data(pack: dict) -> dict:
     """A parsed pack back to its file form."""
     def entry(e):
+        # conditions that cannot be read stay as they were written: without them everyone would know the entry
         out = {'id': e['id'], 'text': e['text'], 'mode': e['mode'],
-               'conditions': conditions_text(e['conditions']) if e['conditions'] else ''}
+               'conditions': conditions_text(e['conditions']) if e['conditions'] else e.get('conditions_raw') or ''}
         out.update({k: v for k, v in (e.get('tags') or {}).items() if v is not None})
         out['enabled'] = e['enabled']
         if e.get('keywords'):
@@ -405,16 +404,22 @@ def editable(pack: dict) -> bool:
 _cache = {'sig': None, 'packs': []}
 
 
-def _read_json(path):
+def _parse_json(raw: bytes):
     try:
-        with open(path, 'rb') as f:
-            raw = f.read()
         try:
             text = raw.decode('utf-8-sig')
         except UnicodeDecodeError:
             text = raw.decode('cp1252', errors='replace')
         return json.loads(text)
-    except (OSError, ValueError, RecursionError):
+    except (ValueError, RecursionError):
+        return None
+
+
+def _read_json(path):
+    try:
+        with open(path, 'rb') as f:
+            return _parse_json(f.read())
+    except OSError:
         return None
 
 
@@ -444,7 +449,27 @@ def load_packs(folder=None) -> list[dict]:
 
 
 def load_state(path=None) -> dict:
-    data = _read_json(path or STATE_FILE)
+    return _clean_state(_read_json(path or STATE_FILE))
+
+
+def _state_to_change(path=None) -> dict:
+    """load_state for a change that is saved back, so one bad read never empties the player's choices: a file that is
+    there but cannot be opened raises OSError (nothing is saved then), a damaged one is copied aside first. Kept here and
+    not taken from the Hub: Knowledge works without it and with older versions."""
+    path = path or STATE_FILE
+    try:
+        with open(path, 'rb') as f:
+            data = _parse_json(f.read())
+    except FileNotFoundError:
+        return _clean_state(None)
+    if not isinstance(data, dict):
+        aside = f"{path}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}"
+        shutil.copy2(path, aside)
+        _log.warning(f"Living World Knowledge: {os.path.basename(path)} could not be read; copied to {os.path.basename(aside)}, starting empty")
+    return _clean_state(data)
+
+
+def _clean_state(data) -> dict:
     data = data if isinstance(data, dict) else {}
     budget = data.get('budget')
     return {'packs': dict(data['packs']) if isinstance(data.get('packs'), dict) else {},
@@ -856,19 +881,19 @@ def save_groups(pack: dict, text: str, folder=None) -> bool:
 
 
 def set_pack_on(pack: dict, on: bool, state_path=None) -> None:
-    state = load_state(state_path)
+    state = _state_to_change(state_path)
     state['packs'][pack['id']] = bool(on)
     save_state(state, state_path)
 
 
 def set_entry_on(pack: dict, entry_id: str, on: bool, state_path=None) -> None:
-    state = load_state(state_path)
+    state = _state_to_change(state_path)
     state['entries'][f"{pack['id']}/{entry_id}"] = bool(on)
     save_state(state, state_path)
 
 
 def set_budget(value, state_path=None) -> int:
-    state = load_state(state_path)
+    state = _state_to_change(state_path)
     try:
         state['budget'] = max(0, min(MAX_BUDGET, int(value)))
     except (TypeError, ValueError):

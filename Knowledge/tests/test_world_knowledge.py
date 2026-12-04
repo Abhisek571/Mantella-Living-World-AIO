@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "server"))
@@ -39,6 +40,19 @@ class Conditions(unittest.TestCase):
                      'group: "Hunters and Trappers"'):
             cond = WK.parse_conditions(text)
             self.assertEqual(WK.parse_conditions(WK.conditions_text(cond)), cond, text)
+
+    def test_json_conditions_mean_the_same_after_saving(self):
+        stages = {'quest': 'MQ104', 'stage_min': 10, 'stage_max': 20}
+        for cond in (stages, {'not': stages}, {'not': dict(stages, completed=False)}, dict(stages, completed=True),
+                     {'quest': 'MQ104', 'stage_min': 10, 'completed': False}, {'quest': 'MQ104', 'stage_max': 10, 'completed': True},
+                     {'quest': 'MQ104', 'stage_min': 10, 'stage_max': 10, 'completed': False},
+                     {'not': {'group': 'Hunters and Trappers'}},
+                     {'any': [{'not': stages}, {'all': [stages, {'hold': 'Rift'}]}]}):
+            again = WK.parse_conditions(WK.conditions_text(WK.check_conditions(cond)))
+            for stage in (5, 10, 15, 25):
+                for done in (True, False):
+                    game = {**NO_GAME, 'stages': {'mq104': stage}, 'done': {'mq104': done}}
+                    self.assertEqual(WK.passes(again, npc(), game, {}), WK.passes(cond, npc(), game, {}), (cond, stage, done))
 
     def test_and_binds_tighter_than_or(self):
         cond = WK.parse_conditions("hold: Rift or hold: Reach and faction: Thalmor")
@@ -212,6 +226,40 @@ class Packs(unittest.TestCase):
             self.assertNotIn("enabled", json.load(f))
         self.assertEqual(WK.save_entry(pack, "a", "New", "always", "", "", True, self.packs)[0], None)
         self.assertFalse(WK.delete_entry(pack, "a", self.packs))
+
+    def changes(self, pack):
+        return (lambda: WK.set_pack_on(pack, False, self.state), lambda: WK.set_entry_on(pack, "a", False, self.state),
+                lambda: WK.set_budget(300, self.state))
+
+    def test_a_damaged_choices_file_is_copied_aside_before_a_change(self):
+        write(os.path.join(self.packs, "mod.json"), {"source": "Some Mod", "entries": [{"id": "a", "text": "T"}]})
+        damaged = '{"packs": {"news": false,}, "entries": {}, "budget": 450}'
+        for change in self.changes(WK.load_packs(self.packs)[0]):
+            for text in (damaged, '[1]'):
+                with open(self.state, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                change()
+                asides = [n for n in os.listdir(self.tmp.name) if '.unreadable-' in n]
+                self.assertEqual(len(asides), 1, asides)
+                with open(os.path.join(self.tmp.name, asides[0]), encoding='utf-8') as f:
+                    self.assertEqual(f.read(), text)
+                os.remove(os.path.join(self.tmp.name, asides[0]))
+                change()  # a good file: no copy
+                self.assertFalse([n for n in os.listdir(self.tmp.name) if '.unreadable-' in n])
+
+    def test_a_locked_choices_file_is_left_alone(self):
+        write(os.path.join(self.packs, "mod.json"), {"source": "Some Mod", "entries": [{"id": "a", "text": "T"}]})
+        kept = {"packs": {"news": False}, "entries": {"news/e1": False}, "budget": 450}
+        write(self.state, kept)
+        def locked(path, *args, **kwargs):
+            if str(path) == self.state:
+                raise PermissionError(13, 'in use')
+            return open(path, *args, **kwargs)
+        for change in self.changes(WK.load_packs(self.packs)[0]):
+            with mock.patch.object(WK, 'open', locked, create=True), self.assertRaises(OSError):
+                change()
+            with open(self.state, encoding='utf-8') as f:
+                self.assertEqual(json.load(f), kept)
 
     def test_player_pack_edit_cycle(self):
         pack = WK.new_pack("Riverwood news", self.packs)
@@ -652,6 +700,48 @@ class Page(unittest.TestCase):
         out = imp(file_update['value'])
         self.assertIn("Imported", out[-1])
 
+
+    def test_saving_another_fact_keeps_unreadable_conditions(self):
+        broken = {'text': "hold: Rift and", 'json': {"hold": ""}}
+        write(os.path.join(self.packs, "own.json"), {"source": WK.PLAYER_SOURCE, "entries": [
+            *({"id": key, "text": "Secret.", "conditions": cond} for key, cond in broken.items()),
+            {"id": "open", "text": "Old", "conditions": ""}]})
+        save = self.button(self.build(), 'Save fact')[0]
+        self.assertIn("Saved", save("own", "open", "New", "always", "", "", True)[-1])
+        entries = {e['id']: e for e in WK.find_pack(WK.load_packs(self.packs), "own")['entries']}
+        self.assertEqual(entries['open']['text'], "New")
+        for key, cond in broken.items():
+            self.assertEqual(entries[key]['conditions_raw'], cond)
+            self.assertTrue(entries[key]['problems'], key)
+            # and saving the broken fact itself, as the editor shows it, says what is wrong
+            shown = UI.editor_values(WK.find_pack(WK.load_packs(self.packs), "own"), key)
+            self.assertIn("Not saved", save("own", key, *shown)[-1], shown)
+
+    def test_on_counts_after_turn_fact_on_off(self):
+        write(os.path.join(self.packs, "own.json"), {"source": WK.PLAYER_SOURCE, "entries": [{"id": "a", "text": "T", "conditions": ""}]})
+        gr = self.build()
+        def is_on():
+            pack = WK.find_pack(WK.load_packs(self.packs), "own")
+            return WK.entry_on(pack, pack['entries'][0], WK.load_state(self.state))
+        self.button(gr, 'Turn fact on/off')[0]("own", "a")
+        self.assertFalse(is_on())
+        save = self.button(gr, 'Save fact')[0]
+        self.assertIn("Saved", save("own", "a", "T", "always", "", "", True)[-1])
+        self.assertTrue(is_on())
+        save("own", "a", "T", "always", "", "", False)
+        self.assertFalse(is_on())
+
+    def test_a_locked_choices_file_is_said_on_the_page(self):
+        write(os.path.join(self.packs, "own.json"), {"source": WK.PLAYER_SOURCE, "entries": [{"id": "a", "text": "T", "conditions": ""}]})
+        gr = self.build()
+        def in_use(*args):
+            raise PermissionError(13, 'in use')
+        with mock.patch.object(WK, '_state_to_change', in_use, create=True):
+            said = [self.button(gr, 'Turn pack on/off')[0]("own")[-1], self.button(gr, 'Turn fact on/off')[0]("own", "a")[-1],
+                    self.button(gr, 'Save fact')[0]("own", "a", "New", "always", "", "", False)[-1], self.button(gr, 'Save budget')[0](300)]
+        for message in said:
+            self.assertIn(UI.NOT_KEPT, message)
+        self.assertEqual(WK.find_pack(WK.load_packs(self.packs), "own")['entries'][0]['text'], "New")
 
     def test_page_changes_write_the_game_checks(self):
         channel = os.path.join(self.tmp.name, "channel")

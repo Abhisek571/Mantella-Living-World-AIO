@@ -746,6 +746,18 @@ def name_index():
     return _name_index['index']
 
 
+_profile_names = {'table': None, 'names': frozenset()}
+
+
+def profile_names() -> frozenset[str]:
+    """Every name word of the NPCs with a knowledge profile (the lore file does not hold them all: Elsif, Rongeir), lower
+    case. Right as heard, but never what another word is changed into."""
+    table = K.profiles()
+    if _profile_names['table'] is not table:
+        _profile_names.update(table=table, names=frozenset(NF.names_in(' '.join(str(p.get('name') or '') for p in table.values()))))
+    return _profile_names['names']
+
+
 def talk_names(ctx) -> set[str]:
     """Names this talk already holds, lower case: the speakers, the player, and every name in the prompt, the NPCs'
     replies and the game's event lines. The player's own words do not count: a misheard name said twice is still
@@ -761,7 +773,7 @@ def heard_right(text: str, ctx=None) -> tuple[str, str]:
     """(the player's line with near-miss names fixed, the note for the model or ''). A spoken "Marketh" is looked up
     as Markarth, and the model is told what the player most likely said."""
     try:
-        fixed, fixes = NF.fix(text, name_index(), talk_names(ctx))
+        fixed, fixes = NF.fix(text, name_index(), talk_names(ctx) | profile_names())
     except Exception as e:  # noqa: BLE001 - a fix-up problem must never cost the lore
         _log.warning(f"Knowledge: name fix-up skipped ({e})")
         return text, ''
