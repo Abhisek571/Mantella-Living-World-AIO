@@ -2,31 +2,31 @@
   "bases": {
     "b103fb5cbdfd9b3cb7bb1c157ad67bca1a1d8fcd554e76f2bd0ca5947d0757b1": {
       "name": "Mantella 0.14",
-      "patched_sha256": "3eac1e5b2d2c599ce1ea45b9225e9075ae2ddbd45c56fd73c5107cf4525b2c50"
+      "patched_sha256": "3ae3bfa85eb8f2fde30f54ac2c359d547c4ebe30862d2874ac5a941523deda2f"
     }
   },
   "modules": {
     "src.utils": "b09ff6410f4712ffab27a61cac27d22b7c53a32802cf56c0dcf332cbfcb44778",
-    "src.llm.client_base": "2903a49c4c978a818d430dff1909fb8d63f6db439cfdec00ad074412eac8da40",
+    "src.llm.client_base": "6f2eabf9ed394d01116a0bed025573847e508a091e91d24ff44503fc437cbe58",
     "src.config.definitions.llm_definitions": "f451479298771a60691dc49d887d94e9b57bcf4c3b8fbeed16d80df2b975f4f8",
     "src.config.mantella_config_value_definitions_new": "0faf0f726cbd6e8e7f790270cd8ddf4cc1b61006ea11ebaea1c16e0c38781fc4",
     "src.config.definitions.vision_definitions": "022602c39591d22aba256fd2f363d5bffbe836a349b3caacbf7b0b216eae964a",
     "src.config.definitions.action_definitions": "4f1dd6b39941fc59cab2a645ea608331a4b414677b477433da0cefdee11eb17e",
     "src.http.routes.mantella_route": "2209bc81892b63f25b4f11b9ace1ee7d306b2120ff0f0b998e535601268a4aaa",
-    "src.remember.summaries": "a3700b8c6b9ddb3d989d95da81be056f8baceab5201ed6edab44bde6f0849005",
+    "src.remember.summaries": "749cb7b4296aaa13e662542d4e5599fdaa69c8ee1a8c22bc23cd1a35423d92d2",
     "src.ui.start_ui": "3c018a25d8a4b656535fb869a84685c7f4d3ad0e5c55024e93e03b87b837c199",
     "src.tts.xtts": "67cbc3e08638199d9548632ccb6a8c69fabcbf8610905cf7f94b52ee49e33e45",
     "src.config.definitions.tts_definitions": "39bce23a37168b49952b751ff6c79751311fb07bb4698f4c4863041ed337b9f5",
     "src.image.image_manager": "f3859386de92cd1950a7dda2f25884795b90fd9e34f834de092ab301a8a29259",
-    "src.conversation.conversation": "56ed7ac7d8021fde06e2687f02288a6c64f1b7c36f445de0ff70e08655a57296",
-    "src.game_manager": "3178089bd1ca76f1d28b7d3052c15f525590d43ce2b2771a57d941f2dc909f93",
+    "src.conversation.conversation": "4d2d23dc8358e2990aa7fe21ecc93103a8e72615e64004fea83ecdb286452175",
+    "src.game_manager": "42290b2192a010c17ab617aad81deb77761f1c9f87a795ebde06e73e74d9f6b0",
     "src.http.communication_constants": "e13174b368d43fe56e01e79407118f144edfa92e61fa6d1459255e0a123e38f9",
-    "src.actions.function_manager": "bdabbda749d4db0a5eda3e62fa8ad27c80612ee84ecbbd94ea1580817c57230a",
+    "src.actions.function_manager": "2bee2c0653652b8d29d9c608c0ad449eccbe5acf92757b443c5f33c092f38409",
     "src.llm.anthropic_native": "e9cfa5ec1f7b3a3ff2acb3e4ef7f6a522fb8b7bb605e10747910ac39cbd63a55",
-    "src.llm.reliability": "d34161f4160828537da8d6183d25602ce1f3991926ae5ba18528a30df4fa91c0",
-    "src.extensions": "d7212712012368566cea762a15ef4a55012766d1c6263a27da978570a5b580fa",
+    "src.llm.reliability": "2758671533b1656f19b240c535b49699c84c706c9470acef3fffbf9058a45333",
+    "src.extensions": "278ed911ed0558d489061b917fedddf497de1c6dac5c8974a78e4138fdbe2744",
     "src.dual_input": "64a993fac8e79ce70ec63f45e3266663f7c292c945159e9fed5dfc5fa58676d2",
-    "src.conversation.earshot": "8d2a9e29d7879a265c64c4021dd938eb4b9a157aaa87345608d80d8cc912b7ab",
+    "src.conversation.earshot": "9a6848822195ab24bf6fc504980a86659ab2a8d70a62ceeedd3c444e919513a3",
     "src.conversation.annoyances": "c2c329b36d6a944e36d634bbc3ec2172b3c0b9a4db24c3c8efa076abc41b6e76",
     "src.clear_voices": "4d20e81d1c9d09d13306472bf7c32923af5201e59f89916080f12eea5909edb3"
   },

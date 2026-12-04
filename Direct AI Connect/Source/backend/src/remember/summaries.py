@@ -19,6 +19,7 @@ import src.extensions as src_extensions
 
 logger = utils.get_logger()
 
+MIN_TEXT_LENGTH = 5  # a text of at most this many characters is not summarized
 _UNSAFE_PATH_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -120,7 +121,7 @@ class Summaries(Remembering):
                                                                       'game_days': self.__game_days})
 
     @utils.time_it
-    def save_conversation_state(self, messages: message_thread, npcs_to_summarize: list[Character], npcs_in_conversation: Characters, world_id: str, is_reload=False, pending_shares: list[tuple[str, str, str]] | None = None, end_timestamp: float | None = None, is_radiant: bool = False, departed: bool = False, stock_summary: bool = True):
+    def save_conversation_state(self, messages: message_thread, npcs_to_summarize: list[Character], npcs_in_conversation: Characters, world_id: str, is_reload=False, pending_shares: list[tuple[str, str, str]] | None = None, end_timestamp: float | None = None, is_radiant: bool = False, departed: bool = False, stock_summary: bool = True) -> list[str]:
         """Save conversation summaries for the requested NPCs, with per-NPC thread tracking.
 
         NPCs only get summaries of the messages they actually heard (based on participation log).
@@ -139,15 +140,21 @@ class Summaries(Remembering):
                 finished talk for them, not a reload)
             stock_summary: False when Mantella's "Conversation summaries" setting is off: the summarize extensions
                 still run (they keep their own memory), the stock summary does not
+
+        Returns:
+            list[str]: The names of the NPCs whose memory was not saved: the summary request failed, or an extension could
+                not write their memory
         """
         extensions = src_extensions.registry()
+        failed: list[str] = []
         if extensions.has('summarize') and any(extensions.collect('summarize', {
                 'messages': messages, 'npcs_to_summarize': npcs_to_summarize, 'npcs_in_conversation': npcs_in_conversation,
                 'world_id': world_id, 'is_reload': is_reload and not departed, 'departed': departed, 'pending_shares': pending_shares, 'end_timestamp': end_timestamp,
-                'is_radiant': is_radiant, 'client': self.__client, 'summaries': self})):
-            return  # an extension saved this conversation's memory itself
+                'is_radiant': is_radiant, 'client': self.__client, 'summaries': self, 'failed': failed})):
+            return failed  # an extension saved this conversation's memory itself
+        failed = []
         if not stock_summary:
-            return
+            return failed
         npc_message_threads: Dict[str, CharacterSummaryParameters] = self.get_threads_for_summarization(messages, npcs_in_conversation)
 
         # Filter to only the NPCs the caller wants summarized
@@ -168,6 +175,9 @@ class Summaries(Remembering):
         for npc_names in npcs_with_shared_threads:
             # Generate one summary per unique conversation experience
             summary = self.__create_new_conversation_summary(npc_message_threads[npc_names[0]], world_id, end_timestamp, min_messages=min_messages, player_name=player_name)
+            if summary is None:
+                failed += npc_names
+                summary = ""
 
             # Write the same summary to all NPCs who heard the same messages
             for npc_name in npc_names:
@@ -201,6 +211,7 @@ class Summaries(Remembering):
                 # Write to recipient using name and ref_id directly
                 self.__append_new_conversation_summary(prefixed_summary, recipient_name, recipient_ref_id, world_id, player_name)
                 logger.info(f"Shared conversation summary with {recipient_name}")
+        return failed
 
     @utils.time_it
     def get_threads_for_summarization(self, all_messages: message_thread, npcs_in_conversation: Characters) -> Dict[str, CharacterSummaryParameters]:
@@ -320,7 +331,8 @@ class Summaries(Remembering):
         return f"{target_folder}/{base_name}_summary_{latest_file_number}.txt"
     
     @utils.time_it
-    def __create_new_conversation_summary(self, npc_info: CharacterSummaryParameters, world_id: str, end_timestamp: float | None = None, min_messages: int = 5, player_name: str = "the player") -> str:
+    def __create_new_conversation_summary(self, npc_info: CharacterSummaryParameters, world_id: str, end_timestamp: float | None = None, min_messages: int = 5, player_name: str = "the player") -> str | None:
+        """The summary, "" when the talk is too short for one, None when the request for it failed."""
         if self.__config.game.base_game == GameEnum.FALLOUT4:
             location: str = 'the Commonwealth'
         else:
@@ -340,7 +352,10 @@ class Summaries(Remembering):
         while True:
             try:
                 if len(npc_info.messages) >= min_messages:
-                    summary = self.summarize_conversation(npc_info.messages.transform_to_dict_representation(npc_info.messages.get_talk_only()), prompt)
+                    said = npc_info.messages.transform_to_dict_representation(npc_info.messages.get_talk_only())
+                    summary = self.summarize_conversation(said, prompt)
+                    if not summary and len(said) > MIN_TEXT_LENGTH:
+                        return None
                     # Prepend timestamp to summary if available
                     if summary and end_timestamp is not None and self.__config.memory_prompt_datetime_prefix:
                         timestamp_prefix = self.__format_timestamp(end_timestamp)
@@ -418,7 +433,7 @@ class Summaries(Remembering):
     @utils.time_it
     def summarize_conversation(self, text_to_summarize: str, prompt: str) -> str:
         summary = ''
-        if len(text_to_summarize) > 5:
+        if len(text_to_summarize) > MIN_TEXT_LENGTH:
             logger.log(23, f'Summary prompt sent to LLM: {prompt.strip()}')
             messages = message_thread(self.__config, prompt)
             messages.add_message(UserMessage(self.__config, text_to_summarize))

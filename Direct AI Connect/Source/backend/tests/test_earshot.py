@@ -73,6 +73,24 @@ check('named but out of earshot: no "answers first"', 'answers first' not in mar
 check('marker format prefixes', earshot.WHISPER_PREFIX == 'Whispered to ' and earshot.SAID_TO_PREFIX == 'Said to '
       and earshot.HEARD_BY_PREFIX == 'Heard by: ' and earshot.NOT_HEARD_SUFFIX == ' did not hear this.')
 
+# a model that has the words of a whisper nobody heard lets somebody repeat them (live, 2026-12-04)
+told_words, whisper_reminder = earshot.told_words, earshot.whisper_reminder
+check('whisper nobody heard: the model gets no words', told_words('the key is under the barrel.', far_whisper) == '(whispers something to Hulda)')
+check('whisper somebody heard: the words', told_words('the guard is lying.', whisper) == 'the guard is lying.')
+check('a normal line nobody heard: the words, as before', told_words('Hello?', nobody) == 'Hello?' and told_words('Hello?', None) == 'Hello?')
+check('reminder: who alone knows the words', whisper_reminder(['Hulda']) == 'What was whispered to Hulda is known only to Hulda. '
+      'The others never repeat it, hint at it or act on it, unless it was said aloud since.', whisper_reminder(['Hulda']))
+check('reminder: two whispers', whisper_reminder(['Hulda', 'Lydia']).startswith('What was whispered to Hulda and to Lydia is known '
+      'only to the one it was whispered to. '))
+check('reminder: none without a whisper', whisper_reminder([]) == '')
+hub = BACKEND.parents[2] / 'Integration Hub' / 'server' / 'living_world' / 'earshot_memory.py'
+if hub.exists():  # the Hub reads the marker from the events: the reminder is none, and its words for a whisper are the same
+    reader = {}
+    exec(compile(hub.read_text(encoding='utf-8'), 'earshot_memory.py', 'exec'), reader)
+    check('the Hub takes no reminder for a hearing marker', reader['parse'](whisper_reminder(['Hulda'])) is None
+          and reader['parse'](whisper_reminder(['Hulda', 'Lydia'])) is None)
+    check('the Hub words a whisper the same way', reader['WHISPER_TEXT'].format(name='Hulda') == told_words('x', far_whisper))
+
 # ---------- hear_player (conversation.py) ----------
 rel = 'src/conversation/conversation.py'
 source = (BACKEND / rel).read_text(encoding='utf-8')
@@ -97,7 +115,7 @@ _spec = importlib.util.spec_from_file_location('annoyances', BACKEND / 'src/conv
 annoyances = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(annoyances)
 annoyances.DEFAULT_PATH = str(BACKEND / 'tests' / 'no-such-annoyances.json')  # no override file: Mantella's setting
 space = {'logger': log, 'utils': NS(clean_text=utils_space['clean_text']), 'hearing': hearing, 'parse_whisper': parse_whisper,
-         'earshot_marker': marker, 'setting_on': annoyances.setting_on}
+         'told_words': told_words, 'earshot_marker': marker, 'setting_on': annoyances.setting_on}
 exec(compile(ast.Module(body=setting + helpers, type_ignores=[]), rel, 'exec'), space)
 hear_player, earshot_enabled, publish = space['hear_player'], space['earshot_enabled'], space['_publish_hearing']
 
@@ -106,7 +124,11 @@ npcs = [NS(name='Hulda', custom_character_values=facts(1.5)), NS(name='Skulvar S
 heard = hear_player('I whisper to Hulda, the guard is lying.', npcs, True, True)
 check('whisper: words without the whisper part', heard['words'] == 'the guard is lying.', heard['words'])
 check('whisper: addressee', heard['addressee'] == 'Hulda')
+check('whisper: the model gets the words', heard['told'] == 'the guard is lying.', heard)
 check('whisper: marker never has the words', 'lying' not in heard['marker'] and heard['marker'].startswith('Whispered to Hulda;'), heard['marker'])
+heard = hear_player('I whisper to Skulvar, the key is under the barrel.', npcs, True, True)
+check('whisper from too far: the player said the words, the model gets none', heard['words'] == 'the key is under the barrel.'
+      and heard['told'] == '(whispers something to Skulvar Sable-Hilt)' and heard['marker'].endswith('Skulvar Sable-Hilt did not hear this.'), heard)
 heard = hear_player('Skulvar, how much for a horse?', npcs, True, True)
 check('named line: words kept, addressee, Lydia did not hear',
       heard['words'] == 'Skulvar, how much for a horse?' and heard['addressee'] == 'Skulvar Sable-Hilt'
@@ -132,7 +154,24 @@ check('publish failure never raises', True)
 
 # ---------- wiring in process_player_input ----------
 player = source[source.index('def process_player_input'):source.index('def __get_mic_prompt')]
-check('message built from the heard words', 'UserMessage(self.__context.config, heard[\'words\']' in player)
+check('message built from the words the model may have', 'UserMessage(self.__context.config, heard[\'told\']' in player)
+check('goodbyes are still looked for in the player\'s own words', "text = heard['words']" in player)
+cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Conversation')
+method = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '__add_whisper_reminder']
+remind = {'whisper_reminder': whisper_reminder, 'UserMessage': object}
+exec(compile(ast.fix_missing_locations(ast.Module(body=[ast.ClassDef(name='Conversation', bases=[], keywords=[], body=method, decorator_list=[])],
+                                                  type_ignores=[])), rel, 'exec'), remind)
+talk = remind['Conversation'].__new__(remind['Conversation'])
+talk._Conversation__whispered_to = []
+def reminded(line, group=npcs, multiple=True):
+    events = []
+    talk._Conversation__add_whisper_reminder(NS(add_event=events.extend), hear_player(line, group, multiple, True))
+    return events
+check('no whisper yet: no reminder', reminded('Hello there.') == [])
+check('a whisper nobody heard: nothing to remind of', reminded('I whisper to Skulvar, hide the key.') == [] and reminded('Hello there.') == [])
+check('the whisper itself: the one reply that follows it is told too', reminded('I whisper to Hulda, the guard is lying.') == [whisper_reminder(['Hulda'])])
+check('each later line: reminded', reminded('Skulvar, what did I tell Hulda?') == [whisper_reminder(['Hulda'])] and len(reminded('Hello.')) == 1)
+check('one-to-one again: no reminder', reminded('Hello.', npcs[:1], False) == [])
 check('marker added after the game events, before the message is stored',
       player.index('self.update_game_events(new_message)') < player.index("new_message.add_event([heard['marker']])") < player.index('self.__messages.add_message(new_message)'))
 check('addressee and registry.hearing set from the result', "self.__addressee = heard['addressee']" in player and "_publish_hearing(heard['hearing'])" in player)
@@ -158,16 +197,18 @@ check('teammates: only teammates not yet in the talk, awake, within the radiant 
 repo = (BACKEND.parent.parent / 'Scripts/Source/MantellaRepository.psc').read_text(encoding='utf-8')
 key = repo[repo.index('if KeyCode == MantellaStartHotkey'):repo.index('elseIf KeyCode == MantellaVoiceInputHotkey')]
 check('start key: teammates join only a new group talk this key started (flag set before the start, cleared if none)',
-      key.index('bool wasRunning') < key.index('groupTalk.SetTeammatesJoinOnStart(true)') < key.index('ListenerScript.StartGroupConversation()')
-      < key.index('groupTalk.SetTeammatesJoinOnStart(false)')
+      key.index('bool wasRunning') < key.index('teammatesJoinOnStart = true') < key.index('ListenerScript.StartGroupConversation()')
+      < key.index('teammatesJoinOnStart = false')
       and 'if groupTalk && !wasRunning && !groupTalk.IsRunning()' in key and 'AddTeammatesInEarshot' not in key)
+check('the flag is kept on MantellaRepository: starting the conversation quest resets that script\'s own variables',
+      'bool property teammatesJoinOnStart = false auto hidden' in repo and '_teammatesJoinOnStart' not in psc)
 started = psc[psc.index('if(nextAction == mConsts.KEY_REPLYTTYPE_STARTCONVERSATIONCOMPLETED)'):psc.index('elseIf(nextAction == mConsts.KEY_REPLYTYPE_NPCTALK)')]
 check('start confirmed: teammates added once, only when the exe says "lw_group_followers" (missing = yes)',
-      started.index('if _teammatesJoinOnStart') < started.index('_teammatesJoinOnStart = false')
+      started.index('if repository.teammatesJoinOnStart') < started.index('repository.teammatesJoinOnStart = false')
       < started.index('if SKSE_HTTP.getBool(handle, "lw_group_followers", true)') < started.index('AddTeammatesInEarshot()')
       and started.index('AddTeammatesInEarshot()') < started.index('RequestContinueConversation()'))
 cleanup = psc[psc.index('Function CleanupConversation()'):psc.index('Function CleanupConversation()') + 200]
-check('talk end clears the flag', '_teammatesJoinOnStart = false' in cleanup)
+check('talk end clears the flag', 'repository.teammatesJoinOnStart = false' in cleanup)
 check('start key: crosshair path unchanged', 'MantellaSpell.cast(PlayerRef, targetRef)' in key)
 
 print('RESULT: ' + ('ALL PASS' if not FAILS else f'{len(FAILS)} FAILED: {FAILS}'))

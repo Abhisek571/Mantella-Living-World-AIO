@@ -15,7 +15,7 @@ from src.remember.summaries import Summaries
 from src.config.config_loader import ConfigLoader
 from src.llm.llm_client import LLMClient
 from src.llm.summary_client import SummaryLLMClient
-from src.conversation.conversation import Conversation, take_unfinished_talk, save_recovered_talks
+from src.conversation.conversation import Conversation, reply_client, take_unfinished_talk, save_recovered_talks
 from src.conversation.context import Context
 from src.character_manager import Character
 import src.utils as utils
@@ -284,7 +284,7 @@ class GameStateManager:
                     
                     if action.identifier == 'mantella_npc_vision':
                         # Enable vision for the next LLM call
-                        self.__client.enable_vision_for_next_call()
+                        reply_client(self.__chat_manager, npcs_in_conversation, self.__client).enable_vision_for_next_call()
                         logger.log(23, "Vision action triggered via keyword: Vision enabled for next LLM call")
                         break # Don't send to game
                     

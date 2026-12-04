@@ -406,7 +406,10 @@ class FunctionManager:
         if action_def.get('allow_repeat', False):
             return False
         
+        speaker = parsed_tool.get(SPEAKER_ARGUMENT)
         for last_call in FunctionManager._last_tool_calls:
+            if speaker and last_call.get(SPEAKER_ARGUMENT) and speaker != last_call[SPEAKER_ARGUMENT]:
+                continue  # group talks: the same action by another NPC is not a repeat
             if (parsed_tool.get('identifier') == last_call.get('identifier') and
                 parsed_tool.get('arguments', {}) == last_call.get('arguments', {})):
                 return True

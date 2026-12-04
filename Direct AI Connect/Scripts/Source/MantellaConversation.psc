@@ -66,7 +66,6 @@ string _mdiSessionInputType = ""
 int _mdiState = 0
 int _mdiSessionGeneration = 0
 bool _mdiTextMenuOwned = false
-bool _teammatesJoinOnStart = false ; the start key began this talk: add teammates when the start is confirmed
 
 event OnInit()
     RegisterForConversationEvents()
@@ -264,8 +263,8 @@ function ContinueConversation(string nextAction, int handle)
         if(SKSE_HTTP.hasKey(handle,mConsts.KEY_STARTCONVERSATION_USENARRATOR))
             _useNarrator = SKSE_HTTP.getBool(handle, mConsts.KEY_STARTCONVERSATION_USENARRATOR, false)
         endif
-        if _teammatesJoinOnStart
-            _teammatesJoinOnStart = false
+        if repository.teammatesJoinOnStart
+            repository.teammatesJoinOnStart = false
             ; "Group Talks: Followers Join" (or the Living World MCM's override); an exe without it: yes
             if SKSE_HTTP.getBool(handle, "lw_group_followers", true)
                 AddTeammatesInEarshot()
@@ -559,7 +558,7 @@ EndFunction
 
 Function CleanupConversation()
     MDI_ResetSessionState()
-    _teammatesJoinOnStart = false
+    repository.teammatesJoinOnStart = false
     int i = 0
     ClearParticipants()
     ClearRepeatingMessage()
@@ -1187,11 +1186,6 @@ int[] function UpdateNpcsInConversationArray()
     EndWhile
 endFunction
 
-Function SetTeammatesJoinOnStart(bool join)
-    ; MantellaRepository's start key: the talk it is starting adds teammates once Mantella.exe confirms the start
-    _teammatesJoinOnStart = join
-EndFunction
-
 Function AddTeammatesInEarshot()
     ; The group start key picks NPCs by the picker quest's own conditions, which skip a follower who is sneaking,
     ; talking or in a scene. Adds up to 3 of the player's teammates in the player's cell, within the radiant distance
@@ -1202,10 +1196,10 @@ Function AddTeammatesInEarshot()
     endIf
     float maxDistance = repository.radiantDistance * 71.0210
     int added = 0
-    int refCount = playerCell.GetNumRefs(62) ; 62 = actor references
+    int refCount = playerCell.GetNumRefs(43) ; 43 = NPC: a cell counts its references by the type of their base
     int i = 0
     While i < refCount && added < 3
-        Actor candidate = playerCell.GetNthRef(i, 62) as Actor
+        Actor candidate = playerCell.GetNthRef(i, 43) as Actor
         if candidate && candidate != PlayerRef && candidate.IsPlayerTeammate() && !Participants.HasForm(candidate) && !candidate.IsDead() && !candidate.IsUnconscious() && candidate.GetSleepState() != 3 && PlayerRef.GetDistance(candidate) <= maxDistance
             Actor[] teammate = new Actor[1]
             teammate[0] = candidate

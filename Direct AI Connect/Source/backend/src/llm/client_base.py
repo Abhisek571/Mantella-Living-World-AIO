@@ -51,6 +51,19 @@ def only_offered(tool_calls: list, tools: list | None) -> list:
     return kept
 
 
+def without_orphan_results(openai_messages: list[dict]) -> list[dict]:
+    """The messages without action results whose action call is no longer there: trimming a long talk can cut between
+    the two, and a service refuses every request that holds such a result."""
+    kept, call_ids = [], set()
+    for message in openai_messages:
+        if message.get('role') == 'assistant':
+            call_ids = {call.get('id') for call in message.get('tool_calls') or []}
+        elif message.get('role') == 'tool' and message.get('tool_call_id') not in call_ids:
+            continue
+        kept.append(message)
+    return kept
+
+
 PLAYER2_STATUS_PROBLEMS = {
     401: "you are not logged in to the Player2 App. Open the app and log in (no key or key file is needed)",
     402: "your Player2 account is out of joules",
@@ -359,7 +372,7 @@ class ClientBase(AIClient):
             if isinstance(messages, Message) or isinstance(messages, ImageMessage):
                 openai_messages = [messages.get_openai_message()]
             else:
-                openai_messages = messages.get_openai_messages()
+                openai_messages = without_orphan_results(messages.get_openai_messages())
             if self._is_player2:
                 openai_messages = player2_messages(openai_messages)
 
@@ -445,7 +458,7 @@ class ClientBase(AIClient):
                         if isinstance(messages, UserMessage):
                             vision_hints = messages.get_ingame_events_text()
                     else:
-                        openai_messages = messages.get_openai_messages()
+                        openai_messages = without_orphan_results(messages.get_openai_messages())
                         last_message = messages.get_last_message()
                         if isinstance(last_message, UserMessage):
                             vision_hints = last_message.get_ingame_events_text()
@@ -516,7 +529,8 @@ class ClientBase(AIClient):
                             # the model's own planning text is never spoken (live test 18); one sentence is held back
                             # only on a reply that may call actions
                             guard = reliability.PlanningGuard(str(getattr(extensions, 'speaking', '') or '').split(','),
-                                                              lookahead=bool(offered_tools) and not no_tool_use)
+                                                              lookahead=bool(offered_tools) and not no_tool_use,
+                                                              self_named=getattr(extensions, 'speaking_self_named', None) or ())
                             try:
                                 try:
                                     async for item in stream:
@@ -531,6 +545,13 @@ class ClientBase(AIClient):
                                     await stream.aclose()
                                 for text in guard.flush():
                                     yield ('content', text)
+                                withheld = '' if attempt.stalled else guard.withheld_reply()
+                                if withheld and not attempt.wrote_calls:
+                                    # planning text comes with action calls: without one this was the NPC's own line
+                                    logger.log(23, "The whole reply looked like planning text but came with no action: spoken after all")
+                                    yield ('content', withheld)
+                                elif withheld and not attempt.got_calls:
+                                    attempt.spoke = False  # only a plan for an action that was not offered: an empty reply
                             except Exception as e:
                                 if attempt.spoke or (link is self and not (self._reliability['fallback_models'] and reliability.is_outage(e))):
                                     for text in guard.flush():  # what it said before the failure is kept, as before
@@ -745,12 +766,13 @@ class ClientBase(AIClient):
         attempt.detail = f"stop_reason={state.stop_reason}, stop_sequence={state.stop_sequence!r}"
         if attempt.stalled and not attempt.spoke:
             return  # asked again: its finished tool calls will come again
+        attempt.wrote_calls = bool(state.tool_calls)
         if (native_request.get('tool_choice') or {}).get('type') == 'none' and state.tool_calls:
             # tool_choice none should make this impossible; never run an action on a reply that may not call one
             logger.warning(f"Ignored {len(state.tool_calls)} action call(s) on a reply that may not call actions")
             state.tool_calls.clear()
-        attempt.got_calls = bool(state.tool_calls)
         offered_calls = only_offered(list(state.tool_calls), request_params.get("tools"))
+        attempt.got_calls = bool(offered_calls)  # a reply of only other calls is an empty one, asked again
         if offered_calls:
             yield ("tool_calls", offered_calls)
 
@@ -791,6 +813,7 @@ class ClientBase(AIClient):
 
                         # Accumulate tool calls by index
                         if delta.tool_calls:
+                            attempt.wrote_calls = True
                             for tool_call in delta.tool_calls:
                                 idx = tool_call.index
                                 if idx not in accumulated_tool_calls:
@@ -835,8 +858,8 @@ class ClientBase(AIClient):
 
         # After streaming completes, yield any accumulated tool calls
         if accumulated_tool_calls:
-            attempt.got_calls = True
             tool_calls_list = only_offered([accumulated_tool_calls[i] for i in sorted(accumulated_tool_calls.keys())], request_params.get("tools"))
+            attempt.got_calls = bool(tool_calls_list)  # a reply of only other calls is an empty one, asked again
             if tool_calls_list:
                 yield ("tool_calls", tool_calls_list)
 

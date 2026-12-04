@@ -13,7 +13,9 @@ Hooks:
     server_actions(tools, ctx) -> calls      action calls (OpenAI tool-call form) the extension builds itself for this
                                              reply; sent to the game before the model speaks, and the model calls none
                                              of its own on that reply; only actions in tools (all Mantella generated)
-    summarize(ctx) -> bool                   True when the extension saved this conversation's memory itself
+    summarize(ctx) -> bool                   True when the extension saved this conversation's memory itself;
+                                             ctx['failed']: an empty list the extension adds the names of the NPCs to
+                                             whose summary request failed (Mantella then keeps the talk and tries again)
     memory_text(text, ctx) -> str            the memory text put into the prompt
     dialogue_events(events, ctx) -> events   the in-game events about to go on a message, which can hold the dialogue
                                              Mantella stored from the normal menu; an extension can shorten them
@@ -73,6 +75,7 @@ class Registry:
         # their base ids as the Hub names npc/<id>.json (6 hex digits, upper case, no 0x), e.g. ['013489'];
         # set before each reply's request, so an extension has the speakers before the game writes its speaker file
         self.speaking_ids: list[str] = []
+        self.speaking_self_named: list[str] = []  # those of them who speak of themselves by name ("J'zargo is tired")
         # group talks: who heard the player's last line, set when it arrives (src.conversation.earshot.hearing):
         # {'addressee': name or None, 'whisper': bool, 'heard_by': [names], 'not_heard': [names]}; None outside them
         self.hearing: dict | None = None
