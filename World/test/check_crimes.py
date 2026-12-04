@@ -19,6 +19,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checklib  # noqa: E402
+import papyrus_sim  # noqa: E402
 from checklib import check  # noqa: E402
 HUB = os.path.join(os.path.dirname(ROOT), 'Integration Hub', 'server')
 PERSONAL = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Personal.psc')).read_text(encoding='utf-8')
@@ -88,9 +89,9 @@ def run(expr, **names):
 # --- the pieces as written ---------------------------------------------------------------------------------------------
 crime_fn, death_fn, place_fn, wit_fn, append_fn = (func(n) for n in ('LogCrime', 'LogDeath', 'PlaceJson', 'WitnessJson', 'AppendRow'))
 check('LogCrime, LogDeath, PlaceJson, WitnessJson and AppendRow exist', all((crime_fn, death_fn, place_fn, wit_fn, append_fn)))
-_waits = [float(w) for w in re.findall(r'Utility\.WaitMenuMode\(\s*(\d*\.?\d+)\s*\)', append_fn or '')]
-check('AppendRow waits for the other writer in steps of at least 0.1 s (shorter Papyrus waits are not reliable)',
-      _waits and min(_waits) >= 0.1, _waits)
+_waits = [float(w) for w in re.findall(r'Utility\.WaitMenuMode\(\s*(\d*\.?\d+)\s*\)', func('LockCrimes'))]
+check('a writer waits for the other one in steps of at least 0.1 s (shorter Papyrus waits are not reliable)',
+      _waits and min(_waits) >= 0.1 and all('LockCrimes()' in f for f in (append_fn, func('GameLoaded'))), _waits)
 place_expr = expr_after(place_fn, 'Return ')
 wit_head = expr_after(wit_fn, 'out += "{')
 wit_minor = expr_after(wit_fn, 'If a.IsChild()\n\t\t\t\tout += ')
@@ -184,6 +185,64 @@ for named in (True, False):
           and cleared.get('place') == 'Embershard "Mine"' and cleared.get('id') == 'cleared-0001ABCD-52250', cleared)
 STATE = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_State.psc')).read_text(encoding='utf-8')
 check('the player is named only where famous (fame 3+ in that hold)', 'personal.LogCleared(akLeft, Fame(HoldOfLocation(akLeft)) >= 3)' in STATE)
+
+# --- an earlier save was loaded -----------------------------------------------------------------------------------------
+CRIMES = 'MantellaLivingWorld/crimes.json'
+
+
+class Disk(papyrus_sim.Files):
+    """JsonUtil with its own copy in memory: Load reads the file only after an Unload."""
+
+    def __init__(self, on_disk, in_memory):
+        super().__init__()
+        self.disk, self.saved = on_disk, 0
+        self.files = {CRIMES: in_memory} if in_memory is not None else {}
+
+    def JsonExists(self, file): return self.disk is not None
+
+    def Load(self, file):
+        self.files.setdefault(file, json.loads(json.dumps(self.disk)))
+
+    def Unload(self, file, save=True, minify=False):
+        if save:
+            self.Save(file)
+        self.files.pop(file, None)
+
+    def Save(self, file):
+        self.disk, self.saved = json.loads(json.dumps(self.files[file])), self.saved + 1
+
+
+def row(name, day, player='Kai'):
+    return {'id': name, 'day': day, 'player': player}
+
+
+def load_game(on_disk, in_memory=None, day=100.0):
+    """Runs what the player alias calls after a load. The lock is held as in a save made inside AppendRow."""
+    game = papyrus_sim.Game(os.path.join(ROOT, 'Source', 'Scripts'), ('MLWW_Personal',),
+                            MLWW_Util=papyrus_sim.Namespace(PlayerName=lambda: 'Kai'), RegisterForActorAction=lambda action: None)
+    script, game.day = game.MLWW_Personal, day
+    script.self = None
+    script.Utility.WaitMenuMode = lambda seconds: None
+    script.JsonUtil = game.json = Disk(on_disk, in_memory)
+    script.crimeLogging = True
+    script.Register()
+    script.GameLoaded()
+    return game
+
+
+ids = lambda game, name: [r['id'] for r in game.json.disk[name]]
+book = {'player': 'Kai', 'crimes': [row('old', 99.0), row('undone', 100.01), row('other', 180.0, 'Inga'), row('undone too', 101.0)],
+        'deaths': [row('gone', 100.5), row('stays', 100.0)], 'cleared': [row('emptied again', 104.0)]}
+game = load_game(book, in_memory={'crimes': [row('stale copy', 90.0)]})
+check('what happened after the loaded save is taken out, in every list', ids(game, 'deaths') == ['stays'] and ids(game, 'cleared') == [], game.json.disk)
+check("other characters' rows and earlier ones stay, from the file and not from an old copy", ids(game, 'crimes') == ['old', 'other'], game.json.disk)
+check('the lock of the writers is free afterwards', game.MLWW_Personal.crimeLogging is False)
+game = load_game({'crimes': [row('old', 99.0), {'id': 'no day', 'player': 'Kai'}, {'id': 'no player', 'day': 500.0}]})
+check('nothing later: the file is not written', game.json.saved == 0 and len(game.json.disk['crimes']) == 3 and game.MLWW_Personal.crimeLogging is False)
+check('no file: nothing is made', load_game(None).json.saved == 0)
+alias = Path(ROOT, 'Source', 'Scripts', 'MLWW_PlayerAlias.psc').read_text(encoding='utf-8')
+check('only on a game load, after Register freed the lock; a new game (OnInit) takes nothing out',
+      re.search(r'Event OnPlayerLoadGame\(\).*?job\.Register\(\)\s+job\.GameLoaded\(\)', alias, re.S) and 'GameLoaded' not in func('Register'))
 
 # --- rules in the code -------------------------------------------------------------------------------------------------
 check('a child is never a victim', 'akVictim.IsChild()' in crime_fn and 'akDead.IsChild()' in death_fn)

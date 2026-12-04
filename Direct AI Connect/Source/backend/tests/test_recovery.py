@@ -36,11 +36,11 @@ class UserMessage:
         self.text, self.player = text, player_character_name
         self.is_system_generated_message = is_system_generated_message
         self.is_multi_npc_message = False
-        self.events = []
-    def add_event(self, events): self.events += [e for e in events if e]
+        self.__ingame_events = []  # private as in Mantella: the Hub reads _UserMessage__ingame_events
+    def add_event(self, events): self.__ingame_events += [e for e in events if len(e) > 0]
     def get_formatted_content(self):
         prefix = f"{self.player}: " if self.is_multi_npc_message else ''
-        return ''.join(f"*{e}*\n" for e in self.events) + prefix + self.text
+        return ''.join(f"*{e}*\n" for e in self.__ingame_events) + prefix + self.text
 
 class AssistantMessage:
     def __init__(self, config=None, is_system_generated_message=False):
@@ -49,6 +49,10 @@ class AssistantMessage:
         self.is_multi_npc_message = False
     def add_sentence(self, sentence): self.sentences.append(sentence.content)
     def get_formatted_content(self): return ' '.join(s.text.strip() for s in self.sentences)
+
+class ToolMessage:
+    is_system_generated_message = False
+    def get_formatted_content(self): return 'done'
 
 class SystemMessage:
     is_system_generated_message = True
@@ -81,6 +85,7 @@ class Characters:
             self.log.append(('join', character.name, message_count))
     def get_non_player_characters(self): return [c for c in self.active.values() if not c.is_player_character]
     def get_player_name(self): return self.player.name if self.player else None
+    def get_participation_log(self): return list(self.log)
     def get_pending_shares(self): return list(self.shares)
     def clear_pending_shares(self): self.shares = []
 
@@ -108,16 +113,18 @@ class SummaryClient:
 
 class Rememberer:
     """Stands in for Summaries.save_conversation_state: summarises through the fake summary client."""
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, unsaved=()):
         self.client, self.calls, self.fail = SummaryClient(), [], fail
+        self.unsaved = unsaved  # the NPCs whose summary request gives nothing
     def save_conversation_state(self, messages, npcs_to_summarize, npcs, world_id, is_reload=False, pending_shares=None,
                                 end_timestamp=None, is_radiant=False, departed=False, stock_summary=True):
         if self.fail:
             raise RuntimeError('summary service down')
         self.calls.append(dict(names=[c.name for c in npcs_to_summarize], world_id=world_id, is_reload=is_reload,
-                               departed=departed, end_timestamp=end_timestamp, stock_summary=stock_summary,
+                               departed=departed, end_timestamp=end_timestamp, stock_summary=stock_summary, is_radiant=is_radiant,
                                player=npcs.get_player_name(), joins=list(getattr(npcs, 'log', []))))
         self.client.summarize('\n'.join(m.get_formatted_content() for m in messages.get_talk_only()))
+        return [c.name for c in npcs_to_summarize if c.name in self.unsaved]
 
 
 class SyncThread:
@@ -132,12 +139,13 @@ class SyncThread:
 
 # --- load the code under test ---------------------------------------------------------------------------------------
 JOURNAL_NAMES = {'JOURNAL_FILE', 'JOURNAL_ARCHIVE_FILE', 'RECOVERING_FILE', 'CUT_OFF_EVENT', '_journal_lock', 'PLAYER_REF_ID',
-                 'PLAYER_BASE_ID', '_speaker_base_id', 'journal_path', 'journal_messages', 'talk_journal', '_write_json_file',
+                 '_is_journal_message', 'joined_lines', '_joined_at',
+                 'PLAYER_BASE_ID', '_speaker_base_id', 'talk_messages_from', 'journal_path', 'journal_messages', 'talk_journal', '_write_json_file',
                  '_remove_file', 'write_journal', 'remove_journal', '_archive_journal', '_archive_journal_data', 'ARCHIVE_LIMIT',
                  '_read_archive', '_append_archive',
                  '_journal_problem', '_load_journal_file', '_talk_key', '_set_recovering', 'take_unfinished_talk',
-                 '_journal_character', 'rebuild_talk', 'store_talk', 'save_recovered_talk', 'save_recovered_talks',
-                 'RECOVERY_TRIES', '_kept_for_retry'}
+                 '_journal_character', '_journal_player_line', 'rebuild_talk', 'store_talk', 'save_recovered_talk', 'save_recovered_talks',
+                 'RECOVERY_TRIES', '_kept_for_retry', '_recovering_lock', 'keep_unsaved_talk'}
 
 def module_nodes(tree, names):
     return [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in names)
@@ -157,14 +165,15 @@ found = {getattr(n, 'name', None) or n.targets[0].id for n in nodes}
 check('journal helpers present in conversation.py', found == JOURNAL_NAMES, sorted(JOURNAL_NAMES - found))
 conv_log = ConversationLog()
 space = {'Any': object, 'logger': log, 'os': os, 'json': json, 'tempfile': tempfile, 'Lock': threading.Lock, 'SimpleNamespace': NS,
-         'UserMessage': UserMessage, 'AssistantMessage': AssistantMessage, 'message_thread': message_thread,
+         'UserMessage': UserMessage, 'ToolMessage': ToolMessage, 'AssistantMessage': AssistantMessage, 'message_thread': message_thread,
          'Character': Character, 'Characters': Characters, 'SentenceContent': SentenceContent,
          'SentenceTypeEnum': SentenceTypeEnum, 'Equipment': lambda items: NS(items=items), 'radiant': radiant,
          'Sentence': object, 'conversation_log': conv_log, 'datetime': __import__('datetime').datetime,
          'timezone': __import__('datetime').timezone, 'beyond_busy_cap': lambda sentence, counts, cap_on=True: False}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), CONV, 'exec'), space)
-conv_class, count = class_with(conv_tree, 'Conversation', {'__write_journal', '__save_conversation', 'retrieve_sentence_from_queue'})
-check('Conversation has __write_journal, __save_conversation, retrieve_sentence_from_queue', count == 3, count)
+conv_class, count = class_with(conv_tree, 'Conversation', {'__write_journal', '__save_conversation', 'retrieve_sentence_from_queue',
+                                                          '__participation_points', '__move_participation'})
+check('Conversation has the methods under test', count == 5, count)
 exec(compile(ast.fix_missing_locations(ast.Module(body=[conv_class], type_ignores=[])), CONV, 'exec'), space)
 Conv = space['Conversation']
 
@@ -285,7 +294,7 @@ try:
     check('journal world and player', data.get('world_id') == 'Dovahkiin123' and data.get('player') == 'Dovahkiin', data)
     check('journal npcs', data.get('npcs') == [{'name': 'Lydia', 'ref_id': '0A2C94', 'base_id': '0A2C8E'}], data.get('npcs'))
     check('journal messages (no system prompt)', data.get('messages') == [
-        {'role': 'user', 'speaker': 'Dovahkiin', 'text': 'Hello Lydia.'},
+        {'role': 'user', 'speaker': 'Dovahkiin', 'text': 'Hello Lydia.', 'said': 'Hello Lydia.', 'events': [], 'group': False},
         {'role': 'assistant', 'speaker': 'Lydia', 'text': 'I am sworn to carry your burdens.'}], data.get('messages'))
     check('journal started kept', data.get('started') == '2026-12-02T10:00:00+00:00', data.get('started'))
     check('no temporary files left', sorted(os.listdir(folder)) == ['Dovahkiin123', 'unfinished_talk.json'], os.listdir(folder))
@@ -330,6 +339,101 @@ try:
         pass
     check('failed save keeps the journal', Path(folder, 'unfinished_talk.json').exists())
 
+    # a talk that ends while the summary service is out is kept for the next launch, not forgotten
+    folder = new_folder()
+    talk = running_talk(folder)
+    talk._Conversation__write_journal()
+    talk._Conversation__rememberer = Rememberer(unsaved=['Lydia'])
+    logged.clear()
+    talk._Conversation__save_conversation(is_reload=False, end_timestamp=12.75)
+    kept = json.loads(recovering(folder).read_text(encoding='utf-8')) if recovering(folder).exists() else []
+    check('failed summary: the talk moves to the recovering file', len(kept) == 1 and not Path(folder, 'unfinished_talk.json').exists(), os.listdir(folder))
+    check('failed summary: the whole talk and its time are kept', kept and [m['text'] for m in kept[0]['messages']] ==
+          ['Hello Lydia.', 'I am sworn to carry your burdens.'] and kept[0]['game_days'] == 12.75, kept)
+    check('failed summary: logged', any(level >= logging.ERROR and 'Lydia' in text for level, text in logged), logged)
+    rememberer = Rememberer()
+    recover(manager(folder, rememberer))
+    check('failed summary: saved at the next launch, then gone', len(rememberer.calls) == 1 and 'Hello Lydia.' in rememberer.client.transcripts[0]
+          and not recovering(folder).exists(), rememberer.calls)
+
+    # a group talk: only the NPCs whose summary failed are kept (the others would remember it twice)
+    folder = new_folder()
+    talk = running_talk(folder)
+    uthgerd = NS(name='Uthgerd', is_player_character=False, ref_id='01A6B4', base_id='01414B', hub_base_id='01414B')
+    talk._Conversation__context.npcs_in_conversation.add_or_update_character(uthgerd)
+    talk._Conversation__rememberer = Rememberer(unsaved=['Uthgerd'])
+    talk._Conversation__write_journal()
+    talk._Conversation__save_conversation(is_reload=True)  # trimmed: the talk goes on
+    talk._Conversation__messages.add_message(UserMessage(config, 'Second half.', player.name))
+    talk._Conversation__save_conversation(is_reload=False)
+    kept = json.loads(recovering(folder).read_text(encoding='utf-8')) if recovering(folder).exists() else []
+    check('group: only the NPC whose summary failed is kept', [[n['name'] for n in t['npcs']] for t in kept] == [['Uthgerd'], ['Uthgerd']], kept)
+    rememberer = Rememberer()
+    recover(manager(folder, rememberer))
+    check('two failed saves of one talk: both parts saved later', [c['names'] for c in rememberer.calls] == [['Uthgerd'], ['Uthgerd']], rememberer.calls)
+
+    # a kept group talk comes back with the player's words apart from the events, so a whisper stays a whisper
+    whisper = 'Whispered to Lydia; the others heard only that something was whispered.'
+    folder = new_folder()
+    talk = running_talk(folder)
+    line = UserMessage(config, 'Meet me at night.', player.name)
+    line.is_multi_npc_message = True
+    line.add_event(['It is raining.'])
+    line.add_event([whisper])
+    talk._Conversation__messages.add_message(line)
+    talk._Conversation__write_journal()
+    talk._Conversation__rememberer = Rememberer(unsaved=['Lydia'])
+    talk._Conversation__save_conversation(is_reload=False)
+    kept = space['take_unfinished_talk'](folder)[0]
+    rebuilt = space['rebuild_talk'](kept, config)[0][2]
+    check('kept talk: the events are events again, with the whisper marker',
+          getattr(rebuilt, '_UserMessage__ingame_events', None) == ['It is raining.', whisper], vars(rebuilt))
+    check("kept talk: the text is the player's own words", rebuilt.text == 'Meet me at night.', rebuilt.text)
+    check('kept talk: the line reads as in the first summary', rebuilt.get_formatted_content() == line.get_formatted_content(),
+          rebuilt.get_formatted_content())
+    check('kept talk: text still holds the whole line (read by older versions)', kept['messages'][2]['text'] == line.get_formatted_content())
+    check('kept talk with the player: not radiant', kept.get('radiant') is False, kept.get('radiant'))
+
+    # a kept talk between NPCs only is saved as radiant again (no minimum length)
+    for kind, expected in ((radiant(), True), (object(), False)):
+        folder = new_folder()
+        talk = running_talk(folder)
+        talk._Conversation__conversation_type = kind
+        talk._Conversation__write_journal()
+        rememberer = Rememberer()
+        recover(manager(folder, rememberer))
+        check(f'cut-off talk: radiant {expected} kept', [c['is_radiant'] for c in rememberer.calls] == [expected], rememberer.calls)
+        folder = new_folder()
+        talk = running_talk(folder)
+        talk._Conversation__conversation_type = kind
+        talk._Conversation__write_journal()
+        talk._Conversation__rememberer = Rememberer(unsaved=['Lydia'])
+        talk._Conversation__save_conversation(is_reload=False)
+        rememberer = Rememberer()
+        recover(manager(folder, rememberer))
+        check(f'failed summary: radiant {expected} kept', [c['is_radiant'] for c in rememberer.calls] == [expected], rememberer.calls)
+
+    # a file from an earlier version has none of these fields: loaded as before
+    folder = new_folder()
+    old = leftover(folder)
+    rebuilt = space['rebuild_talk'](old, config)[0]
+    check('older file: the lines as they were', [m.get_formatted_content() for m in rebuilt.items[:-1]] == [m['text'] for m in old['messages']])
+    rememberer = Rememberer()
+    recover(manager(folder, rememberer))
+    check('older file: saved, not radiant', [c['is_radiant'] for c in rememberer.calls] == [False], rememberer.calls)
+
+    # the kept talk cannot be written: the journal stays instead
+    folder = new_folder()
+    talk = running_talk(folder)
+    talk._Conversation__write_journal()
+    talk._Conversation__rememberer = Rememberer(unsaved=['Lydia'])
+    real_write = space['_write_json_file']
+    def full_disk(*args): raise OSError('disk full')
+    space['_write_json_file'] = full_disk
+    talk._Conversation__save_conversation(is_reload=False)
+    space['_write_json_file'] = real_write
+    check('kept talk cannot be written: unfinished_talk.json stays', Path(folder, 'unfinished_talk.json').exists() and not recovering(folder).exists())
+
     # a talk with no conversation folder (game path unknown) writes nothing and does not raise
     talk = running_talk('')
     talk._Conversation__write_journal()
@@ -359,6 +463,60 @@ try:
     leftover(folder)
     recover(gm)
     check('only the first talk start after launch looks', len(rememberer.calls) == 1, len(rememberer.calls))
+
+    # somebody who joined late is saved with the talk from there on, also after a failed save or a crash
+    hulda = NS(name='Hulda', is_player_character=False, ref_id='01A66E', base_id='013BA1', hub_base_id='013BA1')
+    def said_by(npc, text):
+        reply = AssistantMessage(config)
+        reply.add_sentence(NS(content=SentenceContent(npc, text, SentenceTypeEnum.SPEECH)))
+        return reply
+    def late_talk(folder):
+        talk = running_talk(folder)
+        thread = talk._Conversation__messages
+        thread.items.insert(1, UserMessage(config, 'Hello Lydia.', player.name, True))  # the automatic greeting: never in the journal
+        thread.add_message(UserMessage(config, '', player.name))  # no words, no events: left out too
+        talk._Conversation__context.npcs_in_conversation.add_or_update_character(hulda, len(thread))
+        thread.add_message(UserMessage(config, 'Good day, Hulda.', player.name))
+        thread.add_message(said_by(hulda, 'Good day.'))
+        return talk
+    folder = new_folder()
+    talk = late_talk(folder)
+    talk._Conversation__write_journal()
+    data = json.loads(Path(folder, 'unfinished_talk.json').read_text(encoding='utf-8'))
+    check('running journal: the line a late NPC joined at', [n.get('joined') for n in data['npcs']] == [None, 2]
+          and data['messages'][2]['text'] == 'Good day, Hulda.', data)
+    rememberer = Rememberer()
+    recover(manager(folder, rememberer))
+    check('crash: the late NPC heard the talk from there on', rememberer.calls[0]['joins'] == [('join', 'Lydia', 0), ('join', 'Hulda', 2)],
+          rememberer.calls[0]['joins'])
+    folder = new_folder()
+    talk = late_talk(folder)
+    talk._Conversation__rememberer = Rememberer(unsaved=('Hulda',))
+    talk._Conversation__write_journal()
+    talk._Conversation__save_conversation(is_reload=False)
+    rememberer = Rememberer()
+    recover(manager(folder, rememberer))
+    check('failed save: the same for the kept talk', rememberer.calls[0]['joins'] == [('join', 'Hulda', 2)], rememberer.calls[0]['joins'])
+    for joined, expected in ((None, 0), ('2', 0), (True, 0), (-3, 0), (99, 4), (4, 4)):
+        check(f'joined {joined!r} in the file: line {expected}', space['_joined_at']({'joined': joined}, 4) == expected)
+
+    # the thread loses messages (the greeting when a group forms, most of it at a trim): the join points go along
+    talk = late_talk(new_folder())
+    npcs, thread = talk._Conversation__context.npcs_in_conversation, talk._Conversation__messages
+    def join_points(talk):
+        points = talk._Conversation__participation_points()
+        return lambda: (talk._Conversation__move_participation(points), talk._Conversation__context.npcs_in_conversation._Characters__participation_log)[1]
+    moved = join_points(talk)
+    thread.items = [m for m in thread.items if not m.is_system_generated_message or isinstance(m, SystemMessage)]
+    log_after = moved()
+    check('greeting gone: the late NPC still joined just before the line said to them',
+          thread[dict((n, i) for _, n, i in log_after)['Hulda']].text == 'Good day, Hulda.' and log_after[0] == ('join', 'Lydia', 1), log_after)
+    talk = late_talk(new_folder())
+    thread = talk._Conversation__messages
+    thread.add_message(ToolMessage())
+    moved = join_points(talk)
+    thread.items = [SystemMessage()] + thread.items[-2:]
+    check('a trim past the join: they heard all that is left', moved() == [('join', 'Lydia', 1), ('join', 'Hulda', 1)], moved())
 
     # stock summaries switched off: the memory extensions still get the talk, the stock summary is told it is off
     folder = new_folder()
@@ -462,6 +620,34 @@ try:
     rememberer = Rememberer()
     recover(manager(folder, rememberer))
     check('after a failed save: replayed at the next launch, then gone', len(rememberer.calls) == 1 and not recovering(folder).exists())
+
+    # the summary request gives nothing (a rate limit, an overloaded service): a failed save as well
+    folder = new_folder()
+    leftover(folder, npcs=[{'name': 'Lydia', 'ref_id': '0A2C94', 'base_id': '0A2C8E'}, {'name': 'Uthgerd', 'ref_id': '01A6B4', 'base_id': '01414B'}])
+    logged.clear()
+    recover(manager(folder, Rememberer(unsaved=['Uthgerd'])))
+    kept = json.loads(recovering(folder).read_text(encoding='utf-8')) if recovering(folder).exists() else []
+    check('failed summary of a cut-off talk: tried again for that NPC only', len(kept) == 1 and kept[0].get('tries') == 1
+          and [n['name'] for n in kept[0]['npcs']] == ['Uthgerd'], kept)
+    check('failed summary of a cut-off talk: not logged as saved', not any(text.startswith('Saved the talk') for _, text in logged), logged)
+    for launch in range(space['RECOVERY_TRIES'] - 1):
+        recover(manager(folder, Rememberer(unsaved=['Uthgerd'])))
+    check('failed summary of a cut-off talk: archived after the last try', not recovering(folder).exists() and len(archived(folder)) == 1, os.listdir(folder))
+
+    # a talk that ends unsaved while the cut-off talks are being saved is not lost
+    folder = new_folder()
+    leftover(folder)
+    rememberer = Rememberer()
+    ending = running_talk(folder)
+    ending._Conversation__rememberer = Rememberer(unsaved=['Lydia'])
+    save_cut_off = rememberer.save_conversation_state
+    def ends_meanwhile(*args, **named):
+        ending._Conversation__save_conversation(is_reload=False)
+        return save_cut_off(*args, **named)
+    rememberer.save_conversation_state = ends_meanwhile
+    recover(manager(folder, rememberer))
+    kept = json.loads(recovering(folder).read_text(encoding='utf-8')) if recovering(folder).exists() else []
+    check('a talk kept during the recovery stays in the recovering file', [t['messages'][0]['text'] for t in kept] == ['Hello Lydia.'], kept)
 
     # a talk whose save keeps failing is archived after RECOVERY_TRIES launches, not tried forever
     folder = new_folder()

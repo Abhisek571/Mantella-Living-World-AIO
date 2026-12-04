@@ -2,6 +2,7 @@
 Run with a Python 3.11: test_ui_overrides.py <repo server dir>"""
 import csv, json, sys, tempfile, time
 from pathlib import Path
+from unittest import mock
 
 SERVER = Path(sys.argv[1])
 sys.path.insert(0, str(SERVER))
@@ -149,6 +150,26 @@ with tempfile.TemporaryDirectory() as tmp:
     check('saved as ASCII JSON', Path(mine).read_bytes().isascii())
     Path(mine).write_text('not json', encoding='utf-8')
     check('broken file: built-ins still work', U.all_presets(mine) == U.PLAYER_PRESETS)
+    check('saving over a broken file keeps a copy of it', U.save_my_preset(mine, 'New', 'x') == ''
+          and [f.read_text(encoding='utf-8') for f in Path(tmp).glob('player_presets.json.unreadable-*')] == ['not json'], list(Path(tmp).iterdir()))
+    # an editor may put a byte order mark in front (Notepad, PowerShell 5)
+    Path(mine).write_text('{"A": "bio a", "B": "bio b"}', encoding='utf-8-sig')
+    check('byte order mark: the presets are still listed', {'A (mine)', 'B (mine)'} <= set(U.all_presets(mine)), list(U.all_presets(mine)))
+    check('byte order mark: saving one keeps the others', U.save_my_preset(mine, 'C', 'bio c') == ''
+          and {'A (mine)', 'B (mine)', 'C (mine)'} <= set(U.all_presets(mine)), list(U.all_presets(mine)))
+    npc_file, lydia = str(Path(tmp) / 'npc_presets.json'), {'name': 'Lydia', 'race': 'Nord'}
+    U.save_npc_preset(npc_file, lydia, 'Loyal', 'Loyal Lydia.')
+    Path(npc_file).write_text(Path(npc_file).read_text(encoding='utf-8'), encoding='utf-8-sig')
+    check('byte order mark: an NPC preset saved beside the others', U.save_npc_preset(npc_file, lydia, 'Wild', 'Wild Lydia.') == ''
+          and list(U.npc_presets(npc_file, lydia)) == ['Loyal', 'Wild'], U.npc_presets(npc_file, lydia))
+    before, real_open = Path(npc_file).read_text(encoding='utf-8'), open
+    def locked(path, *args, **kwargs):
+        if str(path) == npc_file:
+            raise PermissionError('locked')
+        return real_open(path, *args, **kwargs)
+    with mock.patch('builtins.open', locked):
+        said = U.save_npc_preset(npc_file, lydia, 'Third', 'x')
+    check('a file that cannot be opened is not saved over', said.startswith('Not saved') and Path(npc_file).read_text(encoding='utf-8') == before, said)
 check('presets file is in the user folder, not the mod', U.MY_PRESETS.startswith(U.user_folder()))
 
 # test_voices: Mantella's voice types listed; anything else is a custom voice with a TTS heads-up

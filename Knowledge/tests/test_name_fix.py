@@ -38,6 +38,11 @@ LEFT_ALONE = [
 ]
 
 
+# right as heard: the plural or singular of a known name, an ordinary word, and real NPCs the lore file does not hold
+KNOWN_FORMS = ["Are you Argonians?", "I hate the Greybeard.", "We are all Mortals here."]
+PROFILE_NAMES = ["Where is Elsif?", "Have you met Rongeir?", "Ask Fringar about it."]
+
+
 class SkeletonTests(unittest.TestCase):
     def test_sounds(self):
         self.assertEqual(NF.skeleton("Dwemer"), NF.skeleton("Twema"))
@@ -54,6 +59,11 @@ class FixTests(unittest.TestCase):
 
     def test_known_names_and_ordinary_words_stay(self):
         for line in LEFT_ALONE:
+            with self.subTest(line=line):
+                self.assertEqual(NF.fix(line, SMALL), (line, []))
+
+    def test_plural_and_singular_of_a_known_name_stay(self):
+        for line in KNOWN_FORMS:
             with self.subTest(line=line):
                 self.assertEqual(NF.fix(line, SMALL), (line, []))
 
@@ -132,7 +142,7 @@ class HookupTests(unittest.TestCase):
         for heard, meant in MISSES:
             with self.subTest(heard=heard):
                 self.assertEqual(H.heard_right(heard)[0], meant)
-        for line in LEFT_ALONE:
+        for line in LEFT_ALONE + KNOWN_FORMS + PROFILE_NAMES:
             with self.subTest(line=line):
                 self.assertEqual(H.heard_right(line), (line, ""))
 

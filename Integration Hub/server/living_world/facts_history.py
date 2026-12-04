@@ -360,9 +360,18 @@ def _sync_partner(data: dict, person: dict, speaker: dict, player: str, day: int
                 other.update(status='on_hold', displaced_by=cause, displaced_link=new['id'], held=day)
 
 
-def _sync_ties(data: dict, person: dict, ties: dict, day: int) -> None:
+def _hold_for_marriage(link: dict, married: dict | None, day: int) -> None:
+    """A tie of someone married to the player (married: that link) is on hold while that lasts."""
+    if married is not None and married['kind'] in ('married', 'engaged', 'eloped'):
+        link.update(status='on_hold', displaced_by=married['cause'], displaced_link=married['id'], held=day)
+
+
+def _sync_ties(data: dict, person: dict, ties: dict, day: int, dead=frozenset(), undone=frozenset()) -> None:
+    """The NPC's ties in the game as links. dead, undone: worldlog.logged_deaths. A link ended by a death that did not
+    happen in the loaded save (undone) comes back; any other ended link stays ended."""
     if not person['base']:
         return
+    from . import worldlog  # not at the top: worldlog.py reads this module's links
     married = _player_link(data, person)
     for tie in contracts.ties_of(person['base'], ties):
         if tie['kind'] not in NPC_KINDS:
@@ -375,11 +384,16 @@ def _sync_ties(data: dict, person: dict, ties: dict, day: int) -> None:
                 known['a']['key'] = person['key']
             if not known['b'].get('key') and _is(known['b'], person):
                 known['b']['key'] = person['key']
+            if known['status'] == 'ended' and known.get('why') == DIED and not _side_dead(other, dead) \
+                    and undone & {worldlog.base_key(person['base']), worldlog.base_key(other['base'])}:
+                known['status'] = 'current'
+                known.pop('ended', None)
+                known.pop('why')
+                _hold_for_marriage(known, married, day)
             continue
         link = {'id': _new_id(), 'kind': tie['kind'], 'a': dict(person), 'b': other, 'since': -1, 'cause': 'original',
                 'status': 'current', 'visible': True}
-        if married is not None and married['kind'] in ('married', 'engaged', 'eloped'):
-            link.update(status='on_hold', displaced_by=married['cause'], displaced_link=married['id'], held=day)
+        _hold_for_marriage(link, married, day)
         data['links'].append(link)
 
 
@@ -399,11 +413,12 @@ def _synced_facts(record: dict) -> set:
 
 
 def sync_one(data: dict, speaker: dict, player: str, entry: dict | None, today, marriages=None, ties=None,
-             commands=None, dead=frozenset()) -> list[dict]:
+             commands=None, dead=frozenset(), undone=frozenset()) -> list[dict]:
     """One NPC at the start of a talk: the first time in this save their Characters page lines are taken over
     (migration), then the user's lines follow the Characters page and the game's lines follow the live game values.
     Returns the changes [{fact, old, new}] (empty the first time: nothing changed, it was only written down). dead: the
-    base ids the world log says died (worldlog.dead_bases)."""
+    base ids the world log says died, undone: those whose logged death did not happen in the loaded save
+    (worldlog.logged_deaths)."""
     person = _person(speaker)
     if not person['name']:
         return []
@@ -429,7 +444,7 @@ def sync_one(data: dict, speaker: dict, player: str, entry: dict | None, today, 
     self_dead = _is_dead(speaker)
     if not self_dead:  # a dead spouse keeps the game's spouse values: no new link is made for them
         _sync_partner(data, person, speaker, player, day, first, marriages, commands, changes)
-    _sync_ties(data, person, ties or {}, day)
+    _sync_ties(data, person, ties or {}, day, dead, frozenset() if self_dead else undone)
     _end_deaths(data, person, self_dead, player, day, changes, dead)
     if first:
         record['migrated'] = True
@@ -446,7 +461,7 @@ def sync_talk(store, speakers: list[dict], player: str, today, commands=None, da
             commands = command.load(store)['commands']
         marriages, ties = contracts.load_marriages(player=player or None), contracts.load_ties()
         from . import worldlog  # not at the top: worldlog.py reads this module's links
-        dead = worldlog.dead_bases(store, today if isinstance(today, (int, float)) else None)
+        dead, undone = worldlog.logged_deaths(store, today if isinstance(today, (int, float)) else None)
         out = {}
         with _lock:
             data = load(store)
@@ -456,7 +471,7 @@ def sync_talk(store, speakers: list[dict], player: str, today, commands=None, da
                 if action_minor(s):
                     continue
                 entry = characters.entry_for_save(str(s.get('name') or ''), s.get('race', ''), store, data=chars, talk=talk)
-                changes = sync_one(data, s, player, entry, today, marriages, ties, commands, dead)
+                changes = sync_one(data, s, player, entry, today, marriages, ties, commands, dead, undone)
                 if changes:
                     out[_person(s)['key']] = changes
             if json.dumps(data, sort_keys=True) != before:

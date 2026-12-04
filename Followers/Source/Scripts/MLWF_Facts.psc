@@ -192,28 +192,41 @@ Function EndStay(Actor akActor) global
 	StorageUtil.FormListRemove(None, "MLWF_Party", akActor, true)
 EndFunction
 
-; Waiting now: stamps the day and place once per wait. abExact: this mod's own wait order (the real day).
+; Waiting now: stamps the day and place once per wait (told to wait again: the wait that began earlier goes on).
+; abExact: this mod's own wait order (the real day).
 Function Waits(Actor akActor, bool abExact) global
-	If abExact || StorageUtil.GetIntValue(akActor, "MLWF_WaitDay", -1) < 0
+	If StorageUtil.GetIntValue(akActor, "MLWF_WaitDay", -1) < 0
 		Stamp(akActor, "MLWF_Wait", abExact)
 	EndIf
 EndFunction
 
-; Following again: a wait of a day or more is told once and kept as a fact for two days.
-Function PickedUp(Actor akActor) global
+; Following again: a wait of a day or more is told once and kept as a fact for two days. abNow: by an order given now;
+; false when a talk start finds them following, picked up on some day since the wait began.
+Function PickedUp(Actor akActor, bool abNow = true) global
 	int waitDay = StorageUtil.GetIntValue(akActor, "MLWF_WaitDay", -1)
 	If waitDay < 0
 		Return
 	EndIf
 	int days = Today() - waitDay
 	If days >= 1 && IsOn("waited")
-		string howLong = Span(days, StorageUtil.GetIntValue(akActor, "MLWF_WaitExact") == 1)
+		string howLong = WaitSpan(days, StorageUtil.GetIntValue(akActor, "MLWF_WaitExact") == 1, abNow)
 		string place = AtPlace(StorageUtil.GetStringValue(akActor, "MLWF_WaitPlace"))
 		string player = PlayerName()
-		Remember(akActor, "MLWF_Waited", akActor.GetDisplayName() + " waited" + place + " for " + howLong + " until " + player + " came back for them.", \
-			"You waited" + place + " for " + howLong + " until " + player + " came back for you.")
+		Remember(akActor, "MLWF_Waited", akActor.GetDisplayName() + " waited" + place + howLong + " until " + player + " came back for them.", \
+			"You waited" + place + howLong + " until " + player + " came back for you.")
 	EndIf
 	ClearStamp(akActor, "MLWF_Wait")
+EndFunction
+
+; " for 12 days", " for at least 12 days" (the first day not known), " for up to 12 days" (the last day not known), or ""
+; when neither day is known.
+string Function WaitSpan(int aiDays, bool abStartKnown, bool abEndKnown) global
+	If abEndKnown
+		Return " for " + Span(aiDays, abStartKnown)
+	ElseIf abStartKnown
+		Return " for up to " + Days(aiDays)
+	EndIf
+	Return ""
 EndFunction
 
 ; A party member as a talk starts (or joins one): their stay, and a wait begun or ended through NFF's own menu.
@@ -222,7 +235,7 @@ Function Track(Actor akActor) global
 	If akActor.GetActorValue("WaitingForPlayer") > 0
 		Waits(akActor, false)
 	Else
-		PickedUp(akActor)
+		PickedUp(akActor, false)
 	EndIf
 EndFunction
 
@@ -745,12 +758,33 @@ string Function LoyaltyText(Actor akActor, bool abInParty) global
 	Return ""
 EndFunction
 
+; The base record's FormID as 8 hex digits, as the Integration Hub writes it to "base_full" (MLW_Channel.Hex).
+string Function FullBaseId(Actor akActor) global
+	string digits = "0123456789ABCDEF"
+	int value = akActor.GetActorBase().GetFormID()
+	string out = ""
+	int i = 0
+	While i < 8
+		out += StringUtil.GetNthChar(digits, Math.LogicalAnd(Math.RightShift(value, 28 - i * 4), 15))
+		i += 1
+	EndWhile
+	Return out
+EndFunction
+
+; NPCs of different plugins whose base ids end in the same 6 digits share one file; the Integration Hub gives it to the
+; one in the talk ("base_full", MLW_Channel.ClaimFile). True when the file is someone else's now.
+bool Function FileIsOthers(Actor akActor, string asPath) global
+	string owner = JsonUtil.GetStringValue(asPath, "base_full")
+	Return owner != "" && owner != FullBaseId(akActor)
+EndFunction
+
 ; Writes every Followers fact of one NPC; the file is saved only when something changed. The file is per base, so
 ; generic followers (hirelings sharing one base) get none: one stranger's facts would move onto the next.
-; asPath: their file (MLWF_Main.BaseId); asPartyOrders: PartyOrders(), read once per look.
+; asPath: their file (MLWF_Main.BaseId); asPartyOrders: PartyOrders(), read once per look. akNff, akMembers and
+; asPartyOrders are read only for a member (abInParty).
 Function Write(nwsFollowerControllerScript akNff, Actor akActor, string asPath, Actor[] akMembers, bool abInParty, string asPartyOrders) global
 	ActorBase base = akActor.GetActorBase()
-	If !base || !base.IsUnique()
+	If !base || !base.IsUnique() || FileIsOthers(akActor, asPath)
 		Return
 	EndIf
 	int today = Today()
@@ -785,6 +819,9 @@ Function Write(nwsFollowerControllerScript akNff, Actor akActor, string asPath, 
 	If StorageUtil.GetIntValue(akActor, "MLWF_FirstJoin", -1) >= 0
 		; days in the party as a number, for any module that treats long-time companions differently
 		changed = PutInt(asPath, "nff_days", DaysTogether(akActor, today)) || changed
+	ElseIf JsonUtil.HasIntValue(asPath, "nff_days")
+		JsonUtil.UnsetIntValue(asPath, "nff_days")  ; never in the party in this save: another save wrote it
+		changed = true
 	EndIf
 	If changed
 		JsonUtil.Save(asPath)

@@ -406,14 +406,17 @@ def release_command(store, command_id: str, choice: str, npc=None, end_marriage:
 
 
 def _period_memories(store, name: str, ref_id: str, command_id: str, given_day: int) -> list[str]:
-    """Ids of this NPC's shown memories saved under the command, or dated on or after the day it was given."""
-    out = []
-    for entry in store.load(name, ref_id)['recent']:
-        if entry.get('hidden'):
-            continue
-        if entry.get('command') == command_id or (given_day >= 0 and memory._int(entry.get('day')) >= given_day):
-            out.append(memory.archive.entry_id(entry))
-    return out
+    """Ids of this NPC's shown memories saved under the command, or dated on or after the day it was given: those in their
+    list and those already folded out of it, which only the archive has."""
+    of_period = lambda m: m.get('command') == command_id or (given_day >= 0 and memory._int(m.get('day')) >= given_day)
+    ids = [memory.archive.entry_id(e) for e in store.load(name, ref_id)['recent'] if not e.get('hidden') and of_period(e)]
+    try:
+        db = store.archive_for(name, ref_id)
+        rows = db.rows() if db.exists() else []
+    except Exception as e:
+        logger.warning(f"Living World: {name}'s older memories could not be read for a release ({e})")
+        rows = []
+    return ids + [r['id'] for r in rows if r['id'] not in ids and of_period(r)]
 
 
 def _key(npc) -> str:

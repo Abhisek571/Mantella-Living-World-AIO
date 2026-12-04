@@ -110,8 +110,8 @@ import inspect
 from living_world import characters
 check('memory block: no module facts any more (one fact place: the sheet)', not hasattr(LW, 'lasting_facts')
       and 'facts_for' not in inspect.getsource(LW._memory_text))
-liked = dict(npc, fact_mlwt_prefs='4|-1|2|Likes hugs.', fact_mae_favourites='4|-1|2|Favourite positions with Player: spooning.')
-on_sheet = characters.fact_lines(liked, {}, 'Player', installed=None, today=0)
+liked = dict(npc, fact_surv_cold='-1|3|3|Player is freezing.', fact_mlwt_prefs='4|-1|2|Likes hugs.', fact_mae_favourites='4|-1|2|Favourite positions with Player: spooning.')
+on_sheet = characters.fact_lines(liked, {}, 'Player', installed=None, today=3)
 check("sheet: Survival's right-now facts left out", not any('freezing' in l for l in on_sheet), on_sheet)
 check('sheet: the other facts once each', on_sheet.count('- Partner: You are married to Player.') == 1
       and on_sheet.count('- Habits: You and Player shared a meal. (today)') == 1

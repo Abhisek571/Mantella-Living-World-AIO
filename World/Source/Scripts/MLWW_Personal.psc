@@ -215,7 +215,8 @@ EndEvent
 
 ; ---------------------------------------------------------------------------
 ; crimes.json: what the Hub's world log reads (worldlog.from_crime / from_death). One JSON object shared by every save:
-;   {"player": <last writer>, "crimes": [row...], "deaths": [row...]}, each list append-only, at most MAX_CRIME_ROWS.
+;   {"player": <last writer>, "crimes": [row...], "deaths": [row...]}, each list append-only, at most MAX_CRIME_ROWS; only a
+;   game load takes rows out (GameLoaded).
 ; A crime row: {id, crime: murder/assault, day, place, town, hold, victim: {base, ref_id, name, thalmor},
 ;   witnesses: [{base, ref_id, name}], by_player: true, player}. A death row: {id, base, ref_id, name, day, place, town,
 ;   hold, by_player: false, unique: true, witnesses, player}. Children are never victims here, and a child witness is
@@ -371,12 +372,7 @@ EndFunction
 ; Adds asRow to the list (or puts it in place of the row with id asReplaceId among the last 20), drops the oldest rows
 ; beyond MAX_CRIME_ROWS and saves. One writer at a time, as Relationships' marriages.json.
 Function AppendRow(string asList, string asRow, string asReplaceId)
-	int tries = 0
-	While crimeLogging && tries < 40
-		Utility.WaitMenuMode(0.1)
-		tries += 1
-	EndWhile
-	crimeLogging = true
+	LockCrimes()
 	string path = "." + asList
 	If !JsonUtil.IsPathArray(CRIMES_FILE, path)
 		JsonUtil.SetRawPathValue(CRIMES_FILE, path, "[]")
@@ -404,6 +400,49 @@ Function AppendRow(string asList, string asRow, string asReplaceId)
 		JsonUtil.Save(CRIMES_FILE)
 	EndIf
 	crimeLogging = false
+EndFunction
+
+Function LockCrimes()
+	int tries = 0
+	While crimeLogging && tries < 40
+		Utility.WaitMenuMode(0.1)
+		tries += 1
+	EndWhile
+	crimeLogging = true
+EndFunction
+
+; An earlier save was loaded: what this character did or saw after it never happened, and the Hub would take it for news as
+; soon as the clock passes it. Other characters' rows stay.
+Function GameLoaded()
+	Utility.Wait(0.1)  ; until the loading screen is gone
+	LockCrimes()
+	If JsonUtil.JsonExists(CRIMES_FILE)
+		JsonUtil.Unload(CRIMES_FILE, false, false)  ; as it is on disk: Load alone keeps the old copy
+		JsonUtil.Load(CRIMES_FILE)
+		int undone = DropLater("crimes") + DropLater("deaths") + DropLater("cleared")
+		If undone > 0
+			JsonUtil.Save(CRIMES_FILE)
+		EndIf
+	EndIf
+	crimeLogging = false
+EndFunction
+
+; Takes this character's rows from after now out of one list. Returns how many.
+int Function DropLater(string asList)
+	string path = "." + asList
+	string player = MLWW_Util.PlayerName()
+	float now = Utility.GetCurrentGameTime() + 0.0001  ; a row's day is rounded
+	int dropped = 0
+	int i = JsonUtil.PathCount(CRIMES_FILE, path)
+	While i > 0
+		i -= 1
+		string at = path + "[" + i + "]"
+		If JsonUtil.GetPathFloatValue(CRIMES_FILE, at + ".day") > now && JsonUtil.GetPathStringValue(CRIMES_FILE, at + ".player") == player
+			JsonUtil.ClearPathIndex(CRIMES_FILE, path, i)
+			dropped += 1
+		EndIf
+	EndWhile
+	Return dropped
 EndFunction
 
 ; The people near akVictim (not the player's party) saw the player kill or attack this Thalmor. A killing is not

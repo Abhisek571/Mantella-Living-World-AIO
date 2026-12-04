@@ -270,7 +270,7 @@ def onlookers(hub):
     print('== someone walks in')
     src = code('MAE_Live.psc')
     poll = function(src, 'PollOnlookers')
-    check('ScanCellNPCs(PlayerRef, ONLOOKER_RADIUS)' in poll, 'scans around the player')
+    check('MAE_Text.ActorsAround(PlayerRef, ONLOOKER_RADIUS)' in poll, 'looks around the player, across cell borders too')
     child_at, toggle_at = poll.find('IsChildActor(someone)'), poll.find('ElseIf noticed')
     check(0 <= child_at < toggle_at, 'a child ends the scene whatever the setting')
     check('affection.StopThread(thread)' in function(src, 'EndForChild') and 'sceneThread = -1' in function(src, 'EndForChild'),

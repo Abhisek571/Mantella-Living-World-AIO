@@ -12,7 +12,7 @@ the script, so the ports below follow it.
    window and counts as a no; the annoy line is told live; ordinals.
 5. Retry and preferences (port): a no within RETRY_SECONDS makes a retry, upsetting only with touch_upset; scores
    move a step per warm or angry scene, fade a step a week, cross into liked or disliked once.
-6. Busy: the work keywords are the vanilla ones, Eat is procedure 5, Awwww's own scene does not count.
+6. Busy: the work keywords are the vanilla ones, Awwww's own scene does not count.
 7. Switches: every key read is a row of the Hub's Annoyances table, and the rows name only keys the script reads.
 8. Records: the quest runs MLWT_Consent with PlayerRef; the alias re-registers it on load.
 
@@ -199,8 +199,8 @@ def check_decision():
     check(r == {'poke': 'dislike'}, 'only a touch at the dislike mark is refused')
     r, _ = decide(tier=3, prefs={'poke': -5}, off=('touch_preferences',))
     check(not r, 'preferences off: nothing refused for a dislike')
-    r, _ = decide(busy='She is eating.', minor=True)
-    check(all(v == 'child' for k, v in r.items() if not TABLE[k]['child']) and r['pat'] == 'She is eating.', 'the first rule\'s reason wins')
+    r, _ = decide(busy='She is fighting.', minor=True)
+    check(all(v == 'child' for k, v in r.items() if not TABLE[k]['child']) and r['pat'] == 'She is fighting.', 'the first rule\'s reason wins')
     _, scene = decide(tier=3, window=60.0)
     check(scene == 'window', 'the no-touch window refuses the scene')
     check(REL == {'stranger': 0, 'guard': 0, 'friend': 1, 'follower': 2, 'spouse': 3, 'wife': 3}, f'Awwww rel words and tiers: {REL}')
@@ -325,7 +325,7 @@ def check_sheet_preferences():
     check('Touch().IsMinor(akNpc)' in write and 'On("touch_preferences")' in write, 'no line for a child or with preferences off')
     check('!JsonUtil.JsonExists(path)' in write, 'written only to an NPC file that exists')
     check('JsonUtil.UnsetStringValue(path, FACT_PREFS)' in write and 'JsonUtil.Save(path)' in write, 'removed when empty, saved')
-    check('"|-1|2|"' in write, 'the Hub fact form "<day>|-1|2|<text>"')
+    check('"|-1|2|"' in body(SRC, 'string Function PreferencesFact'), 'the Hub fact form "<day>|-1|2|<text>"')
     text = body(SRC, 'string Function PreferencesText')
     check('"Likes " + liked + "; dislikes " + disliked + "."' in text and '"Dislikes " + disliked + "."' in text
           and '"Likes " + liked + "."' in text, 'the wording: likes; dislikes')
@@ -345,9 +345,11 @@ def check_busy():
                0x09C6C3, 0x0727A0, 0x02A40B, 0x06E2A3, 0x09C6DE, 0x068ADA, 0x072DFB, 0x088107, 0x0A82C3, 0x0613A8,
                0x0C432A, 0x0C4329}  # read from Skyrim.esm's keywords
     check(ids == vanilla, 'work furniture keywords are the vanilla ones')
-    check(prop('PROCEDURE_EAT') == '5', 'Eat is package procedure 5 (CommonLib kEat)')
+    claims = read(TOUCH, 'README.md') + read(TOUCH, 'CHANGELOG.md').split('## 1.0.0', 1)[1]
+    check('IsEating' not in SRC and 'GetPackageType' not in SRC and ', eating' not in claims,
+          'eating is no reason and not claimed (Eat packages also run whole evenings at an inn)')
     busy = body(SRC, 'string Function BusyWith')
-    for need in ('IsInCombat()', 'IsBleedingOut()', 'InOtherScene(akNpc)', 'IsWorking(akNpc)', 'IsEating(akNpc)', 'OnGuardDuty(akNpc)'):
+    for need in ('IsInCombat()', 'IsBleedingOut()', 'InOtherScene(akNpc)', 'IsWorking(akNpc)', 'OnGuardDuty(akNpc)'):
         check(need in busy, 'busy: ' + need)
     check('current.GetOwningQuest() != awwwQuest' in body(SRC, 'bool Function InOtherScene'), 'Awwww\'s own scene is not busy')
     guard = body(SRC, 'bool Function OnGuardDuty')

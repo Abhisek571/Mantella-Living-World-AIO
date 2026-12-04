@@ -1,7 +1,7 @@
 """Offline tests for custom events (server/living_world/events.py and its hooks in living_world/__init__.py): silent and
 narrated events, undo, edits and take-backs in a live talk, in the talk's memory and in memories already written.
 Run with a Python 3.11: test_events.py <repo server dir>"""
-import json, sys, tempfile
+import json, shutil, sys, tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -341,6 +341,23 @@ with tempfile.TemporaryDirectory() as tmp:
     check('Take back from the page', E.find(store, hum['id'])['status'] == 'removed')
     buttons['Restore'].handlers['click']('P1', 'Everyone', E.label(hum))
     check('Restore from the page', E.find(store, hum['id'])['status'] == 'active')
+
+    # a page built before the first talk: Refresh finds the save made since, on every page that picks one
+    from living_world import command_ui, memory_ui
+    later = Path(tmp) / 'later'
+    for page, elem_id, build in (('custom events', 'lw-b-events-refresh', events_ui.build), ('commands', 'lw-b-commands-refresh', command_ui.build),
+                                 ('delete a save', 'lw-b-purge-refresh', memory_ui.build_save)):
+        shutil.rmtree(later, ignore_errors=True)
+        gr = Gr()
+        gr.update = lambda **k: k
+        build(gr, str(later))
+        (later / 'Prisoner').mkdir(parents=True)
+        button = next((c for c in gr.made if c.kwargs.get('elem_id') == elem_id), None)
+        found = button.handlers['click'](None) if button else None
+        check(f'Refresh ({page}): the new save is listed and picked', found == {'choices': ['Prisoner'], 'value': 'Prisoner'}, found)
+        (later / 'Another').mkdir()
+        found = button.handlers['click']('Prisoner') if button else None
+        check(f'Refresh ({page}): the picked save stays picked', found == {'choices': ['Another', 'Prisoner'], 'value': 'Prisoner'}, found)
 
 print(f"\n{len(FAILS)} failure(s)" if FAILS else '\nall passed')
 sys.exit(1 if FAILS else 0)

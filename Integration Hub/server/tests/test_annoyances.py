@@ -94,7 +94,7 @@ FOLDERS = module_folders()
 check('rows are numbered 0..n-1 with no gap', [i for i, _ in ROWS] == list(range(len(ROWS))), [i for i, _ in ROWS])
 check('the row array has room for every row', len(ROWS) <= SIZE, (len(ROWS), SIZE))
 parsed = [row.split('|') for _, row in ROWS]
-check('every row has six fields', all(len(r) == 6 for r in parsed), [r for r in parsed if len(r) != 6])
+check('every row has six fields, or a seventh "0"', all(len(r) == 6 or r[6:] == ['0'] for r in parsed), [r for r in parsed if len(r) != 6])
 group_names = [g[0] for g in GROUPS]
 check('nine groups in the order of their globals', group_names == ['walkups', 'followers', 'scenes', 'favour', 'money', 'reminders', 'hearing', 'gossip', 'grudges'], group_names)
 check('the groups match annoyances.GROUPS (names, labels, order, count)', [(g[0], g[1]) for g in GROUPS]
@@ -112,7 +112,7 @@ check('the group globals are looked up through GroupFormId', 'GroupFormId(aiGrou
 check('the row table has 64 places', SIZE == 64, SIZE)
 
 # test_globals_match_module_plugins: the FormID and editor id are the module's own record, and its scripts read it
-for group, kind, plugin, where, name, on in parsed:
+for group, kind, plugin, where, name, on, *ships_off in parsed:
     if kind != 'global':
         continue
     folder = FOLDERS.get(plugin)
@@ -124,11 +124,13 @@ for group, kind, plugin, where, name, on in parsed:
     if yaml.is_file():
         text = yaml.read_text(encoding='utf-8')
         check(f'{name}: a short or long global with that editor id', f'EditorID: {name}' in text and 'MutagenObjectType: Global' in text)
+        value = re.search(r'^Data: (.+)$', text, re.M)
+        check(f'{name}: the seventh field is there when the module ships it off', bool(ships_off) == (not value or float(value.group(1)) == 0), text)
     sources = papyrus_sources(folder)
     check(f'{name}: read by the module', name in sources or re.search(rf'0x0*{where}\b', sources, re.I) is not None)
 
 # test_json_keys_match_module_readers
-for group, kind, plugin, where, name, on in parsed:
+for group, kind, plugin, where, name, on, *_ in parsed:
     if kind != 'json':
         continue
     folder = FOLDERS.get(plugin)

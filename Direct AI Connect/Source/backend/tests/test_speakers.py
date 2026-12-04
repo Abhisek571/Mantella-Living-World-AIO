@@ -2,7 +2,7 @@
 result keeping its tools for Anthropic (Native). The helpers are taken out of conversation.py and game_manager.py, so
 none of Mantella's imports are needed.
 Run with a Python 3.11: test_speakers.py <repo Source/backend dir>"""
-import ast, importlib.util, logging, sys, types
+import ast, importlib.util, logging, re, sys, types
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -30,11 +30,11 @@ check('each Registry has its own list', ext.Registry().speaking_ids is not ext.R
 rel = 'src/conversation/conversation.py'
 source = (BACKEND / rel).read_text(encoding='utf-8')
 tree = ast.parse(source)
-helper = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_speaker_base_id']
+helper = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('_speaker_base_id', 'speaks_of_self_by_name')]
 conversation_class = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Conversation')
 note = [n for n in conversation_class.body if isinstance(n, ast.FunctionDef) and n.name == '__note_speaking_npcs']
-check('helpers present', len(helper) == 1 and len(note) == 1)
-space = {'logger': log}
+check('helpers present', len(helper) == 2 and len(note) == 1)
+space = {'logger': log, 're': re}
 exec(compile(ast.Module(body=helper, type_ignores=[]), rel, 'exec'), space)
 speaker_base_id = space['_speaker_base_id']
 
@@ -68,18 +68,26 @@ check('longer id: last 6 digits', speaker_base_id(NS(hub_base_id='2B013489')) ==
 check('no usable id: empty', speaker_base_id(NS(base_id='')) == '' and speaker_base_id(NS()) == '' and speaker_base_id(NS(base_id='zz')) == '')
 
 # ---------- __note_speaking_npcs fills both fields ----------
-ns = {'logger': log, '_speaker_base_id': speaker_base_id}
+ns = {'logger': log, '_speaker_base_id': speaker_base_id, 'speaks_of_self_by_name': space['speaks_of_self_by_name']}
 exec(compile(ast.Module(body=note, type_ignores=[]), rel, 'exec'), ns)
 note_fn = ns['__note_speaking_npcs']
 ext._registry = ext.Registry()
 ext.registry = lambda: ext._registry
-npcs = [NS(name='Lydia', hub_base_id='0A2C94', base_id='0A2C94'), NS(name='Ysolda', hub_base_id='', base_id='')]
+npcs = [NS(name='Lydia', hub_base_id='0A2C94', base_id='0A2C94', race='Nord', bio='A housecarl.'), NS(name='Ysolda', hub_base_id='', base_id='')]
 def holder(context):  # the method was compiled outside its class, so self.__context is not name-mangled
     return NS(**{'__context': context})
 fake_self = holder(NS(npcs_in_conversation=NS(get_non_player_characters=lambda: npcs)))
 note_fn(fake_self)
 check('speaking names kept for the usage log', ext._registry.speaking == 'Lydia, Ysolda', ext._registry.speaking)
 check('speaking_ids set, NPCs without an id left out', ext._registry.speaking_ids == ['0A2C94'], ext._registry.speaking_ids)
+check('nobody here speaks of themself by name', ext._registry.speaking_self_named == [], ext._registry.speaking_self_named)
+npcs += [NS(name="J'zargo", base_id='01C1A3', race='[Race <KhajiitRace (00013745)>]', bio=''),
+         NS(name='Shahvee', base_id='01B1D3', race='Argonian', bio='She occasionally refers to herself in the third person.')]
+note_fn(fake_self)
+check('a Khajiit, and an NPC whose bio says so, speak of themselves by name', ext._registry.speaking_self_named == ["J'zargo", 'Shahvee'],
+      ext._registry.speaking_self_named)
+del npcs[2:]
+note_fn(fake_self)
 broken = holder(NS(npcs_in_conversation=NS(get_non_player_characters=lambda: 1 / 0)))
 note_fn(broken)
 check('a failure does not raise and leaves the last values', ext._registry.speaking_ids == ['0A2C94'])

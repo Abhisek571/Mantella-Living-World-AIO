@@ -23,7 +23,7 @@ import re
 import threading
 import time
 
-from . import archive, bio_evolve, lw_state, memory
+from . import archive, bio_evolve, lw_state, memory, timeline
 
 logger = logging.getLogger('Mantella')
 FILE = 'menu_dialogue.json'
@@ -507,10 +507,16 @@ def _norm(text: str) -> str:
     return ' '.join(re.sub(r"[^a-z0-9]+", ' ', str(text or '').lower()).split())
 
 
-def scene_stored(mem: dict, t: float) -> bool:
-    """A kept scene of this game time is already in one of her memories (a menu memory's "Then:" or its own)."""
-    return any(abs(float(x) - t) < 1e-5 for e in mem.get('recent') or [] for x in e.get('scene_times') or []
-               if isinstance(x, (int, float)))
+def scene_stored(mem: dict, t: float, branch=None) -> bool:
+    """A kept scene of this game time is already in one of her memories (a menu memory's "Then:" or its own); with branch
+    (timeline.current), in one the loaded save has: after an older save was loaded the scene is remembered again."""
+    return any(abs(float(x) - t) < 1e-5 for e in mem.get('recent') or [] if timeline.usable(branch, e)
+               for x in e.get('scene_times') or [] if isinstance(x, (int, float)))
+
+
+def _stored_as(mem: dict, source: str, branch) -> dict | None:
+    """The loaded save's memory already made from this dialogue or scene, or None."""
+    return next((e for e in mem['recent'] if e.get('dialogue') == source and timeline.usable(branch, e)), None)
 
 
 def stored_scene_indexes(events: list, characters, store) -> set:
@@ -518,6 +524,7 @@ def stored_scene_indexes(events: list, characters, store) -> set:
     names. Never raises."""
     out = set()
     try:
+        branch = timeline.current(store)
         for i, event in enumerate(events if isinstance(events, list) else []):
             tag = SCENE_TIME.search(str(event))
             found = SCENE_EVENT.match(SCENE_TIME.sub('', str(event)).strip())
@@ -526,7 +533,7 @@ def stored_scene_indexes(events: list, characters, store) -> set:
             named = [c for c in characters or [] if getattr(c, 'name', '') and
                      re.search(rf"(?<!\w){re.escape(c.name)}(?!\w)", found.group(2), re.I)]
             if named and all(scene_stored(store.load(memory.file_name(c.name), getattr(c, 'ref_id', '') or ''),
-                                          float(tag.group(1))) for c in named):
+                                          float(tag.group(1)), branch) for c in named):
                 out.add(i)
     except Exception:
         return set()
@@ -538,6 +545,7 @@ def acknowledge_scenes(events: list, characters, store) -> list:
     written for OStim Expansion (lw_state.ack_scenes), which then stops sending it. Returns the keys. Never raises."""
     keys = []
     try:
+        branch = timeline.current(store)
         for event in events if isinstance(events, list) else []:
             tag = SCENE_TIME.search(str(event))
             found = SCENE_EVENT.match(SCENE_TIME.sub('', str(event)).strip())
@@ -546,7 +554,7 @@ def acknowledge_scenes(events: list, characters, store) -> list:
             for character in characters or []:
                 name = getattr(character, 'name', '') or ''
                 if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", found.group(2), re.I) and \
-                        scene_stored(store.load(memory.file_name(name), getattr(character, 'ref_id', '') or ''), float(tag.group(1))):
+                        scene_stored(store.load(memory.file_name(name), getattr(character, 'ref_id', '') or ''), float(tag.group(1)), branch):
                     keys.append(f"{name}|{tag.group(1)}")
         if keys:
             lw_state.ack_scenes(keys)
@@ -563,6 +571,7 @@ def pair_late_scenes(events: list, characters, store, player: str) -> set:
     Nothing is written here: a talk that ends without its summary leaves the scene unacknowledged, so OStim Expansion
     sends it again."""
     paired = set()
+    branch = timeline.current(store)
     for event in events if isinstance(events, list) else []:
         tag = SCENE_TIME.search(str(event))
         found = SCENE_EVENT.match(SCENE_TIME.sub('', str(event)).strip())
@@ -580,7 +589,7 @@ def pair_late_scenes(events: list, characters, store, player: str) -> set:
             if any(abs(s - t) < 1e-5 for s, _ in entry['scenes']):
                 paired.add(text)
                 continue
-            if scene_stored(store.load(name, entry['ref']), t):  # sent again: already in a memory
+            if scene_stored(store.load(name, entry['ref']), t, branch):  # sent again: already in a memory
                 paired.add(text)
                 continue
             entry['scenes'].append((t, text))
@@ -596,12 +605,14 @@ def _remember_day(store, character, name, player, summaries, language, day, grou
     who = player if knows else 'the hooded stranger'  # the same words as the hood events and the fact lines
     text = _dated_text(group, name, who, scenes)
     source = 'menu-' + hashlib.sha1(_day_text(group, name, player).encode('utf-8')).hexdigest()[:12]
+    branch = timeline.current(store)
+    stamp = branch.stamp() if branch is not None else {}  # between talks none: the next talk's end stamps it (memory._stamp_pending)
     with store.lock(name, ref_id):
         mem = store.load(name, ref_id)
-        known = next((e for e in mem['recent'] if e.get('dialogue') == source), None)
+        known = _stored_as(mem, source, branch)
         if known:
             return str(known.get('text') or '')
-        promises = json.dumps(memory.open_promises(mem), ensure_ascii=False)
+        promises = json.dumps(memory.open_promises(mem, branch), ensure_ascii=False)
     prompt = MENU_RULES.format(name=name, player=who) + memory.SUMMARY_PROMPT.format(
         names=name, game='Skyrim', player=who, language=language, promises=promises,
         bios=f"{name}: {getattr(character, 'bio', '')}")
@@ -618,12 +629,12 @@ def _remember_day(store, character, name, player, summaries, language, day, grou
         line = memory.mask_player(line, player)
     with store.lock(name, ref_id):
         mem = store.load(name, ref_id)
-        known = next((e for e in mem['recent'] if e.get('dialogue') == source), None)
+        known = _stored_as(mem, source, branch)
         if known:
             return str(known.get('text') or '')
         # dated by the newest of its lines, the same days as talk memories (GameDaysPassed + 1)
         mday, hour = game_day_hour(float(group[-1].get('day') or 0))
-        entry = {'day': mday, 'hour': hour, 'text': line, 'witnesses': [name], 'dialogue': source, **memory.parse_meta(reply)}
+        entry = {'day': mday, 'hour': hour, 'text': line, 'witnesses': [name], 'dialogue': source, **memory.parse_meta(reply), **stamp}
         if scenes:
             entry['scene_times'] = [float(t) for t, _ in scenes]
         if not knows:
@@ -637,9 +648,9 @@ def _remember_day(store, character, name, player, summaries, language, day, grou
         memory._link_promises(entry, mem, reply, mday)
         feeling = feelings.get(name, '')
         if feeling:
-            memory._set_feeling(mem, feeling, mday, {})
+            memory._set_feeling(mem, feeling, mday, stamp)
         later = []  # a long 'earlier' is shortened by the model after the lock is let go (compress_after)
-        memory._fold_and_save(store, name, ref_id, mem, summaries, compress_later=later)
+        memory._fold_and_save(store, name, ref_id, mem, summaries, branch, compress_later=later)
         written = mem['long_term'].get('earlier', '')
     memory.compress_after(store, name, ref_id, summaries, later, written)
     if intimate:
@@ -865,6 +876,7 @@ def remember_scene_events(events: list, characters, store, today, summaries=None
     2 hours ago), with no conversation going on: ..."): each becomes a memory of hers at once, with importance of at least
     INTIMATE_IMPORTANCE, so it never depends on the end-of-talk summary mentioning it. Returns how many were saved."""
     saved = 0
+    branch = timeline.current(store)
     for event in events if isinstance(events, list) else []:
         tag = SCENE_TIME.search(str(event))
         found = SCENE_EVENT.match(SCENE_TIME.sub('', str(event)).strip())
@@ -881,7 +893,7 @@ def remember_scene_events(events: list, characters, store, today, summaries=None
             ref_id = getattr(character, 'ref_id', '') or ''
             with store.lock(name, ref_id):
                 mem = store.load(name, ref_id)
-                if any(e.get('dialogue') == source for e in mem['recent']) or (tag and scene_stored(mem, float(tag.group(1)))):
+                if _stored_as(mem, source, branch) or (tag and scene_stored(mem, float(tag.group(1)), branch)):
                     continue
                 if tag:
                     day, hour = game_day_hour(float(tag.group(1)))
@@ -890,14 +902,16 @@ def remember_scene_events(events: list, characters, store, today, summaries=None
                 # an intimate scene: she knows who he is from now on (live test 14 decision), so the name, never the hood
                 who = player_word(character, None if INTIMATE_SCENE.search(text) else knows, player)
                 added = {'day': day, 'hour': hour, 'text': first_person(text, name, who), 'witnesses': [name],
-                         'dialogue': source, 'importance': INTIMATE_IMPORTANCE, 'type': 'relationship', 'flags': ['intimacy']}
+                         'dialogue': source, 'importance': INTIMATE_IMPORTANCE, 'type': 'relationship', 'flags': ['intimacy'],
+                         # before the game wrote this talk's counter: none, stamped at the talk's end (memory._stamp_pending)
+                         **(branch.stamp() if branch is not None else {})}
                 if tag:
                     added['scene_times'] = [float(tag.group(1))]
                 if memory.first_contact(mem):
                     archive.add_flag(added, 'first_meeting')
                 mem['recent'].append(added)
                 later = []  # this runs as a talk starts: a long 'earlier' is shortened on the background worker
-                memory._fold_and_save(store, name, ref_id, mem, summaries, compress_later=later)
+                memory._fold_and_save(store, name, ref_id, mem, summaries, branch, compress_later=later)
                 if later:
                     written = mem['long_term'].get('earlier', '')
                     memory._compact_later('earlier ' + name, lambda n=name, r=ref_id, l=later, w=written:

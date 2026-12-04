@@ -64,7 +64,7 @@ rows = lw_state.game_facts(npc, 11)
 check('Hub reads the facts (undated, dated, priority first)', [r['text'][:20] for r in rows] == ['You have traveled in', 'You waited at Riverw'] and rows[1]['day'] == 10,
       rows)
 check('Hub drops a recent fact after its expiry day', all('waited' not in r['text'] for r in lw_state.game_facts(npc, 13)))
-check('Hub keeps Followers facts when no installed list is given', len(lw_state.game_facts(npc, 4)) == 3)
+check('Hub leaves out a Followers fact a later save wrote', len(lw_state.game_facts(npc, 4)) == 2)
 
 # --- writing the file --------------------------------------------------------------------------------------------------
 check('Write: generic NPCs (non-unique base) get no facts', 'If !base || !base.IsUnique()' in write and write.index('IsUnique') < write.index('Put('), write)
@@ -122,9 +122,7 @@ check('Order: membership taken before the order (a leave empties the slot)', ord
 check('Order: facts only for a member, or a join that worked', 'If wasMember || (aiOrder == ORDER_JOIN && InParty(nff, akActor))' in order)
 check('stay behind for a group: a waiting member is picked up', 'MLWF_Facts.PickedUp(source)' in event(MAIN, 'OnBehindAdvanced'))
 track = function(FACTS, 'Track')
-check('Track: a wait first seen is a lower bound (not exact)', 'Waits(akActor, false)' in track and 'PickedUp(akActor)' in track)
-check('Waits: an exact stamp replaces a first-seen one, a first-seen one never replaces a stamp',
-      'If abExact || StorageUtil.GetIntValue(akActor, "MLWF_WaitDay", -1) < 0' in function(FACTS, 'Waits'))
+check('Track: a wait first seen is a lower bound (not exact)', 'Waits(akActor, false)' in track and 'PickedUp(akActor, false)' in track)
 check('Span: "at least" for a first-seen stamp', 'Return "at least " + Days(aiDays)' in function(FACTS, 'Span'))
 leavers = function(FACTS, 'NoticeLeavers')
 check('NoticeLeavers: a dead member is not sent away', 'known.IsDead()' in leavers and leavers.find('known.IsDead()') < leavers.find('Left(known, false)') and 'EndStay(known)' in leavers)

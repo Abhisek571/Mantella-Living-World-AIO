@@ -15,7 +15,7 @@ string Property MENTIONS = "MantellaLivingWorld/knowledge_mentions.json" AutoRea
 string Property VISITED = "MLWK_Visited" AutoReadOnly  ; StorageUtil string list on each teammate (saved with the game)
 int Property MAX_VISITED = 200 AutoReadOnly
 float Property NEAR = 4096.0 AutoReadOnly  ; a teammate this close to the player came along (one waiting at home did not)
-int Property CHARACTER_TYPE = 62 AutoReadOnly  ; SKSE FormType kCharacter: actor references
+int Property NPC_TYPE = 43 AutoReadOnly  ; SKSE FormType kNPC: a cell counts its references by the type of their base
 int Property TOP_SKILLS = 3 AutoReadOnly
 int Property MIN_SKILL = 25 AutoReadOnly  ; below this a skill is nothing to speak of
 int Property MAX_SPELLS = 4 AutoReadOnly  ; leveled mages carry dozens: the costliest few say enough
@@ -29,10 +29,12 @@ Function Register()
 EndFunction
 
 ; The file is shared by every save and gained lists for every NPC ever met: only the lists of NPCs who joined in the
-; last few minutes (the current talk) are kept, their factions and the places they have been to with the player.
-Function DropOldLists(string asBase)
+; last few minutes or are still in the talk are kept, their factions and the places they have been to with the player.
+Function DropOldLists(Actor akNpc, string asBase)
 	float now = Utility.GetCurrentRealTime()
 	StorageUtil.SetFloatValue(None, "MLWK_ListAt_" + asBase, now)
+	StorageUtil.SetFormValue(None, "MLWK_ListWho_" + asBase, akNpc)
+	Faction talk = Game.GetFormFromFile(0x06FE24, "Mantella.esp") as Faction  ; MantellaConversationParticipantsFaction
 	string[] lists = JsonUtil.PathMembers(CHECKED, ".stringList")
 	int i = 0
 	While lists && i < lists.Length
@@ -42,7 +44,9 @@ Function DropOldLists(string asBase)
 		string base = StringUtil.Substring(name, colon + 1)
 		If colon > 0 && (prefix == "factions:" || prefix == "visited:" || prefix == "skills:" || prefix == "spells:") && base != asBase
 			float at = StorageUtil.GetFloatValue(None, "MLWK_ListAt_" + base, -1000.0)
-			If at > now || now - at > 300.0
+			Actor who = StorageUtil.GetFormValue(None, "MLWK_ListWho_" + base) as Actor
+			bool stillTalking = talk && who && who.IsInFaction(talk)
+			If !stillTalking && (at > now || now - at > 300.0)
 				JsonUtil.StringListClear(CHECKED, name)
 				JsonUtil.UnsetStringValue(CHECKED, name)
 			EndIf
@@ -61,10 +65,10 @@ Function NoteVisits(Location akHere)
 		Return
 	EndIf
 	string place = akHere.GetName()
-	int n = here.GetNumRefs(CHARACTER_TYPE)
+	int n = here.GetNumRefs(NPC_TYPE)
 	int i = 0
 	While i < n
-		Actor mate = here.GetNthRef(i, CHARACTER_TYPE) as Actor
+		Actor mate = here.GetNthRef(i, NPC_TYPE) as Actor
 		If mate && mate != player && mate.IsPlayerTeammate() && !mate.IsDead() && mate.GetDistance(player) < NEAR
 			AddVisit(mate, place)
 		EndIf
@@ -134,7 +138,7 @@ Event OnNpcAdded(Form akActor)
 	EndWhile
 	WriteOwnedCells()
 	string base = BaseId(npc)
-	DropOldLists(base)
+	DropOldLists(npc, base)
 	WriteVisits(npc, base)
 	WriteSkills(npc, base)
 	WriteDeaths(base)

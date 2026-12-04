@@ -19,7 +19,7 @@ SOUNDS = str.maketrans({'d': 't', 'b': 'p', 'g': 'k', 'c': 'k', 'q': 'k', 'z': '
 SILENT = set('aeiouyh')
 # capitalised words that are not names (the recognizer capitalises these too)
 NOT_NAMES = {'i', 'im', "i'm", 'ill', 'ive', 'id', 'god', 'gods', 'sir', 'madam', 'lady', 'lord', 'mister', 'miss',
-             'okay', 'ok', 'yes', 'no', 'hey', 'hello', 'thanks', 'please', 'sorry'}
+             'okay', 'ok', 'yes', 'no', 'hey', 'hello', 'thanks', 'please', 'sorry', 'mortal', 'mortals'}
 # mishearings seen in live tests whose letters are too far off for CLOSE_LETTERS
 HEARD_BEFORE = {'twema': 'dwemer'}
 WORD = re.compile(r"[A-Za-z][A-Za-z'\-]*")
@@ -117,6 +117,13 @@ def names_in(text: str) -> set[str]:
     return {_bare(word) for word in WORD.findall(str(text or '')) if word[0].isupper()}
 
 
+def _is_known(heard: str, *known) -> bool:
+    """Whether the word, or the same word with or without a plural s ("Argonians", "Greybeard"), is in one of the sets."""
+    word = _bare(heard)
+    forms = {word, word + 's', word.removesuffix('s')}
+    return any(not forms.isdisjoint(names) for names in known)
+
+
 def fix(text: str, index: NameIndex, talk_names=frozenset()) -> tuple[str, list[tuple[str, str]]]:
     """(text with near-miss names replaced by the lore name, [(heard, name)]). Known names, talk_names (lower-case names
     the talk already holds) and ordinary words stay."""
@@ -125,7 +132,7 @@ def fix(text: str, index: NameIndex, talk_names=frozenset()) -> tuple[str, list[
         return text, []
     fixes = []
     for (start, end, heard), joined in _candidates(text):
-        if _bare(heard) in index.exact or _bare(heard) in talk_names:
+        if _is_known(heard, index.exact, talk_names):
             continue
         single = index.scored(heard)
         pair = index.scored(joined[2].replace(' ', ''), joined=True) if joined else None

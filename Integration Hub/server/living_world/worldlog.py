@@ -315,17 +315,26 @@ def events(store) -> list[dict]:
     return [e for e in read_log(store)['events'] if isinstance(e, dict) and e.get('id')]
 
 
-def dead_bases(store, today=None) -> set[str]:
-    """The base ids (base_key) of everyone the world log says died or was killed, up to game day today (a later one
-    belongs to a save the player went back from). The victim is the last person involved, never the player."""
-    dead = set()
+def logged_deaths(store, today=None) -> tuple[set[str], set[str]]:
+    """(dead, undone) as base ids (base_key): everyone the world log says died or was killed in the loaded save, and those
+    it only says so of for another save: every such event was taken back, is later than game day today, or is of a talk the
+    loaded save never had (usable). The victim is the last person involved, never the player."""
+    dead, undone = set(), set()
+    branch = branch_of(store)
     for event in events(store):
-        if event.get('kind') not in ('death', 'killing') or (today is not None and _float(event.get('day')) >= today + 1):
+        if event.get('kind') not in ('death', 'killing'):
             continue
         victims = [p for p in event.get('involved') or [] if isinstance(p, dict) and p.get('key') != 'player' and p.get('base')]
-        if victims:
-            dead.add(base_key(victims[-1]['base']))
-    return dead
+        if not victims:
+            continue
+        happened = not event.get('retracted') and usable(event, branch) and (today is None or _float(event.get('day')) < today + 1)
+        (dead if happened else undone).add(base_key(victims[-1]['base']))
+    return dead, undone - dead
+
+
+def dead_bases(store, today=None) -> set[str]:
+    """The base ids of everyone the world log says died or was killed in the loaded save, up to game day today."""
+    return logged_deaths(store, today)[0]
 
 
 def find(store, event_id: str) -> dict | None:
@@ -1187,7 +1196,8 @@ def town_attack(store, fight: dict, fighters: list) -> dict | None:
     if not dragon and len(hostile) < TOWN_ATTACK_FOES:
         return None
     day = _float(fight.get('end'), _float(fight.get('start')))
-    earlier = next((e for e in events(store) if e.get('town_attack') and norm((e.get('place') or {}).get('town')) == norm(town)
+    branch = branch_of(store)
+    earlier = next((e for e in events(store) if e.get('town_attack') and usable(e, branch) and norm((e.get('place') or {}).get('town')) == norm(town)
                     and abs(_float(e.get('day')) - day) <= TOWN_ATTACK_MERGE_DAYS), None)
     by = 'a dragon' if dragon else f"{len(hostile)} hostile fighters"
     text = f"{town} was attacked by {by}."
@@ -1404,10 +1414,11 @@ def _mask_killing(store, ref: str, player: str) -> bool:
 
 
 def _killing_logged(store, ref: str) -> bool:
-    """A killing of this person is in the log already (from a fight or a murder row)."""
+    """A killing of this person is in the log already (from a fight or a murder row), and happened in the loaded save."""
     if not ref:
         return False
-    return any(e.get('kind') == 'killing' and not e.get('retracted')
+    branch = branch_of(store)
+    return any(e.get('kind') == 'killing' and not e.get('retracted') and usable(e, branch)
                and any(p.get('ref') == ref for p in e.get('involved') or []) for e in events(store))
 
 

@@ -114,6 +114,14 @@ def close_to_dead(e: dict, me: dict, ties: list) -> bool:
         return False
 
 
+def _victim_idents(e: dict) -> set:
+    """The idents of the one who died in a death or killing (the last person involved, never the player), else none."""
+    if e.get('kind') not in ('death', 'killing'):
+        return set()
+    others = [p for p in e.get('involved') or [] if isinstance(p, dict) and p.get('key') != W.PLAYER]
+    return _ids(others[-1]) if others else set()
+
+
 def _is_follower(base) -> bool:
     if not base:
         return False
@@ -139,13 +147,19 @@ def _in_wipe(w: dict, ids) -> bool:
     return bool(strong & set(w.get('members') or []))
 
 
+def _line_key(branch) -> tuple | None:
+    """What tells the loaded save's line of talks (worldlog.branch_of) apart from another's, for the caches."""
+    if branch is None:
+        return None
+    return branch.seq, branch.id, branch.parent, len(branch.gone), getattr(branch, 'days', None)
+
+
 def _prepare(store) -> list[dict]:
     """The log's events with who was there, towns and holds worked out; events of a save line the player went back
     from (worldlog.usable) are left out: they did not happen in the loaded save."""
     log = W.read_log(store)
     branch = W.branch_of(store)
-    line = (branch.seq, branch.id, branch.parent, len(branch.gone), getattr(branch, 'days', None)) if branch is not None else None
-    cache_key = (getattr(store, 'root', ''), log.get('version'), len(log['events']), line)
+    cache_key = (getattr(store, 'root', ''), log.get('version'), len(log['events']), _line_key(branch))
     hit = _index.get(cache_key)
     if hit is not None:
         return hit
@@ -173,7 +187,7 @@ def _prepare(store) -> list[dict]:
                  if isinstance(p, dict) and p.get('key') != W.PLAYER]
         known = _by_ident((_key_idents(key, k), key) for key, k in (e.get('known') or {}).items() if isinstance(k, dict))
         out.append({'e': e, 'towns': towns, 'holds': holds, 'present': _by_ident((_ids(p), p) for p in there), 'people': there,
-                    'known': known})
+                    'known': known, 'branch': branch})
     _index.clear()
     _index[cache_key] = out
     return out
@@ -184,10 +198,11 @@ def _wipes(e) -> list[dict]:
 
 
 def _entry_for(prep, ids) -> tuple[str, dict] | tuple[None, None]:
-    """This person's known entry of the event (worldlog.ident_match), else (None, None)."""
+    """This person's known entry of the event (worldlog.ident_match), else (None, None). One made in a talk the loaded save
+    never had does not count: its memory is set aside too, and the news may reach them again."""
     for key in _matches(prep['known'], ids):
         k = (prep['e'].get('known') or {}).get(key)
-        if isinstance(k, dict):
+        if isinstance(k, dict) and W.usable(k, prep['branch']):
             return key, k
     return None, None
 
@@ -223,7 +238,7 @@ def knowers(prep) -> dict:
             continue
         out.append((ids, (W._float(e.get('day')), p.get('name') or '')))
     for key, k in (e.get('known') or {}).items():
-        if not isinstance(k, dict) or _blocked_entry(k):
+        if not isinstance(k, dict) or _blocked_entry(k) or not W.usable(k, prep['branch']):
             continue
         out.append((_key_idents(key, k), (W._float(k.get('since'), W._float(e.get('day'))), k.get('name') or '')))
     return _by_ident(out)
@@ -300,13 +315,17 @@ def _evaluate(prep, me: dict, ids: set, ties: list, now: float, with_people=(), 
     who = knowers(prep)
     best = None
     if age <= MAX_AGE[2]:
+        victim = _victim_idents(e)
         for t in ties:
-            hit = _knows(who, t['_ids'] if '_ids' in t else _ids(W.person(t.get('name'), t.get('base'))))
+            tie_ids = t['_ids'] if '_ids' in t else _ids(W.person(t.get('name'), t.get('base')))
+            hit = _knows(who, tie_ids)
             if hit is None:
                 continue
             due = hit[0] + RING2_DAYS + RING2_SPREAD * W.jitter(me.get('key'), e['id'], 2)
-            if due <= now and (best is None or due < best['due']):
-                best = {'ring': 2, 'due': due, 'by': t.get('name') or hit[1], 'source': 'told'}
+            # the dead person's family hears of it this early because of the tie, but never from the dead person
+            by = '' if victim and W.ident_match(victim, tie_ids) else (t.get('name') or hit[1])
+            if due <= now and (best is None or (due, not by) < (best['due'], not best['by'])):
+                best = {'ring': 2, 'due': due, 'by': by, 'source': 'told'}
     if best:
         return best
     if not who:
@@ -356,7 +375,7 @@ def catch_up(store, npc, now_day, context=None) -> list[dict]:
             return []
         version = W.read_log(store).get('eversion')
         cache = (getattr(store, 'root', ''), W.known_key(me), version, int(now * 24),
-                 tuple(sorted(p.get('key', '') for p in context.get('with') or [])))
+                 tuple(sorted(p.get('key', '') for p in context.get('with') or [])), _line_key(prepared[0]['branch']))
         if cache in _seen:
             return []
         ids = _ids(me)
@@ -394,7 +413,7 @@ def catch_up(store, npc, now_day, context=None) -> list[dict]:
         if delivered:
             _mark_known(store, me, delivered)
         version = W.read_log(store).get('eversion')
-        _seen[(cache[0], W.known_key(me), version, int(now * 24), cache[4])] = True
+        _seen[(cache[0], W.known_key(me), version, int(now * 24), *cache[4:])] = True
         if len(_seen) > 5000:
             _seen.clear()
         return delivered
@@ -409,6 +428,8 @@ def fresh_text(names) -> str:
 
 
 def _mark_known(store, me: dict, delivered: list[dict]) -> None:
+    stamp = W._stamp_now(store)  # loading a save from before this talk sets the entry aside, like the memory itself
+
     def apply(log):
         changed = False
         for d in delivered:
@@ -420,7 +441,7 @@ def _mark_known(store, me: dict, delivered: list[dict]) -> None:
             old_key = next((k for k, v in known.items() if isinstance(v, dict) and W.ident_match(_ids(me), _key_idents(k, v))), None)
             old = known.pop(old_key, None) if old_key else None
             entry = {'how': d['how'], 'since': d['since'], 'by': d['by'], 'mem': d['memory'], 'name': me['name'],
-                     'ref': me['ref'], 'base': me.get('base', ''), 'town': me.get('town', ''), 'text': d.get('text', '')}
+                     'ref': me['ref'], 'base': me.get('base', ''), 'town': me.get('town', ''), 'text': d.get('text', ''), **stamp}
             top = max([W._int(w.get('seq')) for w in _wipes(e)] or [-1])
             if old or d['ring'] == 0 or d.get('reentry'):
                 entry['reentry'] = top
@@ -683,13 +704,18 @@ def parse_scope(text: str, known_towns=()) -> dict:
 
 _DAYS = re.compile(r"\bbetween day\s*(\d+)\s*(?:and|to|-)\s*(?:day\s*)?(\d+)\b|\bfrom day\s*(\d+)\s*(?:to|until)\s*(?:day\s*)?(\d+)\b", re.I)
 _LAST = re.compile(r"\b(?:the )?(?:last|past)\s+(\d+|one|two|three|four|five|six|seven|ten)\s+days?\b", re.I)
-_SINCE_YESTERDAY = re.compile(r"\b(?:since yesterday|yesterday)\b", re.I)
-_TODAY = re.compile(r"\btoday\b", re.I)
+# "yesterday" or "today" as all that is forgotten ("everything that happened today"), not one thing of that day ("the
+# necklace I gave you yesterday", "yesterday's fight")
+_NAMED_DAY = re.compile(
+    r"^(?:(?:everything|anything|all|what(?:ever)?|that|of|from|about|since|in|during|the|whole|entire|day|events?|"
+    r"memor(?:y|ies)|your|was|happened|we|did|said|talked)\s+)*(yesterday|today)(?:\s+(?:morning|afternoon|evening|night))?"
+    r"(?=\s*(?:$|[,.;:!?]|(?:and|but|too|as well|completely|entirely)\b))", re.I)
 _NUM = {'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5, 'six': 6, 'seven': 7, 'ten': 10}
 
 
-def parse_days(text: str, today: int | None) -> tuple[int, int] | None:
-    """A day range from the words ("between day 12 and 40", "the last 3 days", "yesterday", "today"), game days."""
+def parse_days(text: str, today: int | None, forget: str = '') -> tuple[int, int] | None:
+    """A day range from the words ("between day 12 and 40", "the last 3 days"), game days. "yesterday" and "today" count only
+    when they are all that is to be forgotten (forget: the command's "forget" part; _NAMED_DAY)."""
     text = str(text or '')
     m = _DAYS.search(text)
     if m:
@@ -701,10 +727,9 @@ def parse_days(text: str, today: int | None) -> tuple[int, int] | None:
     if m:
         n = _NUM.get(m.group(1).lower()) or int(m.group(1)) if not m.group(1).isdigit() else int(m.group(1))
         return (today - n, today)
-    if _SINCE_YESTERDAY.search(text):
-        return (today - 1, today)
-    if _TODAY.search(text):
-        return (today, today)
+    m = _NAMED_DAY.search(strip_scope(forget))
+    if m:
+        return (today - 1 if m.group(1).lower() == 'yesterday' else today, today)
     return None
 
 
@@ -1061,7 +1086,7 @@ def apply_command_scope(store, record: dict, player: str = '', speakers=None, no
             scope['scope'] = fallback
         if scope['scope'] == 'unknown':
             return None
-        days = parse_days(record['text'], int(now_day) if now_day is not None else None)
+        days = parse_days(record['text'], int(now_day) if now_day is not None else None, record.get('forget') or '')
         context = {'speakers': speakers or [], 'store': store}
         total = {'scope': scope['scope'], 'events': [], 'wipes': [], 'targets': [], 'hidden': 0}
         npcs = [n for n in record.get('npcs') or [] if isinstance(n, dict) and n.get('name')]

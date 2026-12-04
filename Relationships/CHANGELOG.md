@@ -2,6 +2,13 @@
 
 Every change to Mantella Living World - Relationships. The Nexus page lists only the main changes for each version.
 
+## 1.3.1 (2026-12-04)
+
+### Fixed
+- NPCs no longer know of a marriage, engagement or divorce of another save or character: what they know of your partners is this save's at each talk.
+- A relative's marriage to you is known also when it came before the two ever talked, and siblings are named as such.
+- Two NPCs from different mods whose ids end in the same digits no longer get each other's marriage facts.
+
 ## 1.3.0
 
 ### New

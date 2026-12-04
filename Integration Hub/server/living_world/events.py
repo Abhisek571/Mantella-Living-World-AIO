@@ -193,14 +193,27 @@ def filter_tools(tools, messages) -> list:
     return [t for t in kept if t is not None]
 
 
+def _line_fields(store) -> dict:
+    """Where in the save's line of talks a row is typed (timeline.stamp_now), under names of its own: a row's 'talk' is
+    this journal's id of the conversation (live)."""
+    return {f'line_{key}': value for key, value in timeline.stamp_now(store).items()}
+
+
+def _save_line(row: dict) -> dict:
+    """The row as timeline.usable reads it; one from before _line_fields belongs to every save."""
+    return {'talk': row.get('line_talk'), 'seq': row.get('line_seq'), 'day': row.get('day'), 'hour': row.get('hour')}
+
+
 def established(store, name: str, limit: int = 8) -> list[str]:
     """The custom events this NPC was there for, as established facts (newest last, at most limit): they happened, and
     nothing that follows (a cancelled menu, a "(Nothing happened: ...)" line, what the NPC said) takes them back. Events
     that speak of gold or claim a game-owned fact (marriage, home, follower) are left out: those are only true when the
-    game says so. For the Now writer and the memory writer."""
+    game says so. One typed in a talk the loaded save never had (timeline.py) is left out too. For the Now writer and the
+    memory writer."""
     if store is None or not name:
         return []
-    rows = [r for r in load(store) if r.get('status') == 'active' and any(n.get('name') == name for n in r.get('npcs') or [])
+    branch = timeline.current(store)
+    rows = [r for r in load(store) if r.get('status') == 'active' and timeline.usable(branch, _save_line(r)) and any(n.get('name') == name for n in r.get('npcs') or [])
             and not GOLD_WORDS.search(r['text']) and not GAME_OWNED.search(r['text'])]
     return [r['text'] for r in rows[-limit:]]
 
@@ -279,6 +292,7 @@ def process(events: list, ctx: dict, store=None, silent_default: bool = False, a
         talk = current_talk()
         day, hour = memory.day_hour(ctx.get('game_days'))
         npcs = [{'name': c.name, 'ref_id': str(c.ref_id)} for c in ctx.get('characters') or [] if getattr(c, 'name', None)]
+        line = _line_fields(store)
         out, added, taken_back, undone = [], [], [], 0
         for event in events:
             if not is_custom(event):
@@ -299,7 +313,7 @@ def process(events: list, ctx: dict, store=None, silent_default: bool = False, a
             found = effects.classify(found, text, _player(ctx), [n['name'] for n in npcs])
             shown = sent_text(text, kind, found)
             row = {'id': uuid.uuid4().hex[:12], 'text': text, 'original': text, 'mode': kind, 'shown': shown, 'day': day,
-                   'hour': hour, 'at': time.time(), 'talk': talk, 'npcs': npcs, 'status': 'active', 'remembered': []}
+                   'hour': hour, 'at': time.time(), 'talk': talk, 'npcs': npcs, 'status': 'active', 'remembered': [], **line}
             if _player(ctx):
                 row['player'] = _player(ctx)  # also for an edit that adds an effect later
             masks = _masks(ctx, npcs)

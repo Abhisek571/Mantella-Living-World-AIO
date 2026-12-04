@@ -82,6 +82,24 @@ def hearing(npc_facts: dict[str, dict | None], addressee: str | None, whisper: b
     return {'addressee': addressee, 'whisper': bool(whisper and addressee), 'heard_by': heard_by, 'not_heard': not_heard}
 
 
+def told_words(words: str, result: dict | None) -> str:
+    """The player's words as they go to the model: a whisper nobody heard (the one whispered to was too far away) only as
+    what could be seen, because a model that has the words lets somebody repeat them."""
+    if result and result.get('whisper') and not result.get('heard_by'):
+        return f"(whispers something to {result.get('addressee')})"
+    return words
+
+
+def whisper_reminder(names: list[str]) -> str:
+    """The in-game event for a whisper to these NPCs who heard it and each player line after it ('' for none): all NPCs of a
+    group answer from one prompt that holds the words. It has none of the marker's phrases."""
+    if not names:
+        return ''
+    knows = names[0] if len(names) == 1 else 'the one it was whispered to'
+    return (f"What was whispered to {' and to '.join(names)} is known only to {knows}. The others never repeat it, "
+            f"hint at it or act on it, unless it was said aloud since.")
+
+
 def marker(result: dict) -> str:
     """The in-game event text for a hearing() result; '' when everyone heard and nobody was named."""
     parts = []

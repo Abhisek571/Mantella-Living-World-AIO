@@ -2,6 +2,21 @@
 
 Every change to Mantella Living World - World. The Nexus page lists only the main changes for each version.
 
+## 1.4.1 (2026-12-04)
+
+### Fixed
+- A murder, an attack, a death or a cleared dungeon from after the save you loaded no longer becomes news.
+- A follow contract for one day always ended as served in full, even when the follower never came along. Now you are asked what happened, and only the time served is owed.
+- A debt or contract with a name several people nearby share, like Whiterun Guard, went to the first one found. Now it goes to the one you look at, or to the only one nearby; otherwise nothing is made.
+- Paying part of a debt between two NPCs while collectors were on their way cost you the old full sum. They now ask for what is left, and gold paid over that comes back.
+- Collectors who needed more than 3 days to find you forgot your answer: the debt you paid or took over stayed open.
+- Gold you gave an NPC and then took back from their inventory no longer counts as theirs, once they are next looked at (in a talk, or on the daily look at their debt). Gold you store on them later stays yours.
+- Paying back a loan of Septims on Credit on an interest day could tell the NPC it was repaid in full while the new interest was still owed.
+- Trading by talk finds every item: with more than 150 kinds of things in a pack, the one meant could be missed or another one handed over.
+- Taking back a typed debt removes only that debt. Before, with other debts between you and the same person, it could also lower a real loan or forget what they owed you. Gold already paid stays paid.
+- Two NPCs from different mods whose ids end in the same digits no longer get each other's deeds, debts and goods.
+- Loading a save from shortly before you typed a debt or contract no longer asks about it there.
+
 ## 1.4.0 (2026-12-03)
 
 ### New

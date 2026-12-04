@@ -143,6 +143,13 @@ string Function Hex8(int aiFormId) Global
 	Return out
 EndFunction
 
+; npc/<6 hex>.json is shared by NPCs of different plugins whose base ids end in the same digits. The Integration Hub
+; gives it to the one in the talk ("base_full"): true when that is another NPC than akBase.
+bool Function FileIsOthers(ActorBase akBase, string asPath) Global
+	string owner = JsonUtil.GetStringValue(asPath, "base_full")
+	Return owner != "" && owner != Hex8(akBase.GetFormID())
+EndFunction
+
 ; A child, as the Integration Hub tells them apart: the child flag or a child race.
 bool Function IsMinor(Actor akActor) Global
 	If akActor.IsChild()

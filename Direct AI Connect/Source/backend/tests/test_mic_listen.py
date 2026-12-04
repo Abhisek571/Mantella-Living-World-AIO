@@ -50,7 +50,7 @@ fake_time = NS(now=1000.0)
 time_module = NS(time=lambda: fake_time.now, sleep=lambda s: None)
 Conv = load_methods({'process_player_input'}, {
     'logger': log, 'time': time_module, 'UserMessage': FakeMessage, 'utils': NS(clean_text=lambda t: t),
-    'hear_player': lambda text, npcs, multiple, on: {'words': text, 'addressee': None, 'marker': '', 'hearing': None},
+    'hear_player': lambda text, npcs, multiple, on: {'words': text, 'told': text, 'addressee': None, 'marker': '', 'hearing': None},
     'earshot_enabled': lambda config: True, '_publish_hearing': lambda result: None, 'goodbye_kind': lambda ejected, ended, multi: '',
     'capture_dual_input_once': None, 'dual_input_silence_timeout': None, 'Sentence': object,
 })
@@ -76,6 +76,7 @@ def make_talk(stt, events_refresh_time):
         '__start_generating_npc_sentences': lambda: started.append(True), '__addressee': None,
         '__prepare_eject_npc_from_conversation': lambda n: None, 'initiate_end_sequence': lambda: None,
         'update_game_events': lambda m: m, '__request_image_when_useful': lambda text: None,
+        '__add_whisper_reminder': lambda message, heard: None,  # (test_earshot.py)
         '__write_journal': lambda: None,  # the unfinished-talk file (test_recovery.py)
     }
     for name, value in attrs.items():

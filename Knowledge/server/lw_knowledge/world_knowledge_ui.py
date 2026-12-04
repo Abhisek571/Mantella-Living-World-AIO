@@ -9,6 +9,7 @@ from . import world_knowledge as WK
 
 PACK_HEADERS = ['Pack', 'Id', 'Source', 'Entries', 'On', 'Problems']
 ENTRY_HEADERS = ['Entry', 'On', 'Mode', 'Text', 'Conditions', 'Problems']
+NOT_KEPT = 'Not saved: the file with your choices is in use by another program. Try again in a moment.'
 EXPORT_DIR = os.path.join('data', 'living_world', 'knowledge_pack_exports')
 NEW_ENTRY = ''
 INTRO = ('Facts bigger than one NPC that only some NPCs know.',
@@ -134,7 +135,8 @@ def editor_values(pack, entry_id, state=None) -> tuple:
     if not entry:
         return '', 'always', '', '', True
     raw = entry.get('conditions_raw')
-    cond = WK.conditions_text(entry['conditions']) if entry['conditions'] else (raw if isinstance(raw, str) else '')
+    # broken conditions are shown as written, so saving the fact again says what is wrong instead of dropping them
+    cond = WK.conditions_text(entry['conditions']) if entry['conditions'] else raw if isinstance(raw, str) else json.dumps(raw) if raw else ''
     on = WK.entry_on(pack, entry, state) if state else entry['enabled']
     return entry['text'], entry['mode'] if entry['mode'] in WK.MODES else 'always', ', '.join(entry['keywords']), cond, on
 
@@ -241,6 +243,15 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
 
     outs = [packs_table, pack_pick, entries_table, entry_pick, text, mode, keywords, conditions, enabled, groups, said]
 
+    def keep(change, *args) -> bool:
+        """One choice into the choices file (WK.set_*); False when that file is locked: it is then left as it was."""
+        try:
+            change(*args, state_path)
+        except OSError:
+            return False
+        refresh_checks()
+        return True
+
     def picked_entry(pack_id, entry_id):
         return editor_values(WK.find_pack(load(), pack_id), entry_id, state())
 
@@ -249,8 +260,8 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
         if not pack:
             return view(None, NEW_ENTRY, 'Pick a pack first.')
         on = not WK.pack_on(pack, state())
-        WK.set_pack_on(pack, on, state_path)
-        refresh_checks()
+        if not keep(WK.set_pack_on, pack, on):
+            return view(pack_id, NEW_ENTRY, NOT_KEPT)
         return view(pack_id, NEW_ENTRY, _notify(gr, f"{pack['name']} is {'on' if on else 'off'}."))
 
     def make_pack(name):
@@ -263,16 +274,18 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
             return view(None, NEW_ENTRY, 'Make a pack first.')
         if not WK.editable(pack):
             entry = next((e for e in pack['entries'] if e['id'] == entry_id), None)
-            if entry:
-                WK.set_entry_on(pack, entry_id, bool(on), state_path)
-                refresh_checks()
+            if entry and not keep(WK.set_entry_on, pack, entry_id, bool(on)):
+                return view(pack_id, entry_id, NOT_KEPT)
             return view(pack_id, entry_id, 'Only On is kept for a mod\'s fact.' if entry else 'Pick a fact.')
         new_id, problems = WK.save_entry(pack, entry_id or None, t, m, k, c, on, packs_dir)
         if problems:  # the editor keeps what was typed, so it can be fixed
             shown = list(view(pack_id, entry_id, 'Not saved: ' + '; '.join(problems)))
             shown[4:9] = [t, m, k, c, on]
             return tuple(shown)
-        refresh_checks()
+        # "Turn fact on/off" wins over the pack's own On, so On counts there too
+        if not keep(WK.set_entry_on, pack, new_id, bool(on)):
+            refresh_checks()
+            return view(pack_id, new_id, 'The fact is saved, but not its On. ' + NOT_KEPT)
         return view(pack_id, new_id, _notify(gr, 'Saved. Used from the next reply.'))
 
     def flip_fact(pack_id, entry_id):
@@ -281,8 +294,8 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
         if not entry:
             return view(pack_id, entry_id, 'Pick a fact first.')
         on = not WK.entry_on(pack, entry, state())
-        WK.set_entry_on(pack, entry_id, on, state_path)
-        refresh_checks()
+        if not keep(WK.set_entry_on, pack, entry_id, on):
+            return view(pack_id, entry_id, NOT_KEPT)
         return view(pack_id, entry_id, _notify(gr, f"Fact {entry_id} is {'on' if on else 'off'}."))
 
     def remove_fact(ok, pack_id, entry_id):
@@ -325,7 +338,9 @@ def build(gr, packs_dir=None, state_path=None, export_dir=None) -> None:
         return view(pack['id'] if pack else None, NEW_ENTRY, _notify(gr, message) if pack else message)
 
     def store_budget(value):
-        return _notify(gr, f'"Always" facts may use up to {WK.set_budget(value, state_path)} tokens per prompt.')
+        if not keep(WK.set_budget, value):
+            return NOT_KEPT
+        return _notify(gr, f'"Always" facts may use up to {state()["budget"]} tokens per prompt.')
 
     # the pick itself is left out of its own outputs, so filling it never fires its change again
     pack_pick.change(lambda p: (lambda v: v[:1] + v[2:])(view(p)), inputs=[pack_pick], outputs=[o for o in outs if o is not pack_pick])

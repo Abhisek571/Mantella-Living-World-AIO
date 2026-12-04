@@ -204,12 +204,7 @@ MINE = ' (mine)'
 
 
 def _my_presets(path) -> dict:
-    try:
-        with open(path, encoding='utf-8') as f:
-            data = json.load(f)
-        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return {str(k): str(v) for k, v in _preset_file(path).items()}
 
 
 def all_presets(path=MY_PRESETS) -> dict:
@@ -227,13 +222,12 @@ def save_my_preset(path, name, text, built_in=None) -> str:
         return 'Give the preset a name and a description first.'
     if name in built_in:
         return f"'{name}' is a built-in preset; pick another name."
-    presets = _my_presets(path)
+    try:
+        presets = _presets_to_change(path)
+    except OSError as e:
+        return f"Not saved: {e}."
     presets[name] = text
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + '.tmp'
-    with open(tmp, 'w', encoding='ascii') as f:
-        json.dump(presets, f, ensure_ascii=True, indent=2)
-    os.replace(tmp, path)
+    _write_presets(path, presets)
     return ''
 
 
@@ -250,11 +244,19 @@ def npc_key(row) -> str:
 
 def _preset_file(path) -> dict:
     try:
-        with open(path, encoding='utf-8') as f:
+        with open(path, encoding='utf-8-sig') as f:  # a byte order mark from a hand edit is fine
             data = json.load(f)
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _presets_to_change(path) -> dict:
+    """The presets about to be saved back with a change: a file with a typo is copied aside first, and one that cannot be
+    opened right now is never saved over (guard_save raises OSError)."""
+    data = lw_state.read_store_json(path)
+    lw_state.guard_save(path)
+    return data if isinstance(data, dict) else {}
 
 
 def _write_presets(path, data) -> None:
@@ -302,7 +304,10 @@ def save_npc_preset(path, row, name, text, profile=None) -> str:
         return 'Give the override preset a name and write the bio first.'
     if name in (DEFAULT_VERSION, CURRENT_VERSION) or name.endswith(ANY_NPC):
         return f"'{name}' is taken; pick another name."
-    data = _preset_file(path)
+    try:
+        data = _presets_to_change(path)
+    except OSError as e:
+        return f"Not saved: {e}."
     npcs = data.get('npcs') if isinstance(data.get('npcs'), dict) else {}
     npcs.setdefault(npc_key(row), {})[name] = {'bio': text, 'profile': profile} if isinstance(profile, dict) else text
     data['npcs'] = npcs
@@ -312,7 +317,7 @@ def save_npc_preset(path, row, name, text, profile=None) -> str:
 
 def delete_npc_preset(path, row, name) -> bool:
     """Removes one of the NPC's own override presets (or an any-NPC one); False when there was no such preset."""
-    data = _preset_file(path)
+    data = _presets_to_change(path)
     own = (data.get('npcs') or {}).get(npc_key(row)) if row else None
     if isinstance(own, dict) and name in own:
         del own[name]

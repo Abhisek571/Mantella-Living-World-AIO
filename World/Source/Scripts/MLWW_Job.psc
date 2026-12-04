@@ -12,6 +12,10 @@ EndEvent
 Function Register()
 EndFunction
 
+; Called by the player alias on every game load, after Register. Never for a new game.
+Function GameLoaded()
+EndFunction
+
 ; Called by the player alias on every location change.
 Function LocationChanged(Location akOldLoc, Location akNewLoc)
 EndFunction

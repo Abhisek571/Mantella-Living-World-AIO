@@ -8,7 +8,8 @@
     followed by a re-check of what it is about, and the HUD lines of World and the Hub obey the one MCM switch;
   - the confirm box's Custom answer: shown only with the UIExtensions text box, a port of the typed-amount parser run on
     cases, and the event line telling the NPC what they really got;
-  - a port of the item matching, counts, price limits and the stranger rule, run on cases.
+  - the item matching itself, run on made-up inventories (one of 200 kinds too);
+  - a port of the counts, price limits and the stranger rule, run on cases.
 usage: py -3 test/check_trade.py
 """
 import json
@@ -24,6 +25,8 @@ import checklib  # noqa: E402
 from checklib import check  # noqa: E402
 CODING = os.path.dirname(ROOT)
 HUB = os.path.join(CODING, 'Integration Hub')
+sys.path.insert(0, os.path.join(HUB, 'server', 'tests'))
+import script_sim  # noqa: E402
 TRADE = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Trade.psc')).read_text(encoding='utf-8')
 UTIL = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Util.psc')).read_text(encoding='utf-8')
 CRIME = Path(os.path.join(ROOT, 'Source', 'Scripts', 'MLWW_Crime.psc')).read_text(encoding='utf-8')
@@ -412,21 +415,32 @@ check('the trade quest is in the plugin', "'MLWW_Trade'" in records and os.path.
 # ---------------------------------------------------------------------------------------------------------------------
 # Port of the rules, run on cases
 # ---------------------------------------------------------------------------------------------------------------------
-def find_item(items, wanted):
-    """MLWW_Trade.FindItem: items = [(name, playable, quest, count)]. Papyrus == and StringUtil.Find ignore case."""
-    if not wanted:
-        return None
-    inside = holds = None
-    for name, playable, quest, count in items:
-        if name == 'Gold' or not name or not playable or count <= 0 or quest:
-            continue
-        if name.lower() == wanted.lower():
-            return name
-        if wanted.lower() in name.lower() and (inside is None or len(name) < len(inside)):
-            inside = name
-        elif name.lower() in wanted.lower() and (holds is None or len(name) > len(holds)):
-            holds = name
-    return inside or holds
+class Item:
+    def __init__(self, name, playable, quest, count): self.name, self.playable, self.quest, self.count = name, playable, quest, count
+    def GetName(self): return self.name
+    def IsPlayable(self): return self.playable
+
+
+class Bag:
+    """A container; counted holds the items whose count was asked for (the slow part of a search)."""
+
+    def __init__(self, items): self.items, self.counted = script_sim.Array(items), []
+    def GetContainerForms(self): return self.items
+
+    def GetItemCount(self, item):
+        self.counted.append(item.name)
+        return item.count
+
+
+def find_item(rows, wanted):
+    """(the name MLWW_Trade.FindItem finds, the names it counted): rows = [(name, playable, quest, count)], None an empty one."""
+    in_bag = Bag([row and Item(*row) for row in rows])
+    gold = next((item for item in in_bag.items if item and item.name == 'Gold'), None)
+    script = script_sim.functions(Path(ROOT, 'Source', 'Scripts', 'MLWW_Trade.psc'), ['Handable', 'FindItem'])
+    game = script_sim.start({'MLWW_Trade': script}, {}, Gold=lambda: gold, MAX_SCAN=150, PO3_SKSEFunctions=script_sim.papyrus_sim.Namespace(
+        GetQuestItems=lambda holder: script_sim.Array(item for item in holder.items if item and item.quest)))
+    found = game.MLWW_Trade.FindItem(in_bag, wanted)
+    return found and found.name, in_bag.counted
 
 
 def count(wanted, have):
@@ -446,10 +460,19 @@ bag = [('Gold', True, False, 300), ('Steel Sword', True, False, 1), ('Steel Swor
 for wanted, want in (('steel sword', 'Steel Sword'), ('sword', 'Steel Sword'), ('a fine steel sword', 'Steel Sword'), ('bread loaf', 'Bread'),
                      ('Amulet of Mara', None), ('gold', None), ('skin', None), ('Iron Dagger', None), ('', None), ('apple', None),
                      ('SWEETROLL', 'Sweetroll'), ('roll', 'Sweetroll')):
-    check(f'item {wanted!r} -> {want}', find_item(bag, wanted) == want, find_item(bag, wanted))
+    found = find_item(bag, wanted)[0]
+    check(f'item {wanted!r} -> {want}', found == want, found)
 check('count: at least 1, at most what is there', (count(0, 3), count(5, 3), count(2, 3)) == (1, 3, 2))
-check('FindItem in the script: exact first, then contained, then containing', re.search(r'If name == asName\s+Return f', block('Function', 'FindItem'))
-      and 'StringUtil.Find(name, asName) >= 0' in SRC and 'StringUtil.Find(asName, name) >= 0' in SRC)
+# An inventory of more than 150 kinds was searched only in part: the item past them was not found, or another one was taken.
+junk = [(f'Junk {number}', True, False, 1) for number in range(200)]
+big_bag = [('Steel Sword of Fire', True, False, 1), None, ('', True, False, 1), *junk, ('Steel Sword', True, False, 1), ('Sweetroll', True, False, 2)]
+for wanted, want in (('Steel Sword', 'Steel Sword'), ('sword', 'Steel Sword'), ('a warm sweetroll', 'Sweetroll'), ('apple', None)):
+    found = find_item(big_bag, wanted)[0]
+    check(f'item {wanted!r} past 200 others -> {want}', found == want, found)
+counted = find_item(big_bag, 'Sweetroll')[1]
+check('only an item whose name fits is counted', counted == ['Sweetroll'], len(counted))
+check('a quest item with the same name does not hide the one that can change hands',
+      find_item([('Steel Sword', True, True, 1), *junk, ('Steel Sword', True, False, 1)], 'steel sword')[0] == 'Steel Sword')
 # Prices: a Steel Sword (value 45) at Speech 15 -> menu 3.105x = 140
 check('price: none named -> the shop price', price_limits(45, 15, 0) == 140, price_limits(45, 15, 0))
 check('price: too low -> half the shop price', price_limits(45, 15, 10) == 70, price_limits(45, 15, 10))

@@ -2,6 +2,12 @@
 
 Every change to Mantella Living World - Survival. The Nexus page lists only the main changes for each version.
 
+## 1.1.1 (2026-12-04)
+
+### Fixed
+- A follower who stays in bed after you get up keeps the whole night: an hour later they said they had slept one hour.
+- Outdoors, the owner of your bed and those who sleep beside you are found across a cell border too.
+
 ## 1.1.0
 
 ### New

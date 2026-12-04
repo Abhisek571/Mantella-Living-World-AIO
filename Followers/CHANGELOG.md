@@ -2,6 +2,15 @@
 
 Every change to Mantella Living World - Followers. The Nexus page lists only the main changes for each version.
 
+## 1.3.1 (2026-12-04)
+
+### Fixed
+- Two followers from different mods whose ids end in the same digits no longer get each other's facts (orders, party, days together).
+- "Everyone, follow me" and gathering the party end a wait on that day. Before, the wait went on counting until the next talk.
+- A follower picked up through NFF's own menu says "for up to N days", as the real day is not known.
+- Telling a waiting follower to keep waiting no longer starts the count again.
+- Someone who is not in your party no longer keeps party facts and days together from another save or character.
+
 ## 1.3.0
 
 ### New

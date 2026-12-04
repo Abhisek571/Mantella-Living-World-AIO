@@ -6,6 +6,7 @@ Event OnPlayerLoadGame()
 	MLWW_Job job = GetOwningQuest() as MLWW_Job
 	If job
 		job.Register()
+		job.GameLoaded()
 	EndIf
 EndEvent
 

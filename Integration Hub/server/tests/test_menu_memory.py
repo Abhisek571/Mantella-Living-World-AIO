@@ -6,13 +6,13 @@ leaves them for the next talk; a restart never makes a second memory; a store ne
 background; World's plugin is told which lines are stored (menu_ack.json); OStim Expansion's earlier scenes become
 memories at once.
 Run with a Python 3.11: test_menu_memory.py <repo server dir>"""
-import json, sys, tempfile, time
+import json, os, sys, tempfile, time
 from pathlib import Path
 from types import SimpleNamespace
 
 SERVER = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(SERVER))
-from living_world import archive, bio_evolve, lw_state, memory, menu_dialogue as MD
+from living_world import archive, bio_evolve, lw_state, memory, menu_dialogue as MD, timeline
 from menu_talk import end_talk
 memory.SUMMARY_RETRY_SECONDS = 0
 
@@ -225,6 +225,52 @@ def part_delivered(tmp: Path):
     MD.talk_over()
 
 
+class Heard:
+    """One of Mantella's user messages with the game's events on it."""
+    is_system_generated_message = False
+
+    def __init__(self, events):
+        self._UserMessage__ingame_events = list(events)
+
+
+def part_kept_for_later(tmp: Path):
+    """The end-of-talk summary fails, the talk is kept and saved at the next launch (ctx failed): the menu lines spoken
+    during it wait for the next talk with the earlier ones, so the kept talk must not hold them too."""
+    channel(tmp)
+    (tmp / 'channel' / MD.FILE).write_text(json.dumps(WORLD), encoding='utf-8')
+    store = memory.MemoryStore(str(tmp / 'mem'), 'w')
+    before = json.loads(json.dumps(WORLD))
+    before['npcs']['01347C']['lines'] = before['npcs']['01347C']['lines'][:2]
+    spoken = "Player: I need help with my problem again.;\n Gerdur: Do I look like a brothel? Don't talk about it here!"
+    broken = Summaries()
+    broken.summarize_conversation = lambda text, prompt: ''
+
+    def failed_talk(**extra):
+        MD.talk_over()
+        MD.prepare(store, GERDUR, 'Player', data=before)
+        MD.mark_delivered([spoken], [GERDUR], store, 'Player', data=WORLD)
+        messages, failed = [Heard([spoken, 'Gerdur equipped Axe'])], []
+        end_talk(store, [GERDUR], broken, messages=messages, failed=failed, **extra)
+        return messages[0]._UserMessage__ingame_events, failed
+
+    events, failed = failed_talk()
+    check('a talk kept for later: the menu lines spoken during it are only a short note in it, other events stay',
+          failed == ['Gerdur'] and events[0].startswith(memory.COMPACTED) and 'brothel' not in events[0]
+          and events[1] == 'Gerdur equipped Axe', (failed, events))
+    MD.talk_over()
+    waiting = [l['line'] for l in (MD.prepare(store, GERDUR, 'Player', data=WORLD) or {}).get('lines') or []]
+    check('...and they wait for the next talk with the earlier ones, nothing lost', len(waiting) == 4 and 'Do I look like a brothel?' in waiting, waiting)
+    events, _ = failed_talk(is_reload=True)
+    check('a trim mid-talk leaves the running talk as it is', events[0] == spoken, events)
+    MD.talk_over()
+    MD.mark_delivered([spoken], [GERDUR], store, 'Player', data=WORLD)  # no lines from before: marked used when spoken
+    messages, failed = [Heard([spoken])], []
+    end_talk(store, [GERDUR], broken, messages=messages, failed=failed, talk=['Player: Hello.', 'Gerdur: Hm.'] * 4)
+    check('lines spoken in a talk that showed none from before are only in the kept talk: they stay there',
+          failed == ['Gerdur'] and messages[0]._UserMessage__ingame_events == [spoken], messages[0]._UserMessage__ingame_events)
+    MD.talk_over()
+
+
 def part_overflow(tmp: Path):
     data_dir = channel(tmp)
     (data_dir / 'npc' / '01347C.json').write_text(json.dumps({'string': {'name': 'Gerdur', 'ref_id': '0001347C'}}), encoding='utf-8')
@@ -315,7 +361,7 @@ old_dir = lw_state.DATA_DIR
 try:
     with tempfile.TemporaryDirectory() as tmp:
         for name, part in (('flow', part_flow), ('failed', part_failed), ('events', part_events), ('group', part_group),
-                           ('delivered', part_delivered), ('overflow', part_overflow), ('ack', part_ack)):
+                           ('delivered', part_delivered), ('kept for later', part_kept_for_later), ('overflow', part_overflow), ('ack', part_ack)):
             try:
                 sub = Path(tmp) / name
                 sub.mkdir()
@@ -365,6 +411,74 @@ with tempfile.TemporaryDirectory() as tmp:
     check('menu memory: the long earlier part was shortened by the model', ('compress', True) in seen
           and after['long_term']['earlier'] == 'Long ago Gerdur and the player knew each other a little.', (seen, after['long_term']['earlier'][:80]))
     check('menu memory: no model call ran with her memory lock held (B09)', seen and all(free for _, free in seen), seen)
+
+
+def game_talk(talk_id, parent, seq, days, is_open=1):
+    """The talk counter the game writes (MLW_Timeline.psc)."""
+    os.makedirs(lw_state.DATA_DIR, exist_ok=True)
+    Path(lw_state.DATA_DIR, 'conversation.json').write_text(json.dumps(
+        {'string': {'player': 'Dax', 'talk_id': talk_id if is_open else '', 'talk_parent': parent},
+         'int': {'day': int(days), 'talk_seq': seq, 'talk_open': is_open}, 'float': {'talk_time': days}}), encoding='utf-8')
+
+
+# an older save is loaded: what is saved at the talk's start never folds memories of the line it went back from
+def two_lines(folder, count=memory.MAX_RECENT):
+    """A store with one memory of T1 and count of T2, the running talk."""
+    lw_state.DATA_DIR = str(Path(folder) / 'data')
+    store = memory.MemoryStore(str(Path(folder) / 'conversations'), 'Dax')
+    game_talk('T1', '', 1, 10.0)
+    first = timeline.current(store).stamp()
+    game_talk('T2', 'T1', 2, 20.0)
+    later = timeline.current(store).stamp()
+    mem = memory.empty()
+    mem['recent'] = [{'day': 21, 'hour': 1, 'text': f'Later {i}.', **later} for i in range(count)]
+    mem['recent'].append({'day': 11, 'hour': 1, 'text': 'We met.', **first})
+    mem['facts'] = [{'kind': 'promise', 'text': 'Bring the later sword', 'by': 'Dax', 'day': 21, 'due_day': -1, 'status': 'open', 'source': 'ai', **later}]
+    store.save('Gerdur', GERDUR.ref_id, mem)
+    return store
+
+
+SCENE = ['(Earlier (about 2 hours ago), with no conversation going on: Gerdur and the player finished having sex. {t=10.9})']
+with tempfile.TemporaryDirectory() as tmp:
+    store = two_lines(tmp, memory.MAX_RECENT - 2)  # full with the scene below, nothing folds yet
+    MD.remember_scene_events(SCENE, [GERDUR], store, 20, None)  # the newer save remembers the scene first, in T2
+    game_talk('T2b', 'T1', 2, 11.0)
+    check('reload: a scene only the other line remembers is not stored yet', MD.stored_scene_indexes(SCENE, [GERDUR], store) == set())
+    check('reload: it is remembered again', MD.remember_scene_events(SCENE, [GERDUR], store, 11, None) == 1
+          and MD.remember_scene_events(SCENE, [GERDUR], store, 11, None) == 0)
+    mem = store.load('Gerdur', GERDUR.ref_id)
+    check('reload: the memories set aside are not folded', sum(e['text'].startswith('Later') for e in mem['recent']) == memory.MAX_RECENT - 2
+          and 'Later' not in mem['long_term'].get('earlier', ''), mem['long_term'])
+    check('reload: each scene memory carries its talk', [e.get('talk') for e in mem['recent'] if e.get('scene_times')] == ['T2', 'T2b'],
+          [e for e in mem['recent'] if e.get('scene_times')])
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = two_lines(tmp)
+    game_talk('T2b', 'T1', 2, 11.0)
+    MD.remember_scene_events(SCENE, [GERDUR], store, 11, None)
+    check('reload: a scene memory folds nothing that is set aside', 'Later' not in store.load('Gerdur', GERDUR.ref_id)['long_term'].get('earlier', ''))
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = two_lines(tmp)
+    game_talk('T2b', 'T1', 2, 11.0)
+    prompts = []
+    class Prompts(Summaries):
+        def summarize_conversation(self, text, prompt):
+            prompts.append(prompt)
+            return super().summarize_conversation(text, prompt)
+    MD._remember_day(store, GERDUR, 'Gerdur', 'Player', Prompts(), 'English', 1, WORLD['npcs']['01347C']['lines'][:2], lambda p: False)
+    mem = store.load('Gerdur', GERDUR.ref_id)
+    made = next(e for e in mem['recent'] if str(e.get('dialogue', '')).startswith('menu-'))
+    check('reload: a menu memory and its feeling carry the talk', made.get('talk') == 'T2b' and mem.get('feeling_talk') == 'T2b', (made, mem.get('feeling_talk')))
+    check('reload: it folds nothing that is set aside', 'Later' not in mem['long_term'].get('earlier', ''), mem['long_term'])
+    check('reload: its request does not name the promises set aside', prompts and 'later sword' not in prompts[0])
+
+with tempfile.TemporaryDirectory() as tmp:
+    store = two_lines(tmp)
+    game_talk('', 'T1', 2, 11.0, is_open=0)  # the first request: the game has not written this talk's id yet
+    MD.remember_scene_events(SCENE, [GERDUR], store, 11, None)
+    made = next(e for e in store.load('Gerdur', GERDUR.ref_id)['recent'] if e.get('scene_times'))
+    check('before the counter is written the scene is left for the stamp at the end of the talk', 'talk' not in made, made)
 
 print(f"\n{len(FAILS)} failure(s)" if FAILS else '\nall passed')
 sys.exit(1 if FAILS else 0)

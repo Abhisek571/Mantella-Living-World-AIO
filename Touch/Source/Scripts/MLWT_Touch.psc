@@ -174,13 +174,14 @@ Event OnAwwwEnded(string asEventName, string asSummary, float afNum, Form akSend
 	If !npc
 		Return
 	EndIf
+	string[] uncounted = Consent().UncountedTouches(npc)  ; before SceneOver clears them
 	string consentNote = Consent().SceneOver(npc, asSummary, MoodWeight(Field(asSummary, "mood")))
 	If IsMinor(npc)
 		Return
 	EndIf
 	int relation = RelationIndex(npc, Field(asSummary, "rel"))
 	bool sleptThrough = SleptThrough(npc, asSummary)
-	string line = AwwwLine(npc, asSummary, relation, sleptThrough)
+	string line = AwwwLine(npc, asSummary, relation, sleptThrough, uncounted)
 	If line == ""
 		Return  ; a session with no touch in it
 	EndIf
@@ -247,9 +248,9 @@ EndFunction
 
 ; "Hadvar stroked Lydia's head gently and booped her nose twice. Lydia was smiling and pulled away and ended it. She
 ; barely knows Hadvar." Empty when nothing was done. A sleeper who never woke gets no mood: "Lydia slept through it."
-string Function AwwwLine(Actor akNpc, string asSummary, int aiRelation, bool abSleptThrough)
+string Function AwwwLine(Actor akNpc, string asSummary, int aiRelation, bool abSleptThrough, string[] akUncounted)
 	string player = PlayerRef.GetDisplayName()
-	string actions = AwwwActions(asSummary, player)
+	string actions = AwwwActions(asSummary, player, akUncounted)
 	If actions == ""
 		Return ""
 	EndIf
@@ -264,9 +265,10 @@ string Function AwwwLine(Actor akNpc, string asSummary, int aiRelation, bool abS
 	Return line + RelationNote(akNpc, aiRelation, howTheyWere != "")
 EndFunction
 
-; What the player did, with "@" standing for the NPC: "stroked @'s head gently and booped @'s nose twice".
-string Function AwwwActions(string asSummary, string asPlayer)
-	string[] parts = new string[11]
+; What the player did, with "@" standing for the NPC: "stroked @'s head gently and booped @'s nose twice". akUncounted:
+; what Awwww's summary has no field for, like a hug (MLWT_Consent.UncountedTouches).
+string Function AwwwActions(string asSummary, string asPlayer, string[] akUncounted)
+	string[] parts = new string[17]  ; 11 counted by the summary, 6 that are not
 	int count = 0
 	int gentle = IntField(asSummary, "gentle")
 	If gentle > LONG_STROKES
@@ -290,6 +292,11 @@ string Function AwwwActions(string asSummary, string asPlayer)
 	If IntField(asSummary, "lap") > 0
 		count = AddPart(parts, count, "had @ lie with @'s head in " + asPlayer + "'s lap")
 	EndIf
+	int i = 0
+	While i < akUncounted.Length && akUncounted[i] != ""
+		count = AddPart(parts, count, akUncounted[i])
+		i += 1
+	EndWhile
 	If count == 0
 		Return ""
 	EndIf
@@ -491,6 +498,45 @@ EndFunction
 ; Partners who saw it
 ; ---------------------------------------------------------------------------
 
+; Everyone alive within afRadius of the player, animals and the player too. powerofthree's area search (when installed)
+; reaches over outdoor cell borders but misses a persistent NPC moved here by MoveTo; the cell's own list has those.
+; The cell functions go by the base form: 43, an NPC record. Not MiscUtil.ScanCellNPCs: it crashes Skyrim VR.
+Actor[] Function LivingAround(float afRadius)
+	ObjectReference[] inArea
+	int areaCount = 0
+	If SKSE.GetPluginVersion("powerofthree's Papyrus Extender") >= 0
+		inArea = PO3_SKSEFunctions.FindAllReferencesOfFormType(PlayerRef, 62, afRadius)
+		If inArea
+			areaCount = inArea.Length
+		EndIf
+	EndIf
+	Cell here = PlayerRef.GetParentCell()
+	int cellCount = 0
+	If here
+		cellCount = here.GetNumRefs(43)
+	EndIf
+	Actor[] found = PapyrusUtil.ActorArray(areaCount + cellCount)
+	int n = 0
+	int i = 0
+	While i < areaCount + cellCount
+		Actor who = None
+		If i < areaCount
+			who = inArea[i] as Actor
+		Else
+			who = here.GetNthRef(i - areaCount, 43) as Actor
+			If who && who.GetDistance(PlayerRef) > afRadius
+				who = None
+			EndIf
+		EndIf
+		If who && !who.IsDead() && !who.IsDisabled() && found.Find(who) < 0
+			found[n] = who
+			n += 1
+		EndIf
+		i += 1
+	EndWhile
+	Return PapyrusUtil.ResizeActorArray(found, n)
+EndFunction
+
 ; A kiss (or the lap) with someone who is not the player's spouse or lover: the player's spouse or lover who saw it
 ; keeps it for their next talk with the player, at most once a game day per partner (MLWT_PartnerSees 0 turns this off).
 Function TellPartnersWhoSaw(Actor akNpc, string asLine)
@@ -498,7 +544,7 @@ Function TellPartnersWhoSaw(Actor akNpc, string asLine)
 		Return
 	EndIf
 	MantellaConversation talk = PlayerTalk()
-	Actor[] nearby = MiscUtil.ScanCellNPCs(PlayerRef, PARTNER_SIGHT, None, true)
+	Actor[] nearby = LivingAround(PARTNER_SIGHT)
 	int i = nearby.Length
 	While i > 0
 		i -= 1

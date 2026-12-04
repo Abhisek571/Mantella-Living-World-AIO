@@ -482,6 +482,30 @@ Function PartyOrder(bool abWait)
 	Else
 		Tell("The followers near you follow you.", "The followers near the player follow them.")
 	EndIf
+	AfterPartyOrder(nff, abWait)
+EndFunction
+
+; After a party-wide wait or follow: NFF has set every member it reached by now (DoTaskAll does not wait for its update),
+; so the members who wait, or follow again, get today as the day. Who is in this talk also gets their facts and note now.
+Function AfterPartyOrder(nwsFollowerControllerScript akNff, bool abWait)
+	Actor[] members = PartyMembers(akNff)
+	MantellaConversation talk = Talk()
+	int i = 0
+	While i < members.Length && members[i]
+		Actor member = members[i]
+		If !member.IsDead()
+			bool waiting = member.GetActorValue("WaitingForPlayer") > 0
+			If abWait && waiting
+				MLWF_Facts.Waits(member, true)
+			ElseIf !abWait && !waiting
+				MLWF_Facts.PickedUp(member)
+			EndIf
+			If InTalk(talk, member)
+				FactsFor(akNff, member)
+			EndIf
+		EndIf
+		i += 1
+	EndWhile
 EndFunction
 
 ; Turns the "source" names into actors. Falls back to the speaker only when no name was given (the same fallback
@@ -709,15 +733,7 @@ EndFunction
 
 ; The base record's FormID as its last 6 hex digits, the Integration Hub's npc file name.
 string Function BaseId(Actor akActor)
-	string digits = "0123456789ABCDEF"
-	int value = akActor.GetActorBase().GetFormID()
-	string out = ""
-	int i = 2
-	While i < 8
-		out += StringUtil.GetNthChar(digits, Math.LogicalAnd(Math.RightShift(value, 28 - i * 4), 15))
-		i += 1
-	EndWhile
-	Return out
+	Return StringUtil.Substring(MLWF_Facts.FullBaseId(akActor), 2)
 EndFunction
 
 ; After a join or leave mid-talk: the Integration Hub rewrites this NPC's file, so follower actions appear or go.
@@ -1134,6 +1150,7 @@ Function Gather()
 	Else
 		Tell("The followers near you gather around you.", "The followers near the player gather around them.")
 	EndIf
+	AfterPartyOrder(nff, false)
 EndFunction
 
 ; Every NFF party member (NFF keeps them in the vanilla follower quest's aliases). Reads the same aliases NFF's own
@@ -1177,6 +1194,9 @@ Event OnNpcAdded(Form akActor)
 		If nff && !npc.IsDead() && InParty(nff, npc)
 			MLWF_Facts.Track(npc)
 			FactsFor(nff, npc)
+		Else
+			; The file is shared by every save: someone not in this party keeps only what this save knows of them.
+			MLWF_Facts.Write(nff, npc, NpcPath(npc), None, false, "")
 		EndIf
 	EndIf
 	CheckClothes(npc)

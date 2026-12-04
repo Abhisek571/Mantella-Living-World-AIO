@@ -399,7 +399,72 @@ items = run(client(), [{'type': 'function', 'function': {'name': 'Wave'}}])
 check('an action alone is a reply', len(SCRIPT.calls) == 1 and items[0][0] == 'tool_calls', items)
 SCRIPT.plan('main/model', [chunk(tool=tool_part('Hidden')), chunk(finish='tool_calls')])
 items = run(client(), [{'type': 'function', 'function': {'name': 'Wave'}}])
-check('an action that was not offered is still dropped', items == [] and len(SCRIPT.calls) == 1 and logged('not offered'), items)
+check('an action that was not offered is still dropped', items == [] and logged('not offered'), items)
+# a reply of only actions that were not offered is an empty one: asked again, so the NPC is not left silent
+WAVE_ONLY = [{'type': 'function', 'function': {'name': 'Wave'}}]
+hidden_call = [chunk(tool=tool_part('Hidden')), chunk(finish='tool_calls')]
+for label, offered in (('actions offered', WAVE_ONLY), ('no actions on this reply', None)):
+    SCRIPT.plan('main/model', hidden_call, text_reply('Hello there.'))
+    items = run(client(), offered)
+    check(f'only an action that was not offered ({label}): asked again', said(items) == 'Hello there.' and len(SCRIPT.calls) == 2, (items, records))
+def native_call(name):
+    return [{'type': 'message_start', 'message': {'usage': {'input_tokens': 1}}},
+            {'type': 'content_block_start', 'index': 0, 'content_block': {'type': 'tool_use', 'id': 'toolu_1', 'name': name, 'input': {}}},
+            {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'input_json_delta', 'partial_json': '{}'}},
+            {'type': 'content_block_stop', 'index': 0},
+            {'type': 'message_delta', 'delta': {'stop_reason': 'tool_use', 'stop_sequence': None}, 'usage': {'output_tokens': 7}}]
+SCRIPT.plan('claude-sonnet-5-5', native_call('Hidden'), native_events('Hello there.'))
+items = run(client('Anthropic (Native, cached)', 'claude-sonnet-5-5'), WAVE_ONLY)
+check('native: only an action that was not offered: asked again', said(items) == 'Hello there.' and len(SCRIPT.calls) == 2, (items, records))
+SCRIPT.plan('claude-sonnet-5-5', native_call('Wave'), native_events('Never.'))
+items = run(client('Anthropic (Native, cached)', 'claude-sonnet-5-5'), WAVE_ONLY)
+check('native: an offered action alone is a reply', len(SCRIPT.calls) == 1 and items and items[0][0] == 'tool_calls', items)
+
+# the planning filter never silences a whole reply that came without an action call
+ext._registry.speaking = 'Haelga'
+PLAN = 'Haelga is giddy and fond of him. She wants to go on. '
+SCRIPT.plan('main/model', [chunk(PLAN), chunk(finish='stop')], text_reply('Never.'))
+items = run(client(), WAVE_ONLY)
+check('a whole reply left out, no action: spoken as it came', said(items) == PLAN and len(SCRIPT.calls) == 1 and logged('spoken after all'), items)
+SCRIPT.plan('main/model', [chunk(PLAN), chunk(tool=tool_part()), chunk(finish='tool_calls')], text_reply('Never.'))
+items = run(client(), WAVE_ONLY)
+check('planning before an action: still left out, the action runs', said(items) == '' and len(SCRIPT.calls) == 1 and items[0][0] == 'tool_calls', items)
+SCRIPT.plan('main/model', [chunk(PLAN), chunk(tool=tool_part('Hidden')), chunk(finish='tool_calls')], text_reply('Hello there.'))
+items = run(client(), WAVE_ONLY)
+check('planning before an action that was not offered: asked again', said(items) == 'Hello there.' and len(SCRIPT.calls) == 2, items)
+SCRIPT.plan('main/model', [chunk(PLAN + 'Come closer, you.'), chunk(finish='stop')], text_reply('Never.'))
+items = run(client(), WAVE_ONLY)
+check('part of a reply left out: the rest is spoken, nothing twice', said(items) == 'Come closer, you.' and len(SCRIPT.calls) == 1, items)
+ext._registry.speaking, ext._registry.speaking_self_named = "J'zargo", ["J'zargo"]
+SCRIPT.plan('main/model', [chunk("J'zargo has many wares. Look at these."), chunk(finish='stop')])
+items = run(client(), WAVE_ONLY)
+check('an NPC who speaks of himself by name keeps every sentence', said(items) == "J'zargo has many wares. Look at these.", items)
+ext._registry.speaking, ext._registry.speaking_self_named = '', []
+
+# trimming a long talk can leave an action's result without its call: it never reaches a service
+def called(call_id): return {'role': 'assistant', 'content': None, 'tool_calls': [{'id': call_id, 'type': 'function', 'function': {'name': 'Wave', 'arguments': '{}'}}]}
+def result(call_id): return {'role': 'tool', 'tool_call_id': call_id, 'content': 'done'}
+SYSTEM, HELLO = {'role': 'system', 'content': 'You are Lydia.'}, {'role': 'user', 'content': 'Hello'}
+PAIR = [HELLO, called('call_2'), result('call_2')]
+class Trimmed(Thread):
+    def get_openai_messages(self): return [SYSTEM, result('call_0'), result('call_1'), {'role': 'assistant', 'content': 'There.'}] + PAIR
+def run_thread(the_client, thread):
+    async def collect():
+        return [item async for item in the_client.streaming_call(thread, False, WAVE_ONLY)]
+    SCRIPT.calls.clear(); records.clear()
+    return asyncio.run(collect())
+SCRIPT.plan('main/model', text_reply('Yes?'))
+run_thread(client(), Trimmed())
+check('a result without its call is left out, a call with its result stays',
+      SCRIPT.calls[0].messages == [SYSTEM, {'role': 'assistant', 'content': 'There.'}] + PAIR, SCRIPT.calls[0].messages)
+SCRIPT.plan('claude-sonnet-5-5', native_events('Yes?'))
+run_thread(client('Anthropic (Native, cached)', 'claude-sonnet-5-5'), Trimmed())
+blocks = [(b['type'], b.get('id') or b.get('tool_use_id')) for m in SCRIPT.calls[0].request['messages'] for b in m['content'] if b['type'].startswith('tool_')]
+check('native: every tool_result has its tool_use', blocks == [('tool_use', 'call_2'), ('tool_result', 'call_2')], blocks)
+one_shot = []
+ClientBase.generate_sync_client = lambda self: NS(close=lambda: None, chat=NS(completions=NS(create=lambda **kw: one_shot.append(kw['messages']))))
+client()._request_call_full(Trimmed())  # what a separate function LLM uses
+check('a one-shot request leaves it out too', one_shot == [[SYSTEM, {'role': 'assistant', 'content': 'There.'}] + PAIR], one_shot)
 # T-10: a reply cut off by the token limit keeps its text but drops its action calls (their arguments may be incomplete)
 for reason in ('length', 'max_tokens'):
     records.clear()

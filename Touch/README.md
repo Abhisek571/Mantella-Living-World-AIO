@@ -15,7 +15,7 @@ Mantella NPCs know when you touch them. A module of [Mantella Living World - Int
 | Affection | With the Relationships module and M.A.R.A.S, warm reactions add affection and angry ones take it away (at most once per game hour) |
 | Saying no | With Awwww 2.2.1 or later, NPCs refuse before you try, by who they are to you: strangers allow head pats, pokes, boops and ear scratches, friends also caresses, pinches, flicks and hugs, kisses and the lap are for a spouse or lover. Awwww shows the reason |
 | Children | Only head pats, hugs and boops, always |
-| Busy | Fighting, bleeding out, in a scene, working at a forge or tanning rack, eating, or a guard on duty: no touches |
+| Busy | Fighting, bleeding out, in a scene, working at a forge or tanning rack, or a guard on duty: no touches |
 | Privacy | Kisses, the lap, the thigh and feet up need nobody watching unless you are their spouse or lover; shy NPCs always want privacy, bold ones never |
 | Too much | The same touch again and again annoys (said at once in your conversation) and then ends the touch, with two minutes of no touches |
 | Stop | An NPC in your conversation can tell you to stop (the StopTouch action), and the touch ends |

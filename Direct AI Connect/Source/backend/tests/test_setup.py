@@ -1,6 +1,6 @@
 """Offline tests for setup_backend.py and the bundled Dual Input modules.
 Run with a Python 3.11: test_setup.py <repo Source/backend dir>"""
-import ast, json, sys, tempfile
+import ast, hashlib, json, sys, tempfile
 from pathlib import Path
 
 BACKEND = Path(sys.argv[1])
@@ -19,6 +19,15 @@ def check(name, cond, detail=''):
 for name in ('src.conversation.conversation', 'src.game_manager', 'src.http.communication_constants'):
     check(f'{name} replaced', name in S.MODULES and (BACKEND / S.MODULES[name]).is_file() and (ROOT / 'Source/upstream' / S.MODULES[name]).is_file())
 check('dual_input module added', 'src.dual_input' in S.NEW_MODULES and (BACKEND / S.NEW_MODULES['src.dual_input']).is_file())
+
+# test_contract_is_current: a source edited after the contract was written would stop every player's setup
+contract_modules = json.loads((BACKEND / 'build-contract.json').read_text(encoding='utf-8'))['modules']
+stale = []
+for name, rel in {**S.MODULES, **S.NEW_MODULES}.items():
+    raw = (BACKEND / rel).read_bytes()  # a checkout may have turned the line endings into Windows ones
+    if contract_modules.get(name) not in {hashlib.sha256(data).hexdigest() for data in (raw, raw.replace(b'\r\n', b'\n'))}:
+        stale.append(rel)
+check('build-contract.json fits every source file (run setup_backend.py --write-contract after an edit)', not stale, stale)
 
 # test_long_cache_setting: "Anthropic: 1-Hour Cache" is a real setting in the LLM tab, off by default, read by the route
 defs = 'src.config.mantella_config_value_definitions_new'

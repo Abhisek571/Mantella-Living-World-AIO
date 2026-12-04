@@ -2,7 +2,7 @@
 check without a second call, one retry then the original, never longer, short bios untouched, the cache keyed by text
 and format, the per-NPC opt-out, the setting, overrides as sources, the explicit write with its backup, the talk freeze
 and the size report. Run with a Python 3.11: test_bio_optimise.py <repo server dir>"""
-import json, os, sys, tempfile
+import builtins, json, os, sys, tempfile
 from pathlib import Path
 
 SERVER = Path(sys.argv[1])
@@ -720,6 +720,47 @@ with tempfile.TemporaryDirectory() as tmp:
     O.set_manual('Hod', hod, HAND.replace('Alvor', 'Hod'), path)
     check('hand entry: a second hand decision replaces the first', O.used_bio('Hod', hod, on, path) == HAND.replace('Alvor', 'Hod'))
     check('hand entry: an empty original is refused', O.set_manual('Nobody', '  ', 'x', path) is None)
+
+# a file that cannot be used is never silently replaced
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, 'bios.json')
+    broken = '{"version": 1, "bios": {}, "use_original": ["hod",],}'
+    Path(path).write_text(broken, encoding='utf-8')
+    O.set_use_original('Lydia', True, path)
+    copies = [p for p in Path(tmp).iterdir() if 'unreadable' in p.name]
+    check('a file with a typo is copied aside before it is replaced', O.uses_original('Lydia', path) and len(copies) == 1
+          and copies[0].read_text(encoding='utf-8') == broken, list(Path(tmp).iterdir()))
+
+    O.set_manual('Alvor', ORIGINAL, GOOD, path)
+    kept = Path(path).read_bytes()
+    O._cache.update(path=None, stamp=None, data=None)
+    real_open = open
+    def locked_open(file, *args, **kwargs):
+        if str(file) == path:
+            raise PermissionError('locked')
+        return real_open(file, *args, **kwargs)
+    builtins.open = locked_open
+    try:
+        asked = Ask(GOOD)
+        check('a locked file: no request for a short bio that could not be saved', not O.due('Alvor', ORIGINAL, {'bio_optimise': True}, path))
+        detail = O.run_one('Alvor', ORIGINAL, BACKGROUND, asked, path)
+        check('a locked file: the talk goes on', detail['status'] == 'done', detail)
+        try:
+            O.set_use_original('Hod', True, path)
+            check('a locked file: the choice is refused', False)
+        except OSError:
+            check('a locked file: the choice is refused', True)
+        overrides = Path(tmp) / 'overrides'
+        overrides.mkdir()
+        (overrides / 'a.json').write_text(json.dumps({'name': 'Alvor', 'race': 'Nord', 'bio': ORIGINAL}), encoding='utf-8')
+        result = O.optimise_overrides(str(overrides), lambda bio, name: Ask(GOOD), path=path)
+        check('a locked file: the button says what was not done', [n for n, _ in result['failed']] == ['Alvor'], result)
+    finally:
+        builtins.open = real_open
+    check('a locked file is left as it is', Path(path).read_bytes() == kept)
+    check('...and used and saved again once it opens', O.used_bio('Alvor', ORIGINAL, {'bio_optimise': True}, path) == GOOD)
+    O.set_use_original('Hod', True, path)
+    check('...with the new choice beside the old one', O.uses_original('Hod', path) and O.uses_original('Lydia', path))
 
 for word in ('claude', 'anthropic', 'openai', 'chatgpt'):
     check(f'no {word} in the shipped module', word not in (SERVER / 'living_world' / 'bio_optimise.py').read_text(encoding='utf-8').lower())

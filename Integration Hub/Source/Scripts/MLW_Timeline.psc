@@ -8,7 +8,7 @@ of the running talk ("" between talks). talk_parent: the id of the last talk tha
 talk_open: 1 while a talk runs. talk_time: the game time the running talk started.
 
 Call TalkStarted once per Mantella talk (MantellaConversation_Started), TalkEnded when it ends
-(MantellaConversation_Ended), and Write whenever conversation.json is written, before JsonUtil.Save. The Ended event
+(MantellaConversation_Ended), Loaded after every loading screen, and Write whenever conversation.json is written, before JsonUtil.Save. The Ended event
 does not always arrive: the next TalkStarted first closes a talk that is still open.}
 
 ; Opens a new talk (closing one left open) and writes the counter into asFile.
@@ -34,6 +34,25 @@ Function TalkEnded(string asFile) global
 	If StorageUtil.GetIntValue(None, "MLW_TalkOpen", 0) == 1 && !newTalk
 		Close()
 	EndIf
+	Write(asFile)
+	JsonUtil.Save(asFile)
+EndFunction
+
+; After a loading screen. asFile is shared by all saves: until the next talk wrote it, it held the line of the save played
+; before, and the first prompt of that talk left out memories of this save. Written only when it does not fit this save.
+Function Loaded(string asFile) global
+	MantellaConversation talk = Game.GetFormFromFile(0x03D41A, "Mantella.esp") as MantellaConversation
+	bool talking = talk && talk.IsRunning()
+	If StorageUtil.GetIntValue(None, "MLW_TalkOpen", 0) == 1 && !talking
+		Close()  ; saved in the middle of a talk
+	EndIf
+	bool sameLine = JsonUtil.GetStringValue(asFile, "talk_parent") == StorageUtil.GetStringValue(None, "MLW_TalkLast", "")
+	bool sameTalk = JsonUtil.GetStringValue(asFile, "talk_id") == StorageUtil.GetStringValue(None, "MLW_TalkId", "")
+	If sameLine && sameTalk && JsonUtil.GetIntValue(asFile, "talk_seq", -1) == StorageUtil.GetIntValue(None, "MLW_TalkSeq", 1)
+		Return
+	EndIf
+	JsonUtil.SetStringValue(asFile, "player", Game.GetPlayer().GetDisplayName())
+	JsonUtil.SetIntValue(asFile, "day", Utility.GetCurrentGameTime() as int)
 	Write(asFile)
 	JsonUtil.Save(asFile)
 EndFunction

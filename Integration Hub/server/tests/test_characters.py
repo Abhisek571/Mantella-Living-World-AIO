@@ -264,6 +264,8 @@ class Comp:
         return self
     def change(self, *a, **k):
         return self
+    def input(self, *a, **k):
+        return self
     def then(self, *a, **k):
         return self
     def submit(self, *a, **k):

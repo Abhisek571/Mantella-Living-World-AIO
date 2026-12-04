@@ -2,6 +2,17 @@
 
 Every change to Mantella Living World - OStim Expansion. The Nexus page lists only the main changes for each version.
 
+## 1.3.1 (2026-12-04)
+
+### Fixed
+- A child coming near now ends your scene also with "Live scene lines" off in the MCM. Before, turning the lines off turned this check off too. The switch only silences the lines: the scene still counts as a time together and the minutes of aftercare still open.
+- Outdoors, a child just across a cell border is seen too. A child added to a running scene ends it.
+- After a child ended a scene, nothing more is told about it while the stop waits out a climax, and it no longer counts as a scene together.
+- Partner sets the pace works on saves from before 1.3.0 also without built flows.
+- Undressing a second time takes off what the game had put back on in between.
+- Favourite positions noted in a later save no longer stay after you load an older one.
+- Two NPCs from different mods whose ids end in the same digits no longer get each other's affection facts and scene mark.
+
 ## 1.3.0
 
 ### New

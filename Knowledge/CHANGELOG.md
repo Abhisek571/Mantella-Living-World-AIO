@@ -2,6 +2,17 @@
 
 Every change to Mantella Living World - Knowledge. The Nexus page lists only the main changes for each version.
 
+## 1.2.2 (2026-12-04)
+
+### Fixed
+- Followers remember the places they have been with you. The list was never filled, so they could say they had never been inside a place you explored together.
+- A world knowledge fact whose conditions have a typo no longer becomes known to everyone when you save something else in its pack. The conditions stay as they were written until you fix them.
+- World knowledge packs written with JSON conditions keep their meaning when saved from the page: "not" with a range of quest stages, and a quest stage together with done or not done.
+- Which packs and facts are on, and the budget: a damaged choices file is copied aside before a change is saved, and one in use by another program is left alone and the page says so. Before, one click could lose all your choices.
+- The On tick with Save fact counts again for a fact you had switched with Turn fact on/off.
+- Names heard right are no longer corrected when they are the plural or singular of a known name (Argonians, Greybeard), the word Mortal, or an NPC the lore database does not list (Elsif, Rongeir, Fringar).
+- An NPC in a talk longer than five minutes keeps what they know through their factions, travels, skills and spells when someone else joins.
+
 ## 1.2.1 (2026-12-04)
 
 ### Fixed

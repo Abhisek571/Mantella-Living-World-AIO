@@ -4,7 +4,8 @@ StorageUtil on None: MLWW_DebtRows lists the row numbers, oldest first, and each
 
 Values of a row. who: the one who owes or works; whom: the one who is owed or pays (whom_name alone for somebody the game does
 not know). kind: owe, follow, task, or loan (a typed debt between the player and an NPC: MLWW_Loans keeps the gold, the row only
-says which request made it). amount, paid, days, first (1: paid in advance), visits, letter, why, source (the request id), state
+says which request made it; its values for taking it back are explained at MLWW_Loans.LendTyped).
+amount, paid, days, first (1: paid in advance), visits, letter, why, source (the request id), state
 ("" while open, else how it ended). Game days: made, due, next (the collectors' next visit), paid_at, ended, seen (when they last
 followed the player), ask (no question before it), lost (since when somebody
 cannot be found), crew (when collectors were sent to the player about it).}

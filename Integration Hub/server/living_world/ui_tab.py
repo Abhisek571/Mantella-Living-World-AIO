@@ -42,11 +42,13 @@ MODULES = [
      'Survival Mode for hunger, Survival Mode Improved for cold and tiredness. Settings file survival_settings.json.'),
     ('Touch', '50_touch.txt', "Head pats, pokes, kisses and hugs (Awwww - Interactive Touch, I'm Glad You're Here) told to the NPC, who answers them.",
      'Nothing to set.'),
+    ('Quests', r'mantella_mlwq_', "The game's own quest lines, used by the NPC in a talk when you agree, and what your journal and past quests mean to them.",
+     'Quests page in the MCM; a quest line asks you Yes or No first.'),
 ]
 # Modules found by the prompt rule they ship (no action file).
 PROMPT_RULE_MODULES = {'Missives', 'Touch'}
 # the module row of the map on the Status page
-MAP_ROW = ['Followers', 'World', 'Knowledge', 'Missives', 'Touch', 'Survival', 'Relationships', 'Arousal', 'OStim Expansion']
+MAP_ROW = ['Followers', 'World', 'Knowledge', 'Missives', 'Quests', 'Touch', 'Survival', 'Relationships', 'Arousal', 'OStim Expansion']
 
 TABLE_HEADERS = ['Time', 'Model', 'Cached', 'Cache write', 'New', 'Output', 'Cost $']
 
@@ -195,6 +197,7 @@ REQUIRED = {
     'Missives': [('Missives', ('../../Missives.esp',))],
     'Touch': [("Awwww - Interactive Touch or I'm Glad You're Here", ('Awww.dll', '../../ImGladYoureHere.esp'))],
     'Survival': [('Address Library for SKSE Plugins', ('version*-1-*',))],
+    'Quests': [('Address Library for SKSE Plugins', ('version*-1-*',))],
     'Arousal': [OSL_AROUSED],
     'OStim Expansion': [('OStim Standalone', ('OStim.dll',)), OSL_AROUSED],
 }
@@ -212,7 +215,7 @@ def missing_requirements(name: str, plugins_dir: str | None = None) -> list[str]
 
 
 # Modules whose required mod only makes sense with the module: that mod installed without the module is a missing
-# piece worth flagging, not a choice (World and Survival only need the Address Library, which everyone has).
+# piece worth flagging, not a choice (World, Survival and Quests only need the Address Library, which everyone has).
 PARTNER_MODULES = ('Touch', 'Missives', 'Followers', 'Arousal', 'OStim Expansion')
 
 
@@ -615,6 +618,7 @@ SETTINGS_BUTTON_TIPS = {
     'lw-b-save-strangers': "Saves only the two Strangers and claims switches. Used from the next talk.",
 }
 TRANSFER_BUTTON_TIPS = {
+    'lw-b-export-refresh': "Reads the list of saves again, so a new character's save shows up. Changes nothing.",
     'lw-b-export': "Packs the ticked parts into one zip in living_world_exports, ready to download. Changes nothing "
                    "else; API keys are never included.",
     'lw-b-import': "Asks first, then copies the ticked parts of the zip over your files, also newer ones. Every "
@@ -805,21 +809,37 @@ def build_transfer(gr, config=None, settings_path: str = settings.PATH) -> None:
     with gr.Accordion('Export', open=False):
         worlds = memory_ui.saves(paths.conversations)
         out_parts = gr.CheckboxGroup(choices=[names[p] for p in data_io.PARTS], value=[names[p] for p in data_io.PARTS[:4]], label='Include')
-        out_saves = gr.CheckboxGroup(choices=worlds, value=worlds, label='Saves (for memory)')
+        with gr.Row():
+            out_saves = gr.CheckboxGroup(choices=worlds, value=worlds, label='Saves (for memory)', scale=3)
+            out_refresh = gr.Button('Refresh', size='sm', scale=0, min_width=120, elem_id='lw-b-export-refresh')
+        listed = gr.State(worlds)  # the saves the ticks above show
         out_file = gr.File(label='Your export', interactive=False)
         out_said = gr.Markdown('')
 
-        def export(parts, saves):
+        def saves_now(ticked, shown):
+            """(saves there are now, the ones to tick): a save made since the list was drawn is ticked when every save was."""
+            now, ticked, shown = memory_ui.saves(paths.conversations), ticked or [], shown or []
+            everything = set(shown) <= set(ticked)
+            return now, [w for w in now if w in ticked or (everything and w not in shown)]
+
+        def reread(ticked, shown):
+            now, picked = saves_now(ticked, shown)
+            return gr.update(choices=now, value=picked), now
+
+        def export(parts, saves, shown):
             chosen = {pick_label[p] for p in parts or []}
             if not chosen:
                 return None, 'Tick at least one part.'
+            _, saves = saves_now(saves, shown)  # "every save" also means one whose first talk was after this page opened
             folder = os.path.join(paths.user, 'living_world_exports')
             os.makedirs(folder, exist_ok=True)
-            path = data_io.export_zip(os.path.join(folder, time.strftime('LivingWorld-export-%Y%m%d-%H%M%S.zip')), paths, chosen, saves or [],
+            path = data_io.export_zip(os.path.join(folder, time.strftime('LivingWorld-export-%Y%m%d-%H%M%S.zip')), paths, chosen, saves,
                                       player_description=ui_overrides.player_description(config) if 'player' in chosen else None)
             return path, ui_overrides._notify(gr, f"Exported to {path}. Download it below, or find it there.")
         with gr.Row():
-            gr.Button('Export', scale=0, min_width=160, elem_id='lw-b-export').click(export, inputs=[out_parts, out_saves], outputs=[out_file, out_said], show_api=False)
+            gr.Button('Export', scale=0, min_width=160, elem_id='lw-b-export').click(
+                export, inputs=[out_parts, out_saves, listed], outputs=[out_file, out_said], show_api=False)
+        out_refresh.click(reread, inputs=[out_saves, listed], outputs=[out_saves, listed], show_api=False)
 
     with gr.Accordion('Import', open=False):
         in_file = gr.File(label='Living World export (.zip)', file_types=['.zip'], type='filepath')

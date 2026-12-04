@@ -35,7 +35,9 @@ GREETING_TEXT = ("At this point in {quest} the game has {name} greet the player 
 ROLES_FILE = 'quest_roles.json'  # written by the plugin when a story quest is completed
 MAX_ROLE_DAYS = 30
 ROLE_TEXT = "{name} was part of {quest}{role}, which the player completed {when}."
-GREETINGS_FILE = 'quest_greetings_told.json'  # {base id: greeting info id} already put into a talk, kept across talks
+# greetings already put into a talk, kept across talks: {"players": {player's name: {base id: {"id": greeting info id,
+# "day": game day, -1 unknown}}}}; version 1.0 kept {base id: greeting info id} for everyone together
+GREETINGS_FILE = 'quest_greetings_told.json'
 DECLINED_NOTE = 'the player said no to this less than a day ago: do not offer it again unless the player brings it up'
 MAX_FACTS = 3          # journal facts per NPC
 MAX_OBJECTIVE = 160    # characters of a journal objective
@@ -94,7 +96,8 @@ def _id_set(value) -> frozenset:
 
 
 def speakers(channel_dir: str = CHANNEL_DIR) -> list[dict]:
-    """The NPCs the game says are in the talk: base_id, name, minor, mlwq_lines, declined (line ids)."""
+    """The NPCs the game says are in the talk: base_id, name, minor, mlwq_lines, mlwq_off (the module was off when
+    their lines were last looked at), declined (line ids)."""
     ids = (_read(os.path.join(channel_dir, 'conversation.json')).get('stringList') or {}).get('speakers')
     if not isinstance(ids, list):
         return []
@@ -106,6 +109,7 @@ def speakers(channel_dir: str = CHANNEL_DIR) -> list[dict]:
         npc = _flatten(_read(os.path.join(channel_dir, 'npc', base.upper() + '.json')))
         out.append({'base_id': base.upper().rjust(6, '0')[-6:], 'name': npc.get('name') if isinstance(npc.get('name'), str) else '',
                     'minor': _int(npc.get('minor')), 'mlwq_lines': _int(npc.get('mlwq_lines')),
+                    'mlwq_off': _int(npc.get('mlwq_off')),
                     'declined': _id_set(npc.get('mlwq_declined'))})
     return out
 
@@ -203,9 +207,22 @@ def greeting_for(entry: dict, now: float) -> dict:
     return greeting if all(greeting.values()) else {}
 
 
+def _number(value, default=-1):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value else default
+
+
 def load_told(channel_dir: str = CHANNEL_DIR) -> dict:
-    told = _read(os.path.join(channel_dir, GREETINGS_FILE))
-    return {str(k).upper(): str(v).upper() for k, v in told.items() if isinstance(v, str)}
+    """{player's name in lower case: {base id: {id, day}}}; the rows of version 1.0 are under '' (adopt_old_rows)."""
+    data = _read(os.path.join(channel_dir, GREETINGS_FILE))
+    old_rows = {str(k).upper(): {'id': v.upper(), 'day': -1} for k, v in data.items() if isinstance(v, str)}
+    told = {'': old_rows} if old_rows else {}
+    players = data.get('players')
+    for player, rows in (players.items() if isinstance(players, dict) else ()):
+        kept = {str(base).upper(): {'id': row['id'].upper(), 'day': _number(row.get('day'))}
+                for base, row in (rows.items() if isinstance(rows, dict) else ())
+                if isinstance(row, dict) and isinstance(row.get('id'), str)}
+        told.setdefault(_player_key(player), {}).update(kept)
+    return told
 
 
 def save_told(told: dict, channel_dir: str = CHANNEL_DIR) -> None:
@@ -213,15 +230,50 @@ def save_told(told: dict, channel_dir: str = CHANNEL_DIR) -> None:
     path = os.path.join(channel_dir, GREETINGS_FILE)
     try:
         with open(path + '.tmp', 'w', encoding='utf-8') as f:
-            json.dump(told, f)
+            json.dump({'players': told}, f)
         os.replace(path + '.tmp', path)
     except OSError:
         pass
 
 
+def _player_key(player) -> str:
+    return player.strip().lower() if isinstance(player, str) else ''
+
+
+def load_today(channel_dir: str = CHANNEL_DIR) -> int:
+    """The game day the talk started (whole days), -1 when not known."""
+    day = {k.lower(): v for k, v in _flatten(_read(os.path.join(channel_dir, 'conversation.json'))).items()}.get('day')
+    return int(_number(day))
+
+
+def _told_in_this_save(row: dict, entry: dict, today: int) -> bool:
+    """False for a greeting told at a later time than it is now: an earlier save was loaded, it was never told there. The
+    plugin writes no game day with the journal facts off; then the talk's whole day decides."""
+    now = _number(entry.get('game_day'))
+    if now >= 0:
+        return row['day'] <= now
+    return today < 0 or int(row['day']) <= today
+
+
+def told_ids(told: dict, entries: dict, today: int = -1) -> dict:
+    """{base id: greeting id} told by each NPC to this character, up to now in the loaded save."""
+    rows = {base: (told.get(_player_key(entry.get('player')), {}).get(base), entry) for base, entry in entries.items()}
+    return {base: row['id'] for base, (row, entry) in rows.items() if row and _told_in_this_save(row, entry, today)}
+
+
 def told_before(told: dict) -> dict:
-    """Greetings told in an earlier talk (one first told in this talk stays in the text until it ends)."""
+    """Greetings (told_ids) told in an earlier talk (one first told in this talk stays in the text until it ends)."""
     return {base: info for base, info in told.items() if _greeted_this_talk.get(base) != info}
+
+
+def adopt_old_rows(told: dict, entries: dict) -> bool:
+    """The rows of version 1.0 name no player: they go to the first character seen after the update, changed in place.
+    True when there were any."""
+    player = next((key for key in (_player_key(entry.get('player')) for entry in entries.values()) if key), '')
+    if not player or not told.get(''):
+        return False
+    told[player] = {**told.pop(''), **told.get(player, {})}
+    return True
 
 
 def load_roles(channel_dir: str = CHANNEL_DIR) -> dict:
@@ -284,12 +336,13 @@ def _lines_text(person: dict, entry: dict, name: str, now: float) -> str:
 def npc_blocks(people: list[dict], entries: dict, now: float, told: dict | None = None,
                roles: dict | None = None) -> dict[str, tuple[str, str]]:
     """{base id: (name, text)} for each NPC in the talk with journal facts, a quest greeting not told before (told:
-    {base id: greeting id}), kept quest roles (roles: {base id: [...]}) or lines; never for a child."""
+    {base id: greeting id}), kept quest roles (roles: {base id: [...]}) or lines; never for a child
+    or with the module off (what the plugin listed before is still in its files)."""
     told, roles = told or {}, roles or {}
     out = {}
     for person in people:
         entry = entries.get(person.get('base_id', ''))
-        if person.get('minor') or not entry:
+        if person.get('minor') or person.get('mlwq_off') or not entry:
             continue
         name = person.get('name') or (entry.get('name') if isinstance(entry.get('name'), str) else '') or 'This NPC'
         parts = roles_for(roles.get(person['base_id']), entry, name) if _fresh(entry, now) else []
@@ -339,25 +392,30 @@ def dialogue_events(events: list, ctx=None) -> list:
         _stored.clear()  # a new talk: its history holds no list yet
         _greeted_this_talk.clear()
     kept = [event for event in events if not is_marker(event)]
-    people, entries, now, told = speakers(), load_lines(), time.time(), load_told()
-    added = changed_events(people, npc_blocks(people, entries, now, told_before(told), load_roles()), _stored)
-    remember_greetings(added, people, entries, now, told)
+    people, entries, now, told, today = speakers(), load_lines(), time.time(), load_told(), load_today()
+    adopted = adopt_old_rows(told, entries)
+    current = npc_blocks(people, entries, now, told_before(told_ids(told, entries, today)), load_roles())
+    added = changed_events(people, current, _stored)
+    if remember_greetings(added, people, entries, now, told, today) or adopted:
+        save_told(told)
     return kept + added
 
 
-def remember_greetings(added: list[str], people: list[dict], entries: dict, now: float, told: dict) -> None:
-    """A greeting that just went into the talk is not offered again in a later talk until the quest moves on."""
-    changed = False
+def remember_greetings(added: list[str], people: list[dict], entries: dict, now: float, told: dict, today: int = -1) -> bool:
+    """A greeting that just went into the talk is not offered again in a later talk of this character until the quest
+    moves on: noted in told (changed in place). True when any was."""
+    changed, ids = False, told_ids(told, entries, today)
     for person in people:
         base = person.get('base_id', '')
-        greeting = greeting_for(entries.get(base) or {}, now)
-        if not greeting or told.get(base) == greeting['id'] or not any(greeting['text'] in text for text in added):
+        entry = entries.get(base) or {}
+        greeting = greeting_for(entry, now)
+        if not greeting or ids.get(base) == greeting['id'] or not any(greeting['text'] in text for text in added):
             continue
-        told[base] = greeting['id']
+        day = _number(entry.get('game_day'))
+        told.setdefault(_player_key(entry.get('player')), {})[base] = {'id': greeting['id'], 'day': day if day >= 0 else today}
         _greeted_this_talk[base] = greeting['id']
         changed = True
-    if changed:
-        save_told(told)
+    return changed
 
 
 def _squash(text: str) -> str:
@@ -383,5 +441,7 @@ def missing_from_history(current: dict, history: str) -> str:
 def extra_user_text(ctx=None) -> str:
     """The hook: only lists this request's history does not already hold."""
     messages = ctx.get('messages') if isinstance(ctx, dict) else None
-    current = npc_blocks(speakers(), load_lines(), time.time(), told_before(load_told()), load_roles())
+    entries = load_lines()
+    told = told_before(told_ids(load_told(), entries, load_today()))
+    current = npc_blocks(speakers(), entries, time.time(), told, load_roles())
     return missing_from_history(current, history_text(messages))

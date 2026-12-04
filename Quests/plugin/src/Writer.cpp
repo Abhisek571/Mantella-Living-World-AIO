@@ -14,6 +14,8 @@
 
 #include "Writer.h"
 
+#include <map>
+
 namespace MLWQ::Writer
 {
 	namespace
@@ -38,31 +40,48 @@ namespace MLWQ::Writer
 
 		// Worker-thread only.
 		nlohmann::json g_npcs = nlohmann::json::object();
+		std::map<std::filesystem::path, std::uint64_t> g_writeGen;  // the newest write of each file
+		std::map<std::filesystem::path, bool>          g_waiting;   // its temp file has not replaced it yet
+
+		constexpr int   kRenameTries = 100;
+		constexpr float kRenameRetrySeconds = 0.1f;
 
 		double Now()
 		{
 			return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 		}
 
-		void WriteFile()
+		std::filesystem::path TempOf(const std::filesystem::path& a_file)
 		{
-			std::error_code ec;
-			std::filesystem::create_directories(kFile.parent_path(), ec);
-			auto tmp = kFile;
+			auto tmp = a_file;
 			tmp += L".tmp";
-			{
-				std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-				if (!out) {
-					logger::warn("cannot write {}", tmp.string());
+			return tmp;
+		}
+
+		// The temp file of write a_gen replaces a_file once no reader holds it open. A newer write of the same file
+		// (which reuses the temp file) ends these retries; after kRenameTries the temp file stays and is logged.
+		void RetryRename(std::filesystem::path a_file, std::uint64_t a_gen, int a_tries)
+		{
+			After(kRenameRetrySeconds, [file = std::move(a_file), a_gen, a_tries]() {
+				if (g_writeGen[file] != a_gen) {
 					return;
 				}
-				nlohmann::json doc{ { "npcs", g_npcs } };
-				out << doc.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
-			}
-			std::filesystem::rename(tmp, kFile, ec);  // replaces the old file in one step
-			if (ec) {
-				logger::warn("cannot replace {}: {}", kFile.string(), ec.message());
-			}
+				std::error_code ec;
+				std::filesystem::rename(TempOf(file), file, ec);
+				if (!ec) {
+					g_waiting[file] = false;
+				} else if (a_tries + 1 < kRenameTries) {
+					RetryRename(file, a_gen, a_tries + 1);
+				} else {
+					logger::warn("cannot replace {}: {}; the new data stays in the .tmp file", file.string(), ec.message());
+				}
+			});
+		}
+
+		void WriteFile()
+		{
+			nlohmann::json doc{ { "npcs", g_npcs } };
+			Save(kFile, doc.dump(1, ' ', false, nlohmann::json::error_handler_t::replace));
 		}
 
 		void Apply(std::vector<Npc>& a_batch, bool a_clear)
@@ -159,6 +178,41 @@ namespace MLWQ::Writer
 			g_clear = true;
 		}
 		g_cv.notify_one();
+	}
+
+	void Save(const std::filesystem::path& a_file, const std::string& a_text)
+	{
+		std::error_code ec;
+		std::filesystem::create_directories(a_file.parent_path(), ec);
+		const auto tmp = TempOf(a_file);
+		std::uint64_t gen = 0;
+		{
+			std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+			if (!out) {
+				logger::warn("cannot write {}", tmp.string());
+				return;  // an earlier text still waiting to replace the file goes on waiting
+			}
+			gen = ++g_writeGen[a_file];
+			out << a_text;
+			if (!out.flush()) {
+				logger::warn("cannot write {}", tmp.string());
+				g_waiting[a_file] = false;  // half a text is never the newest one
+				return;
+			}
+		}
+		// Replaces the old file in one step, but not while Mantella's side is reading it: then tried again from the job
+		// queue, so the other timed jobs never wait behind it.
+		std::filesystem::rename(tmp, a_file, ec);
+		g_waiting[a_file] = static_cast<bool>(ec);
+		if (ec) {
+			RetryRename(a_file, gen, 0);
+		}
+	}
+
+	std::filesystem::path Newest(const std::filesystem::path& a_file)
+	{
+		const auto waiting = g_waiting.find(a_file);
+		return waiting != g_waiting.end() && waiting->second ? TempOf(a_file) : a_file;
 	}
 
 	void After(float a_seconds, std::function<void()> a_fn)

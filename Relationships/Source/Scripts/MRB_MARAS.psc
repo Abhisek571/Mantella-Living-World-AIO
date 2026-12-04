@@ -58,7 +58,8 @@ string Property KEY_ENGAGED_DAY = "MRB_EngagedDay" AutoReadOnly
 string Property KEY_NO_SHOW = "MRB_WeddingNoShow" AutoReadOnly  ; 1: jilted because the player missed the wedding
 string Property FACT_WEDDING_PLAN = "wedding_plan" AutoReadOnly  ; after FACT_PREFIX
 string Property KEY_LEFT_TOLD = "MRB_LeftBehindTold" AutoReadOnly  ; 1 once the left-behind partners were told
-string Property FACT_LEFT_BEHIND = "fact_maras_left_behind" AutoReadOnly  ; in the left-behind partner's file
+string Property KEY_LEFT_FACT = "MRB_LeftBehindFact" AutoReadOnly  ; on the left-behind partner's base: the fact this save told
+string Property FACT_LEFT_BEHIND = "left_behind" AutoReadOnly  ; after FACT_PREFIX; in the left-behind partner's file
 int Property LEFT_BEHIND_DAYS = 30 AutoReadOnly  ; then the left-behind partner stops bringing it up
 int Property RANK_FACT_DAYS = 3 AutoReadOnly  ; a promotion or demotion is a fact this many game days
 int Property INCOME_MIN_DAYS = 3 AutoReadOnly  ; household income is told from this many days of it
@@ -314,11 +315,12 @@ Event OnNpcAdded(Form akActor)
 		WriteOStimLoverOnly(npc, path)  ; also drops an MRB_Close left from before M.A.R.A.S was removed
 		Return
 	ElseIf !PlayerInTalk()
-		; No lines in a talk between NPCs, but the shared file may hold another save's wedding fact: refresh that.
+		; No lines in a talk between NPCs, but the shared file may hold another save's facts: written anew.
 		string file = DIR + BaseId(npc) + ".json"
-		string fact = JsonUtil.GetStringValue(file, FACT_WEDDING)
+		string before = GateSnapshot(file)
 		WriteWeddingFact(npc, file)
-		If JsonUtil.GetStringValue(file, FACT_WEDDING) != fact
+		WriteMarasFacts(npc, file, MARAS.GetNpcStatusName(npc), npc.GetActorBase().IsUnique())
+		If GateSnapshot(file) != before
 			JsonUtil.Save(file)
 		EndIf
 		Return
@@ -582,27 +584,9 @@ EndFunction
 Function WriteGate(Actor akNpc)
 	string path = DIR + BaseId(akNpc) + ".json"
 	int gate = GateValue(akNpc)
-	bool unique = akNpc.GetActorBase().IsUnique()
-	string before = GateSnapshot(path)  ; saved only when a value changed: this runs on every join
-	If unique
-		JsonUtil.SetIntValue(path, "maras", gate)
-	Else
-		JsonUtil.SetIntValue(path, "maras", 0)
-	EndIf
-	JsonUtil.SetIntValue(path, "maras_on", 1)  ; gates the spouses action: only offered with M.A.R.A.S installed
-	JsonUtil.SetIntValue(path, "maras_tracked", (unique && Tracked(akNpc) && !CrisisRunning(akNpc)) as int)  ; gates the affection action
-	WriteWeddingFact(akNpc, path)
 	string status = MARAS.GetNpcStatusName(akNpc)
-	WriteMarasFacts(akNpc, path, status, unique)
-	; the status name with the player (Married, Engaged, Dating, Lover, ...), for the Hub's Characters page
-	; facts; a generic NPC shares the file with every actor of that base, so theirs stays empty
-	If unique
-		JsonUtil.SetStringValue(path, "maras_status", status)
-	Else
-		JsonUtil.SetStringValue(path, "maras_status", "")
-	EndIf
-	If GateSnapshot(path) != before
-		JsonUtil.Save(path)
+	If !MRB_Text.FileIsOthers(akNpc.GetActorBase(), path)  ; a status change can come for an NPC who is in no talk
+		WriteGateFile(akNpc, path, gate, status)
 	EndIf
 	int close = (gate >= 2 || status == "Dating" || status == "Lover" || OStimLover(akNpc)) as int
 	bool changed = StorageUtil.GetIntValue(akNpc, "MRB_Close", -1) != close || StorageUtil.GetIntValue(akNpc, "MRB_GateSent", -1) != gate
@@ -614,6 +598,30 @@ Function WriteGate(Actor akNpc)
 			ModEvent.PushForm(handle, akNpc)
 			ModEvent.Send(handle)
 		EndIf
+	EndIf
+EndFunction
+
+Function WriteGateFile(Actor akNpc, string path, int gate, string status)
+	bool unique = akNpc.GetActorBase().IsUnique()
+	string before = GateSnapshot(path)  ; saved only when a value changed: this runs on every join
+	If unique
+		JsonUtil.SetIntValue(path, "maras", gate)
+	Else
+		JsonUtil.SetIntValue(path, "maras", 0)
+	EndIf
+	JsonUtil.SetIntValue(path, "maras_on", 1)  ; gates the spouses action: only offered with M.A.R.A.S installed
+	JsonUtil.SetIntValue(path, "maras_tracked", (unique && Tracked(akNpc) && !CrisisRunning(akNpc)) as int)  ; gates the affection action
+	WriteWeddingFact(akNpc, path)
+	WriteMarasFacts(akNpc, path, status, unique)
+	; the status name with the player (Married, Engaged, Dating, Lover, ...), for the Hub's Characters page
+	; facts; a generic NPC shares the file with every actor of that base, so theirs stays empty
+	If unique
+		JsonUtil.SetStringValue(path, "maras_status", status)
+	Else
+		JsonUtil.SetStringValue(path, "maras_status", "")
+	EndIf
+	If GateSnapshot(path) != before
+		JsonUtil.Save(path)
 	EndIf
 EndFunction
 
@@ -636,7 +644,8 @@ string Function FactSnapshot(string asPath)
 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_HOUSEHOLD) + "|" \
 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_RANK_CHANGE) + "|" \
 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_INCOME) + "|" \
-		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY) + "|" 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_OSTIM_LOVER) + "|" 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN)
+		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY) + "|" 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_OSTIM_LOVER) + "|" 		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN) + "|" \
+		+ JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_LEFT_BEHIND)
 EndFunction
 
 Function WriteMarasFacts(Actor akNpc, string asPath, string asStatus, bool abUnique)
@@ -651,6 +660,7 @@ Function WriteMarasFacts(Actor akNpc, string asPath, string asStatus, bool abUni
 	SetFact(asPath, FACT_INCOME, IncomeFact(akNpc, asStatus))
 	SetFact(asPath, FACT_ANNIVERSARY, AnniversaryFact(akNpc, asStatus))
 	SetFact(asPath, FACT_WEDDING_PLAN, WeddingPlanFact(akNpc, asStatus))
+	SetFact(asPath, FACT_LEFT_BEHIND, LeftBehindFact(akNpc, asPath))
 	If StatusGroup(asStatus) == 1  ; a M.A.R.A.S partner: the status line already says what they are
 		SetFact(asPath, FACT_OSTIM_LOVER, "")
 	Else
@@ -664,7 +674,8 @@ bool Function HasAnyFact(string asPath)
 		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_HOUSEHOLD) \
 		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_RANK_CHANGE) \
 		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_INCOME) \
-		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY) 		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN)
+		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY) 		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN) \
+		|| JsonUtil.HasStringValue(asPath, FACT_PREFIX + FACT_LEFT_BEHIND)
 EndFunction
 
 Function ClearFacts(string asPath)
@@ -675,6 +686,7 @@ Function ClearFacts(string asPath)
 	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_INCOME)
 	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_ANNIVERSARY)
 	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_WEDDING_PLAN)
+	JsonUtil.UnsetStringValue(asPath, FACT_PREFIX + FACT_LEFT_BEHIND)
 EndFunction
 
 ; ---- OStim Lovers ----
@@ -963,7 +975,7 @@ EndFunction
 ; ---- The one left behind ----
 ; When an NPC becomes engaged to (or marries) the player through M.A.R.A.S, their own husband, wife or courting partner
 ; from the game's relationship records is told, once: a fact in that partner's file for LEFT_BEHIND_DAYS game days
-; (the Hub adds how long ago). From powerofthree's Papyrus Extender (base records: the partner need not be loaded),
+; (the Hub adds how long ago), kept on their base record too, as every save shares the file. From powerofthree's Papyrus Extender (base records: the partner need not be loaded),
 ; else Relations Finder (loaded partners); with neither nothing is written.
 Function TellLeftBehind(Actor akNpc, string asStatus)
 	If (asStatus != "engaged" && asStatus != "married") || asStatus != MARAS.GetNpcStatusName(akNpc) 		|| StorageUtil.GetIntValue(akNpc, KEY_LEFT_TOLD) == 1 || !MRB_Text.LossesOn()
@@ -984,11 +996,63 @@ Function TellLeftBehind(Actor akNpc, string asStatus)
 	While i < partners.Length
 		If partners[i] && partners[i] != PlayerRef.GetActorBase() && partners[i].IsUnique()
 			string path = DIR + Hex6(partners[i].GetFormID(), "0123456789ABCDEF") + ".json"
-			JsonUtil.SetStringValue(path, FACT_LEFT_BEHIND, dates + akNpc.GetDisplayName() + " left " + partners[i].GetName() + " " + what + ".")
-			JsonUtil.Save(path)
+			string fact = dates + akNpc.GetDisplayName() + " left " + partners[i].GetName() + " " + what + "."
+			StorageUtil.SetStringValue(partners[i], KEY_LEFT_FACT, fact)
+			If !MRB_Text.FileIsOthers(partners[i], path)
+				JsonUtil.SetStringValue(path, FACT_PREFIX + FACT_LEFT_BEHIND, fact)
+				JsonUtil.Save(path)
+			EndIf
 		EndIf
 		i += 1
 	EndWhile
+EndFunction
+
+; What this save told akNpc about the partner who left them, until LEFT_BEHIND_DAYS are over; "" when it told nothing
+; (the file may hold what another save told) or with MRB_Losses off. A save from before the fact was kept on the base
+; record takes it over from the file when it did tell somebody's partner that (ToldHere).
+string Function LeftBehindFact(Actor akNpc, string asPath)
+	If !MRB_Text.LossesOn()
+		Return ""
+	EndIf
+	ActorBase base = akNpc.GetActorBase()
+	string fact = StorageUtil.GetStringValue(base, KEY_LEFT_FACT)
+	If fact == ""
+		fact = JsonUtil.GetStringValue(asPath, FACT_PREFIX + FACT_LEFT_BEHIND)
+		If fact == "" || !ToldHere(fact)
+			Return ""
+		EndIf
+	EndIf
+	int told = StringUtil.Split(fact, "|")[0] as int
+	int today = Utility.GetCurrentGameTime() as int
+	If told > today || today > told + LEFT_BEHIND_DAYS
+		StorageUtil.UnsetStringValue(base, KEY_LEFT_FACT)
+		Return ""
+	EndIf
+	StorageUtil.SetStringValue(base, KEY_LEFT_FACT, fact)
+	Return fact
+EndFunction
+
+; One of the player's partners or exes in this save (a short list) has told their own partner, and the fact is about them.
+bool Function ToldHere(string asFact)
+	string[] statuses = new string[4]
+	statuses[0] = "engaged"
+	statuses[1] = "married"
+	statuses[2] = "divorced"
+	statuses[3] = "jilted"
+	int s = 0
+	While s < statuses.Length
+		Actor[] partners = MARAS.GetNPCsByStatus(statuses[s])
+		int i = 0
+		While partners && i < partners.Length
+			If partners[i] && StorageUtil.GetIntValue(partners[i], KEY_LEFT_TOLD) == 1 \
+				&& StringUtil.Find(asFact, "|" + partners[i].GetDisplayName() + " left ") >= 0
+				Return true
+			EndIf
+			i += 1
+		EndWhile
+		s += 1
+	EndWhile
+	Return false
 EndFunction
 
 ; The NPC's game spouse and courting partners, as base records; None when no lookup is installed.

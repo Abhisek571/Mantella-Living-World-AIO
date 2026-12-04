@@ -37,7 +37,8 @@ class Attempt:
 
     def __init__(self):
         self.spoke = False
-        self.got_calls = False
+        self.got_calls = False  # action calls that go to the game
+        self.wrote_calls = False  # the model wrote action calls, also ones this reply did not offer
         self.stalled = False
         self.finish: str | None = None
         self.native_finish: str | None = None
@@ -286,18 +287,42 @@ def empty_reply_kind(attempt: Attempt) -> str:
 
 # Wording only a narrator planning the reply uses (never an NPC speaking in character)
 PLANNING = re.compile(
-    r"\bI(?:'ll| will|'m going to| am going to)\s+(?:have|let|make)\s+(?:her|him|them)\s+(?:react|respond|reply|answer|decide|accept|decline|agree|refuse)\b"
+    r"\bI(?:'ll| will|'m going to| am going to)\s+(?:have|let|make)\s+(?:her|him|them)\s+(?:react|respond|reply)\b"
+    # "I'll let her decide" and "I'll make him answer for it" are speech
+    r"|\bI(?:'ll| will|'m going to| am going to)\s+have\s+(?:her|him|them)\s+(?:decide|accept|decline|agree|refuse)\b"
     r"|\b(?:reply|replies|replying|respond|responds|responding|answer|answers|answering|stay|stays|speak|speaks)\s+in character\b"
-    r"|\b(?:I'll|I will|I'm going to)\s+(?:answer|reply|respond|speak)\s+as\s+[A-Z]"
-    r"|\b(?:rate|rates|rating|rated)\b[^.!?]{0,60}\b(?:appetite|silently|quietly)\b"
-    r"|\b(?:the|this|that)\s+(?:attached\s+)?(?:image|screenshot)\s+(?:shows|is|was|appears|seems)\b|\battached\s+(?:image|screenshot|picture)\b"
+    r"|\b(?:rate|rates|rating|ratings|rated)\b[^.!?]{0,60}\b(?:appetite|silently|quietly)\b"
+    r"|\b(?:the|this|that)\s+screenshot\s+(?:shows|is|was|appears|seems)\b|\battached\s+(?:image|screenshot|picture)\b"
     r"|\bpoints?\s+(?:to|toward|towards)\s+(?:accepting|declining|agreeing|refusing|a yes|a no)\b"
     r"|\b(?:her|his|their)\s+own\s+choice\s+to\s+(?:accept|decline|agree|refuse)\b"
     r"|\bso\s+(?:she|he|they)(?:'s|'re|\s+is|\s+are)\s+(?:willing|unwilling|agreeable)\b"
-    r"|\b(?:the|an|this)\s+(?:tool|function)\s+call\b|\b(?:call|use)\s+the\s+[A-Z]\w+\s+(?:action|tool)\b"
+    r"|\b(?:the|an|this)\s+(?:tool|function)\s+call\b|\b(?:call|use)\s+the\s+(?-i:[A-Z])\w+\s+(?:action|tool)\b"
     # "The player is offering to repay.", "... the Trade action with ask_gold." ("the player of that lute" is speech)
     r"|\bthe\s+player\b(?!\s+(?:of|on|at|in|with|who|by)\b)|\b[a-z]+_[a-z]+\b",
     re.I)
+# Wording that is planning only with a second sign of it: "That image is burned into my mind." and "I'll answer as Jarl of
+# this hold." are speech
+MAYBE_PLANNING = re.compile(r"\b(?:the|this|that)\s+image\s+(?:shows|is|was|appears|seems)\b"
+                            r"|\b(?:I'll|I will|I'm going to)\s+(?:answer|reply|respond|speak)\s+as\s+(?!I\b)(?-i:[A-Z])", re.I)
+SECOND_SIGN = re.compile(r"\b(?:ignor(?:e|es|ing)|reply|replies|respond|responding|greet|greeting|screen|desktop|document|interface|"
+                         r"unrelated|irrelevant|in character)\b", re.I)
+AS_VERB = re.compile(r"\b(?:answer|reply|respond|speak)\s+as\b", re.I)  # its own verb is no second sign
+AS_NAME = r"\b(?:answer|reply|respond|speak)\s+as\s+(?:{names})(?![\w'])(?!\s+of\b)"
+# Titles a name starts with ("Jarl Balgruuf"): no name by themselves
+TITLES = frozenset({'jarl', 'captain', 'commander', 'general', 'legate', 'high', 'king', 'queen', 'lord', 'lady', 'sister', 'brother',
+                    'mother', 'father', 'old', 'elder', 'priest', 'priestess', 'guard', 'thane', 'arch-mage', 'master', 'the'})
+# A group talk's reply starts with "Name:". Prose before any of those, about an NPC of the talk and both who heard the
+# whisper (or this line) and who therefore keeps quiet or answers, is the model planning the reply: "Saadia did not hear
+# the whisper, so she stays out of it." (live, 2026-12-04)
+HEARD_WHISPER = re.compile(r"\b(?:hear|hears|heard|overhear|overhears|overheard|catch|catches|caught|notice|notices|noticed|saw|sees)\b"
+                           r"[^.!?]{0,30}?(?:\b(?:the|a)\s+whisper\b|\bwhat\s+was\s+(?:whispered|said)\b|\bthe\s+(?:whispered\s+)?words\b|"
+                           r"\bthis(?:\s+line)?(?=\s*[,;])|\bthe\s+player\b)", re.I)
+REPLY_PART = re.compile(r"\b(?:stay|stays|staying|keep|keeps|keeping|remain|remains|remaining|remained)\s+(?:out\s+of\s+(?:it|this)|silent|quiet)\b"
+                        r"|\b(?:say|says|saying)\s+nothing\b|\b(?:has|have)\s+nothing\s+to\s+(?:say|add)\b"
+                        r"|\b(?:answer|answers|react|reacts|respond|responds|reply|replies|comment|comments)\b"
+                        r"|\b(?:not|n't|won't)\s+(?:say|speak|mention|repeat|know)\b", re.I)
+LETS_ANSWER = re.compile(r"\b(?:silent|quiet)\b[^.!?]{0,20}\b(?:letting|leaving|and\s+lets)\b[^.!?]{0,40}\b(?:respond|reply|answer|speak)\b", re.I)
+EVERYONE_ELSE = r"the\s+others?|nobody(?:\s+else)?|no\s+one(?:\s+else)?|everyone\s+else"
 SELF_VERBS = (r"(?:is|isn't|has|hasn't|was|wasn't|seems|would|will|won't|does|doesn't|did|didn't|can't|cannot|knows|"
               r"wants|feels|likes|decides|accepts|declines|agrees|refuses|sees|thinks)")
 # "Name: " at the start of a sentence: the speaker in a group talk
@@ -310,17 +335,19 @@ SENTENCE_END = re.compile(r"[.!?…]+[\"')\]]*\s+|\n+")
 
 class PlanningGuard:
     """Passes a streamed reply on whole sentences at a time and leaves out the model's planning text: a sentence with
-    PLANNING wording, or one where the speaking NPC talks of themself by name ("Haelga is giddy ..."); after one of
+    PLANNING wording (MAYBE_PLANNING wording with a second sign), prose in a group talk about who heard a whisper, or one where the speaking NPC talks of themself by name to nobody ("Haelga is giddy ..."); after one of
     those, every sentence of the reply in neither first nor second person (the narration goes on), and the sentence
     held just before it if that one is narration too. lookahead: hold one whole sentence back (only for replies that
     may call actions, the only ones seen doing this; it costs the time one sentence takes to stream). speakers: the
     NPCs in the talk (with one NPC, a sentence naming them in the third person is theirs). Text and order are kept
-    exactly; a "Name:" prefix of a left-out sentence goes on to the next sentence kept."""
+    exactly; a "Name:" prefix of a left-out sentence goes on to the next sentence kept. self_named: the NPCs who
+    speak of themselves by name ("J'zargo has many wares"); for them that is no sign of planning."""
 
-    def __init__(self, speakers=(), lookahead: bool = True):
+    def __init__(self, speakers=(), lookahead: bool = True, self_named=()):
         self.speakers = [s.strip() for s in speakers if isinstance(s, str) and s.strip()]
         # whole names and first names ("Lucan Valerius", "Lucan"), for the narration test
-        self.names = list(dict.fromkeys(self.speakers + [s.split()[0] for s in self.speakers]))
+        self.names = self._with_first_names(self.speakers)
+        self.self_named = self._with_first_names([s.strip() for s in self_named if isinstance(s, str) and s.strip()])
         self.current = ''  # the speaker the last "Name:" prefix named (a group talk)
         self.lookahead = lookahead
         self.buffer = ''
@@ -328,6 +355,15 @@ class PlanningGuard:
         self.found = False
         self.prefix = ''
         self.dropped: list[str] = []
+        self.kept = False  # a sentence of the reply was passed on
+
+    @staticmethod
+    def _with_first_names(names: list[str]) -> list[str]:
+        return list(dict.fromkeys(names + [name.split()[0] for name in names]))
+
+    def withheld_reply(self) -> str:
+        """The whole reply as it came when every sentence of it was left out, else ''."""
+        return '' if self.kept else ''.join(self.dropped)
 
     def feed(self, text: str) -> list[str]:
         """The text that can be spoken now, given the next streamed piece."""
@@ -364,12 +400,36 @@ class PlanningGuard:
         prefix = SPEAKER_PREFIX.match(sentence)
         return sentence[prefix.end():] if prefix else sentence
 
+    def _likely_planning(self, body: str) -> bool:
+        """MAYBE_PLANNING wording with a second sign: planning earlier in the reply, words of writing a reply, or the name of
+        an NPC in the talk ("I'll answer as Haelga", "The image shows Haelga")."""
+        if not MAYBE_PLANNING.search(body):
+            return False
+        names = [n for n in self.names if n.lower() not in TITLES]
+        either = '|'.join(re.escape(n) for n in names)
+        if names and re.search(AS_NAME.format(names=either), body, re.I):
+            return True
+        shows_npc = names and not re.search(r"\sas\s", body) and re.search(rf"(?<![\w'])(?:{either})(?![\w'])", body)
+        return bool(self.found or SECOND_SIGN.search(re.sub(AS_VERB, '', body)) or shows_npc)
+
+    def _earshot_planning(self, sentence: str) -> bool:
+        """Prose of a group talk's reply, before any "Name:", on who heard the whisper and what they therefore do."""
+        if len(self.speakers) < 2 or self.current or SPEAKER_PREFIX.match(sentence) or FIRST_SECOND_PERSON.search(sentence) or '"' in sentence:
+            return False
+        names = [n for n in self.names if n not in self.self_named]
+        about = '|'.join([re.escape(n) for n in names] + [EVERYONE_ELSE])
+        if not re.match(rf"\s*(?:only\s+)?(?:{about})(?![\w'])", sentence, re.I):
+            return False
+        return bool((HEARD_WHISPER.search(sentence) and REPLY_PART.search(sentence)) or LETS_ANSWER.search(sentence))
+
     def planning(self, sentence: str) -> bool:
         body = self._body(sentence)
-        if PLANNING.search(body):
+        if PLANNING.search(body) or self._likely_planning(body) or self._earshot_planning(sentence):
             return True
         name = self._speaker(sentence)
-        return bool(name) and re.match(rf"\s*{re.escape(name)}(?:'s\s|\s+{SELF_VERBS}\b)", body) is not None
+        if not name or name in self.self_named or FIRST_SECOND_PERSON.search(body) or '"' in body:
+            return False
+        return re.match(rf"\s*{re.escape(name)}(?:'s\s|\s+{SELF_VERBS}\b)", body) is not None
 
     def narration(self, sentence: str) -> bool:
         body = self._body(sentence)
@@ -381,19 +441,24 @@ class PlanningGuard:
         prefix = SPEAKER_PREFIX.match(sentence)
         if prefix:
             self.prefix = prefix.group(0)
-        self.dropped.append(sentence.strip())
+        self.dropped.append(sentence)
         logger.log(23, f"Planning text left out of the spoken reply: {sentence.strip()!r}")
 
-    def _emit(self, sentence: str) -> str:
+    def _with_pending_prefix(self, sentence: str) -> str:
+        """A kept sentence with the "Name:" of a left-out one before it, unless it names its own speaker."""
         if self.prefix and not SPEAKER_PREFIX.match(sentence):
             sentence = self.prefix + sentence.lstrip()
         self.prefix = ''
         return sentence
 
+    def _emit(self, sentence: str) -> str:
+        self.kept = True
+        return sentence
+
     def _take(self, sentence: str) -> list[str]:
         if self.planning(sentence):
             self.found = True
-            if self.held is not None and self.narration(self.held):
+            if self.held is not None and (self.narration(self.held) or MAYBE_PLANNING.search(self._body(self.held))):
                 self._drop(self.held)
                 self.held = None
             self._drop(sentence)
@@ -401,6 +466,7 @@ class PlanningGuard:
         if self.found and self.narration(sentence):
             self._drop(sentence)
             return []
+        sentence = self._with_pending_prefix(sentence)  # now: the held sentence came before the left-out one
         out = [self._emit(self.held)] if self.held is not None else []
         self.held = None
         if self.lookahead:

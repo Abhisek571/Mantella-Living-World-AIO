@@ -60,6 +60,7 @@ int Function Refresh(Actor akNpc)
 	bool hadAny = JsonUtil.GetIntValue(path, "mlwq_lines", 0) == 1 || JsonUtil.GetIntValue(path, "mlwq_facts", 0) == 1
 	JsonUtil.SetIntValue(path, "mlwq_lines", (count > 0) as int)
 	JsonUtil.SetIntValue(path, "mlwq_facts", (facts > 0) as int)
+	JsonUtil.SetIntValue(path, "mlwq_off", (MLWQ_On.GetValueInt() != 1) as int)  ; off: the plugin's older list is not used
 	JsonUtil.SetStringValue(path, "mlwq_declined", DeclinedList(akNpc))
 	JsonUtil.Save(path)
 	int handle = ModEvent.Create("MLW_RefreshNpc")

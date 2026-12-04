@@ -201,11 +201,14 @@ def clean(data) -> dict:
                   feeling=str(m.get('feeling') or '')[:MAX_FEELING_CHARS]) for m in moods]
     if moods:
         memory['moods'] = [m for m in moods if m['mood'] or m['feeling']][-MAX_MOODS:]
-    for key in ('feeling_talk',):
+    for key in ('feeling_talk', 'diary_talk'):
         if isinstance(data.get(key), str):
             memory[key] = data[key]
-    if isinstance(data.get('feeling_seq'), int) and not isinstance(data.get('feeling_seq'), bool):
-        memory['feeling_seq'] = data['feeling_seq']
+    for key in ('feeling_seq', 'diary_seq'):
+        if isinstance(data.get(key), int) and not isinstance(data.get(key), bool):
+            memory[key] = data[key]
+    if isinstance(data.get('name_known'), list):  # where 'earlier' tells the player's name from (_note_name_known)
+        memory['name_known'] = [item for item in data['name_known'] if isinstance(item, dict)]
     if isinstance(data.get('keys'), list):  # memories added from outside a talk (add_memory)
         memory['keys'] = [str(k) for k in data['keys'] if isinstance(k, (str, int))][-MAX_KEYS:]
     if data.get('earlier_redo') is True:  # 'earlier' was rebuilt after a forget and is shortened again after the talk
@@ -558,7 +561,7 @@ def render(memory: dict, budget_tokens: int = DEFAULT_BUDGET, store: MemoryStore
             brought_back.append((row.get('day', -1), row.get('hour', -1), line))
     days = [e.get('day', -1) for e in visible if e.get('day', -1) >= 0]
     now = today if today is not None else (max(days) if days else None)
-    still_open = {_norm(p) for p in open_promises(memory)}
+    still_open = {_norm(p) for p in open_promises(memory, branch)}
 
     def strength(pos: int) -> float:
         entry = visible[pos]
@@ -592,7 +595,7 @@ def fold_old(memory: dict, store: MemoryStore | None = None, compress=None, bran
     shown = lambda e: not e.get('hidden') and timeline.usable(branch, e)
     stays = lambda e: shown(e) and any(f in KEEP_FLAGS for f in e.get('flags') or [])
     kept = lambda e: shown(e) and not stays(e)
-    cap_flagged(memory)  # flagged memories stay in the list (bounded); they never fold into 'earlier'
+    cap_flagged(memory, branch)  # flagged memories stay in the list (bounded); they never fold into 'earlier'
     while len([e for e in memory['recent'] if shown(e)]) > MAX_RECENT and any(kept(e) for e in memory['recent']):
         count, cut = 0, 0
         for cut, entry in enumerate(memory['recent'], 1):
@@ -604,6 +607,7 @@ def fold_old(memory: dict, store: MemoryStore | None = None, compress=None, bran
         old = [e for e in old if not any(e is a for a in aside)]
         memory['recent'] = aside + rest
         moved = '\n'.join(_line(e, store) for e in old if not e.get('hidden'))
+        _note_name_known(memory, [e for e in old if not e.get('hidden')], branch)
         earlier = (memory['long_term'].get('earlier', '') + '\n' + moved).strip()
         if compress is not None and len(earlier) > EARLIER_CHARS:
             try:
@@ -614,6 +618,21 @@ def fold_old(memory: dict, store: MemoryStore | None = None, compress=None, bran
             earlier = shorter or earlier
         memory['long_term']['earlier'] = earlier[-EARLIER_CHARS:]
     return memory
+
+
+def _note_name_known(memory: dict, folded: list[dict], branch=None) -> None:
+    """Keeps, next to 'earlier', the day and talk of the first folded memory that gives the player's name away, for each
+    save line: the text itself cannot say which line it is from (npc_block.nameless, _peek). An 'earlier' from before
+    this was kept has no list, and goes on counting as knowing the name."""
+    from . import npc_block  # not at the top: npc_block reads memories too
+    known = memory.get('name_known') if memory['long_term'].get('earlier') else []
+    if not isinstance(known, list):
+        return
+    player = lw_state.load_player_name()
+    teller = next((e for e in folded if not player or npc_block.tells_name(e, player)), None)
+    if teller is not None and not any(timeline.usable(branch, item) for item in known):
+        known = known + [{key: teller[key] for key in ('day', 'hour', 'talk', 'seq') if key in teller}]
+    memory['name_known'] = known
 
 
 def _compressor(summaries, name: str):
@@ -662,10 +681,16 @@ def _fold_and_save(store: MemoryStore, name: str, ref_id: str, memory: dict, sum
                    compress_later: list | None = None) -> None:
     """Saves after a new memory; whatever folds out of recent is put in the archive first, so it is kept whole even if
     an earlier save could not reach the archive. 'earlier' rebuilt after a forget (earlier_redo) is shortened here by
-    the summary model, from the archive, once. With compress_later (a list) no model call is made here: 'earlier' is
+    the summary model, from the archive, once. A file that cannot be written (locked) raises, with nothing of this
+    memory left behind: the talk is saved again later. With compress_later (a list) no model call is made here: 'earlier' is
     cut to its limit for now and the text to shorten is put in the list, for compress_after once the lock is let go."""
+    added = set()  # archive rows this save put there; none known when the archive could not be read
     if len([e for e in memory['recent'] if not e.get('hidden')]) > MAX_RECENT:
+        before = _archived_ids(store, name, ref_id)
         store.sync_archive(name, ref_id, memory)
+        after = _archived_ids(store, name, ref_id)
+        if before is not None and after is not None:
+            added = after - before
     compress = _compressor(summaries, name)
     if compress_later is not None:
         compress = lambda text: compress_later.append(text) or ''
@@ -679,7 +704,21 @@ def _fold_and_save(store: MemoryStore, name: str, ref_id: str, memory: dict, sum
                 memory['long_term']['earlier'] = shorter[-EARLIER_CHARS:]
         except Exception as e:
             logger.warning(f"Living World: could not shorten {name}'s older memories ({e}); the newest part is kept")
-    store.save(name, ref_id, fold_old(memory, store, compress, branch))
+    try:
+        store.save(name, ref_id, fold_old(memory, store, compress, branch))
+    except Exception:
+        if added:  # else the archive would recall a memory the file never got
+            store.archive_for(name, ref_id).delete(sorted(added))
+        raise
+
+
+def _archived_ids(store: MemoryStore, name: str, ref_id: str) -> set[str] | None:
+    """The ids in this NPC's archive; None when it cannot be read (locked), which is not the same as empty."""
+    try:
+        store_db = store.archive_for(name, ref_id)
+        return set(store_db.ids()) if store_db.exists() else set()
+    except (sqlite3.Error, OSError):
+        return None
 
 
 def compress_after(store: MemoryStore, name: str, ref_id: str, summaries, later: list, written: str) -> None:
@@ -945,16 +984,19 @@ def _refused_payment(text: str, goods) -> bool:
 def add_promises(memory: dict, reply: str, day: int, stamp: dict | None = None, branch=None, refused=()) -> None:
     """Promises and debts the summary found: dates come from the game clock, the model only says how many days. These
     are the model's reading of the talk, so they are marked as such; anything the game recorded stays apart. refused:
-    goods of trades World refused in the talk (refused_goods); paying for them is no promise."""
+    goods of trades World refused in the talk (refused_goods); paying for them is no promise. A promise already there
+    keeps the same one from being added only in the loaded save's line (branch, timeline.py), and only while it stands, is
+    kept in this same reply, or was withdrawn (a debt the game took over): a debt paid long ago can be made again."""
     data = _summary_data(reply)
     done = [_norm(k) for k in data.get('kept') if isinstance(k, str)] if isinstance(data.get('kept'), list) else []
     stamp = stamp or {}
+    known = [_norm(f['text']) for f in memory['facts'] if _stands(f, branch)
+             or (f.get('status') == WITHDRAWN and timeline.usable(branch, f))]
     for fact in memory['facts']:
-        if fact.get('status') == 'open' and any(_same_promise(fact['text'], k) for k in done):
+        if _stands(fact, branch) and any(_same_promise(fact['text'], k) for k in done):
             fact.update(status='kept', settled_day=day)
             if stamp:
                 fact.update(settled_talk=stamp['talk'], settled_seq=stamp['seq'])
-    known = [_norm(f['text']) for f in memory['facts']]
     for item in data.get('promises') if isinstance(data.get('promises'), list) else []:
         text = str(item.get('text') or '').strip()[:MAX_FACT_CHARS] if isinstance(item, dict) else ''
         if not text or day < 0 or any(_same_promise(text, k) for k in known):
@@ -1009,7 +1051,7 @@ def _trade_keeps(text: str, gold: int, goods: list) -> bool:
     return False
 
 
-def settle_by_trade(memory: dict, texts, name: str, player: str, day: int, stamp: dict | None = None) -> list[str]:
+def settle_by_trade(memory: dict, texts, name: str, player: str, day: int, stamp: dict | None = None, branch=None) -> list[str]:
     """Open promises the game's own trade results in this talk kept (World's "X handed Y ...; it was handed over"
     lines): the player's by what they handed this NPC, the NPC's by what they handed the player. Each kept one is
     marked kept and remembered in one line, with how late it was. Returns the promises kept."""
@@ -1022,7 +1064,7 @@ def settle_by_trade(memory: dict, texts, name: str, player: str, day: int, stamp
     stamp = stamp or {}
     kept = []
     for fact in memory['facts']:
-        side = _promiser_side(fact, name, player) if fact.get('status') == 'open' else ''
+        side = _promiser_side(fact, name, player) if _stands(fact, branch) else ''
         if not side or not _trade_keeps(fact.get('text'), *handed[side]):
             continue
         fact.update(status='kept', settled_day=day, settled_by='trade', **({'settled_talk': stamp['talk'], 'settled_seq': stamp['seq']}
@@ -1082,8 +1124,18 @@ def is_debt(text: str) -> bool:
     return bool(_DEBT.search(text or ''))
 
 
-def open_promises(memory: dict) -> list[str]:
-    return [f['text'] for f in memory.get('facts', []) if f.get('status') == 'open' and not f.get('hidden_with')]
+def _stands(fact: dict, branch=None) -> bool:
+    """A promise made in the loaded save's line (branch, timeline.py) and open there: not settled, or only in a talk that
+    save never had."""
+    if not timeline.usable(branch, fact):
+        return False
+    settled = {'talk': fact.get('settled_talk'), 'seq': fact.get('settled_seq')}
+    return fact.get('status') == 'open' or (fact.get('status') == 'kept' and not timeline.usable(branch, settled))
+
+
+def open_promises(memory: dict, branch=None) -> list[str]:
+    """The texts of the open promises; with branch (timeline.current), only those of the loaded save's line."""
+    return [f['text'] for f in memory.get('facts', []) if _stands(f, branch) and not f.get('hidden_with')]
 
 
 WITHDRAWN = 'withdrawn'  # a debt whose custom event was taken back: kept, never shown
@@ -1101,14 +1153,14 @@ def add_debt(store: MemoryStore, name: str, ref_id: str, text: str, by: str, day
     try:
         with store.lock(name, ref_id):
             mem = store.load(name, ref_id)
-            if any(f.get('status') == 'open' and _same_promise(f.get('text', ''), text) for f in mem['facts']):
+            branch = timeline.current(store)
+            if any(_stands(f, branch) and _same_promise(f.get('text', ''), text) for f in mem['facts']):
                 return False
             fact = {'kind': 'promise', 'text': text, 'by': str(by or ''), 'day': _int(day), 'due_day': _int(due_day),
                     'status': 'open', 'source': 'custom event', 'custom_event': str(event_id or ''),
                     'effect_run': str(run or '')}
             if known:
                 fact['known'] = True
-            branch = timeline.current(store)
             fact.update(branch.stamp() if branch is not None else {})
             mem['facts'].append(fact)
             store.save(name, ref_id, mem)
@@ -1175,10 +1227,8 @@ def facts_text(memory: dict, game_facts: list[dict], today: int | None, player: 
     # after loading an earlier save: a promise made on a later day is not shown, one settled on a later day is open again
     later = lambda day: today is not None and 0 <= today < _int(day)
     # the same for a promise made, or kept, in a talk after the loaded save (timeline.py)
-    settled_aside = lambda f: not timeline.usable(branch, {'talk': f.get('settled_talk'), 'seq': f.get('settled_seq')})
     promises = [f for f in memory.get('facts', []) if not later(f.get('day', -1)) and not f.get('hidden_with') and timeline.usable(branch, f)
-                and (f.get('status') == 'open' or (f.get('status') == 'kept' and settled_aside(f))
-                     or (f.get('status') in ('kept', 'lapsed') and later(f.get('settled_day', -1))))
+                and (_stands(f, branch) or (f.get('status') in ('kept', 'lapsed') and later(f.get('settled_day', -1))))
                 and (debts or not is_debt(f.get('text', '')))]
     overdue = lambda f: today is not None and 0 <= f.get('due_day', -1) < today
     rows += [(3 if overdue(f) else 2, 1, _promise_line(f, player, name, today)) for f in sorted(promises, key=lambda f: not overdue(f))]
@@ -1562,11 +1612,19 @@ def _ask_summary(summaries, said: str, prompt: str, who: str) -> str:
 
 
 def _peek(store: MemoryStore, name: str, ref_id: str) -> dict:
-    """A memory only read, never saved back: a locked file reads as empty here."""
+    """A memory only read, never saved back: a locked file reads as empty here. Memories and promises of a talk the loaded
+    save never had (timeline.py) are left out: from them the NPC would know the player's name, or the character sheet list
+    a debt. name_known, when the file says where 'earlier' has the name from, is True or False here."""
     try:
-        return store.load(name, ref_id)
+        memory = store.load(name, ref_id)
     except OSError:
         return empty()
+    branch = timeline.current(store)
+    for key in ('facts', 'recent'):
+        memory[key] = [item for item in memory[key] if timeline.usable(branch, item)]
+    if isinstance(memory.get('name_known'), list):
+        memory['name_known'] = bool(memory['long_term'].get('earlier')) and any(timeline.usable(branch, item) for item in memory['name_known'])
+    return memory
 
 
 def compact_dialogue(events: list, ctx: dict, store: MemoryStore) -> list:
@@ -1621,7 +1679,7 @@ def _compact_locked(event, text, said, npc, player, day, hour, ctx, store, branc
     memory = _peek(store, npc.name, npc.ref_id)
     if any(e.get('dialogue') == source for e in memory['recent']):
         return
-    reply = _ask_summary(ctx['summaries'], said[-MAX_DIALOGUE_CHARS:], _summary_prompt(npc, player, ctx, memory),
+    reply = _ask_summary(ctx['summaries'], said[-MAX_DIALOGUE_CHARS:], _summary_prompt(npc, player, ctx, memory, branch),
                          f"the earlier dialogue of {npc.name}")
     if not reply or not parse_summary(reply, [npc.name])[0]:
         return  # the talk's end saves these lines with the talk
@@ -1742,7 +1800,7 @@ def _compact_one(event, text: str, said: str, npc, player: str, day: int, hour: 
     if not ask:
         return None
     if reply is None:
-        reply = _ask_summary(ctx['summaries'], said[-MAX_DIALOGUE_CHARS:], _summary_prompt(npc, player, ctx, memory),
+        reply = _ask_summary(ctx['summaries'], said[-MAX_DIALOGUE_CHARS:], _summary_prompt(npc, player, ctx, memory, branch),
                              f"the earlier dialogue of {npc.name}")
     memory_line, feelings = parse_summary(reply, [npc.name]) if reply else ('', {})
     if not memory_line:
@@ -1764,9 +1822,9 @@ def _compact_one(event, text: str, said: str, npc, player: str, day: int, hour: 
     return _compacted_event(npc.name, player, memory_line, feeling)
 
 
-def _summary_prompt(npc, player: str, ctx: dict, memory: dict) -> str:
+def _summary_prompt(npc, player: str, ctx: dict, memory: dict, branch=None) -> str:
     return SUMMARY_PROMPT.format(names=npc.name, game='Skyrim', player=player, language=ctx.get('language', 'English'),
-                                 promises=json.dumps(open_promises(memory), ensure_ascii=False),
+                                 promises=json.dumps(open_promises(memory, branch), ensure_ascii=False),
                                  bios=f"{npc.name}: {getattr(npc, 'bio', '')}")
 
 
@@ -1886,10 +1944,11 @@ def retext(entry: dict, text: str) -> None:
         entry['replaces'] = (replaces + [old])[-REPLACES_MAX:]
 
 
-def thin_flag(memory: dict, flag: str, keep_first: bool = False, keep_last: int = 1, total_key: str = '') -> None:
+def thin_flag(memory: dict, flag: str, keep_first: bool = False, keep_last: int = 1, total_key: str = '', branch=None) -> None:
     """Only the first (keep_first) and the latest keep_last memories of a flag stay flagged; the ones between lose the
-    flag (keeping its importance) and are counted, with total_key's sum, on the latest: "(and N earlier ...)"."""
-    items = [e for e in memory['recent'] if flag in (e.get('flags') or []) and not e.get('hidden')]
+    flag (keeping its importance) and are counted, with total_key's sum, on the latest: "(and N earlier ...)". Only
+    memories of the loaded save's line (branch, timeline.py) count: what is set aside stays as it is."""
+    items = [e for e in memory['recent'] if flag in (e.get('flags') or []) and not e.get('hidden') and timeline.usable(branch, e)]
     middle = items[(1 if keep_first else 0):len(items) - keep_last]
     if not middle:
         return
@@ -1908,11 +1967,13 @@ def thin_flag(memory: dict, flag: str, keep_first: bool = False, keep_last: int 
     retext(latest, (body + f" (and {count} earlier time{'s' if count > 1 else ''}{extra})")[:MAX_ENTRY_CHARS])
 
 
-def cap_flagged(memory: dict) -> None:
+def cap_flagged(memory: dict, branch=None) -> None:
     """At most ALWAYS_CAP flagged memories in the list: past that, the oldest of the flag with the most entries merge
-    into its newest older one, "(and N earlier times: day a, day b)", keeping the text of the newest of them."""
+    into its newest older one, "(and N earlier times: day a, day b)", keeping the text of the newest of them. Only
+    memories of the loaded save's line (branch, timeline.py) count and merge."""
     while True:
-        flagged = [e for e in memory['recent'] if any(f in KEEP_FLAGS for f in e.get('flags') or []) and not e.get('hidden')]
+        flagged = [e for e in memory['recent'] if any(f in KEEP_FLAGS for f in e.get('flags') or []) and not e.get('hidden')
+                   and timeline.usable(branch, e)]
         if len(flagged) <= ALWAYS_CAP:
             return
         by_flag = {}
@@ -1935,7 +1996,9 @@ def _compacted_event(name: str, player: str, memory_line: str, feeling: str) -> 
 
 
 def summarize(ctx: dict, store: MemoryStore) -> bool:
-    """The 'summarize' hook: saves this conversation into each witness's memory. Always handles the save."""
+    """The 'summarize' hook: saves this conversation into each witness's memory. Always handles the save. ctx failed, when
+    the caller gives that list, gets the names this talk was not saved for: the summary request failed (no reply after
+    every try), or nothing could be written (a locked file). The caller keeps the talk for them and saves it later."""
     summaries = ctx['summaries']
     threads = summaries.get_threads_for_summarization(ctx['messages'], ctx['npcs_in_conversation'])
     wanted = {c.name: c for c in ctx['npcs_to_summarize']}
@@ -1954,15 +2017,48 @@ def summarize(ctx: dict, store: MemoryStore) -> bool:
     saved: dict[str, str] = {}  # name -> the memory text this talk saved for them (for ShareConversation)
     # read before the groups run: saving a witness's menu memory drops her menu lines (finish_menu), and the mark with them
     intimate = {name.lower() for name in wanted if menu_dialogue.intimate(file_name(name))}
+    written: set[str] = set()  # the NPCs whose file has this talk now
     for group in summaries.group_shared_threads(threads):
         try:
             _summarize_group(group, threads, wanted, store, ctx, summaries, player, day, hour, is_minor, diary_for,
-                             unrecognised, branch, menu_dialogue, saved)
+                             unrecognised, branch, menu_dialogue, saved, written)
         except Exception as e:  # one group's failure must not cost the other groups their memories
             logger.warning(f"Living World: the talk of {', '.join(group)} could not be saved ({e}); the others are kept")
+            _not_saved(ctx, [name for name in group if name not in written])
+    if not ctx.get('is_reload') and not ctx.get('departed'):  # (else the thread goes on being used)
+        _leave_out_menu_lines(ctx, player)
     if not ctx.get('is_reload'):
         deliver_shares(store, ctx.get('pending_shares'), saved, day, hour, ctx.get('share_adult'), intimate)
     return True
+
+
+def _not_saved(ctx: dict, names) -> None:
+    """Notes the names this talk is not saved for, once each, when the caller keeps the talk for them (ctx failed)."""
+    if isinstance(ctx.get('failed'), list):
+        ctx['failed'].extend(name for name in names if name not in ctx['failed'])
+
+
+def _leave_out_menu_lines(ctx: dict, player: str) -> None:
+    """A talk kept for later (ctx failed) must not hold the menu lines its NPC spoke during it when they also wait for the
+    next talk (menu_dialogue marks them used only with the lines from before the talk, which were not saved either): she
+    would remember them twice. Their events become the short note of menu_dialogue.replace_events. Never raises."""
+    from . import menu_dialogue
+    plain = lambda text: re.sub(r'[^a-z0-9]+', ' ', str(text).lower()).strip()
+    try:
+        for name in ctx.get('failed') or []:
+            entry = menu_dialogue._talk_pending.get(file_name(name))
+            shown_until = (entry or {}).get('delivered') or 0
+            if not entry or shown_until <= entry['upto']:
+                continue
+            waiting = menu_dialogue.pending(lw_state._read(menu_dialogue.FILE), entry['base'], entry['upto'], player)
+            lines = [plain(l['line']) for l in waiting if l['time'] <= shown_until and len(plain(l['line'])) > 8]
+            for index in range(len(ctx['messages'])):
+                events = getattr(ctx['messages'][index], '_UserMessage__ingame_events', None)
+                for at, event in enumerate(events if isinstance(events, list) else []):
+                    if any(line in plain(event) for line in lines):
+                        events[at] = f"{COMPACTED} {name} and {player} talked in the game's own dialogue; {name}'s memories hold what was said."
+    except Exception as e:
+        logger.warning(f"Living World: menu dialogue could not be taken out of the talk kept for later ({e})")
 
 
 def deliver_shares(store: MemoryStore, shares, saved: dict[str, str], day: int, hour: int, adult=None,
@@ -2002,10 +2098,10 @@ def deliver_shares(store: MemoryStore, shares, saved: dict[str, str], day: int, 
 
 
 def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day, hour, is_minor, diary_for, unrecognised,
-                     branch, menu_dialogue, saved: dict | None = None) -> None:
+                     branch, menu_dialogue, saved: dict | None = None, written: set | None = None) -> None:
     """summarize for one group of NPCs who share a thread. Menu dialogue this talk showed for them (menu_dialogue.prepare)
     is made into a separate memory of each in the same request; a talk with no line at all, a trim mid-talk, a talk among
-    NPCs or a summary that fails leaves those lines for the next talk."""
+    NPCs or a summary that fails leaves those lines for the next talk. written gets the names whose file has the talk."""
     params = threads[group[0]]
     hooded = {name for name in group if unrecognised(wanted[name])}
     nameless = ctx.get('nameless') or (lambda character: False)  # never learned the player's name (npc_block.nameless)
@@ -2022,6 +2118,7 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
     reply = ''
     records = []
     story = {}
+    talk_kept = False  # the caller saves the talk itself later
     menu, menu_names = {}, []
     if talk and not ctx.get('is_radiant') and not ctx.get('is_reload'):
         menu_names = menu_dialogue.pending_names(group)
@@ -2039,7 +2136,7 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
     else:
         bios = '\n'.join(f"{c.name}: {getattr(c, 'bio', '')}" for c in params.characters)
         template = RADIANT_PROMPT if ctx.get('is_radiant') else SUMMARY_PROMPT
-        known = sorted({p for name in group for p in open_promises(_peek(store, name, wanted[name].ref_id))})
+        known = sorted({p for name in group for p in open_promises(_peek(store, name, wanted[name].ref_id), branch)})
         prompt = template.format(names=', '.join(group), game='Skyrim', player=player, promises=json.dumps(known, ensure_ascii=False),
                                  language=ctx.get('language', 'English'), bios=bios)
         # a child is never rated on what wins them over
@@ -2066,6 +2163,9 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
         records = trade_records(_talk_lines(params.messages), group, player)
         said = mark_refused(said) + (RECORD_ASK.format(records=records_text(records, player)) if records else '')
         reply = _ask_summary(summaries, said, prompt, f"the talk of {', '.join(group)}")
+        if not reply:  # the caller keeps the talk and tries again later
+            _not_saved(ctx, group)
+            talk_kept = isinstance(ctx.get('failed'), list) and bool(_player_lines(talk))
         text, feelings = parse_summary(reply, group)
         menu = menu_dialogue.parse_menu(reply, menu_names) if menu_names else {}
         story = parse_story(reply)
@@ -2092,8 +2192,9 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
     entry.update(story)
     if ctx.get('is_radiant'):
         entry['radiant'] = True  # among NPCs only: not a talk with the player
-    if ctx.get('is_reload'):
-        entry['reload'] = True  # saved by a trim mid-talk: the same talk goes on
+    if ctx.get('is_reload') or talk_kept:
+        # saved by a trim mid-talk: the same talk goes on; or only the menu dialogue before a talk that is saved later
+        entry['reload'] = True
     if saved is not None:
         saved.update({name: text for name in group})
     for name in group:
@@ -2113,8 +2214,11 @@ def _summarize_group(group, threads, wanted, store, ctx, summaries, player, day,
                 own_ctx = dict(ctx, talk_texts=_thread_texts(params.messages), player=player, mask_word=MASK_WORDS.get(who))
                 _save_talk(store, name, npc, own_entry, own_reply, own_feelings, day, own_ctx, summaries, is_minor, diary_for,
                            parse_moods(own_reply, group) if own_reply else {}, branch)
-        except Exception as e:
+            if written is not None:
+                written.add(name)
+        except Exception as e:  # their file was not written (the last thing in _save_talk that can fail)
             logger.warning(f"Living World: this talk could not be saved for {name} ({e}); the others are kept")
+            _not_saved(ctx, [name])
 
 
 def _save_menu(store: MemoryStore, name: str, npc, entry: dict | None, summaries, branch=None) -> bool:
@@ -2140,12 +2244,9 @@ def _save_menu(store: MemoryStore, name: str, npc, entry: dict | None, summaries
 
 def _save_talk(store: MemoryStore, name: str, npc, entry: dict, reply: str, feelings: dict, day: int, ctx: dict, summaries,
                is_minor, diary_for, moods: dict | None = None, branch=None) -> None:
-    """One witness's part of summarize, with their memory file's lock held."""
-    try:
-        memory = store.load(name, npc.ref_id)
-    except OSError as e:  # locked: saving now would replace the whole file with this one talk
-        logger.warning(f"Living World: {name}'s memory is locked ({e}); this talk is not saved for them")
-        return
+    """One witness's part of summarize, with their memory file's lock held. Raises when nothing was written (a locked file;
+    saving over one that cannot be read would replace it with this one talk); never once the memory is in the file."""
+    memory = store.load(name, npc.ref_id)
     added = dict(entry)
     if 'shared' in added and not isinstance(added.get('text'), str):
         added['text'] = store.shared_text(added['shared'])  # as load() gives it, so a gift note or merge count has a base
@@ -2167,23 +2268,23 @@ def _save_talk(store: MemoryStore, name: str, npc, entry: dict, reply: str, feel
     if not ctx.get('is_radiant') and not ctx.get('is_reload') and first_contact(memory):
         archive.add_flag(added, 'first_meeting')  # their first talk with the player: how they met
     memory['recent'].append(added)
-    if not ctx.get('is_radiant') and not ctx.get('is_reload'):  # a trim mid-talk is not a new talk
+    if not ctx.get('is_radiant') and not added.get('reload'):  # a trim mid-talk is not a new talk
         memory['talks'] = max(memory.get('talks', 0), _player_talks(memory) - 1) + 1
     if reply and not ctx.get('is_radiant'):
         _link_promises(added, memory, reply, day, stamp, branch, refused_goods(ctx.get('talk_texts')))
         if not is_minor(npc):
             add_profile(memory, reply, name)
     if not ctx.get('is_radiant') and ctx.get('talk_texts'):  # gold or goods really handed over keep a promise that named them
-        for text in settle_by_trade(memory, ctx['talk_texts'], name, ctx.get('player') or '', day, stamp):
+        for text in settle_by_trade(memory, ctx['talk_texts'], name, ctx.get('player') or '', day, stamp, branch):
             logger.log(23, f"Living World: a trade in this talk kept a promise of {name}'s: {text}")
-    thin_flag(memory, 'gift', keep_last=2, total_key='gift_gold')
+    thin_flag(memory, 'gift', keep_last=2, total_key='gift_gold', branch=branch)
     if feelings.get(name):
         _set_feeling(memory, feelings[name], day, stamp)
     record_mood(memory, (moods or {}).get(name, ''), feelings.get(name, ''), day, added.get('hour', -1), added.get('importance'), stamp)
     if stamp:
         _settle_timeline(store, name, npc.ref_id, memory, branch)
     if diary_for(npc):
-        write_diary(store, name, npc.ref_id, memory, summaries, day, ctx.get('language', 'English'), stamp)
+        write_diary(store, name, npc.ref_id, memory, summaries, day, ctx.get('language', 'English'), stamp, branch)
     _fold_and_save(store, name, npc.ref_id, memory, summaries, branch)
     try:  # the memory is saved: a character sheet that cannot be written must not undo that
         save_lasting(name, npc, reply, ctx, store)
@@ -2275,7 +2376,7 @@ def recall(store: MemoryStore, name: str, ref_id: str, memory: dict, query: str,
         rows = [r for r in store_db.rows() if r['id'] not in in_recent and not later(r.get('day', -1)) and r.get('text')
                 and timeline.usable(branch, r)]
         rows = archive.search_rows(rows)  # on the request thread: a huge archive must not hold up the reply
-        ranked = archive.rank(query, rows, today, open_promises(memory), embed.current(), limit * 3, here=here)
+        ranked = archive.rank(query, rows, today, open_promises(memory, branch), embed.current(), limit * 3, here=here)
         store_db.store_vectors(rows)
         lines = arcs.lines_for(store_db, [row for _, row in ranked], lambda r: timeline.usable(branch, r)) if any(
             row.get('arc') for _, row in ranked) else {}
@@ -2297,20 +2398,41 @@ def recall(store: MemoryStore, name: str, ref_id: str, memory: dict, query: str,
         return []
 
 
+def _last_diary_day(store: MemoryStore, name: str, ref_id: str, memory: dict, branch=None) -> int:
+    """The last day of the loaded save's line that had its turn in the diary: noted in the memory file, or in the archive
+    (an entry whose talk could not be saved, or of a line the player came back to)."""
+    noted = {'talk': memory.get('diary_talk'), 'seq': memory.get('diary_seq')}
+    days = [_int(memory.get('diary_day'), -1) if timeline.usable(branch, noted) else -1]
+    try:
+        store_db = store.archive_for(name, ref_id)
+        if store_db.exists():
+            days += [_int(r.get('day')) for r in store_db.rows(hidden=None) if r.get('type') == 'diary' and timeline.usable(branch, r)]
+    except (sqlite3.Error, OSError):
+        pass
+    return max(days)
+
+
 def write_diary(store: MemoryStore, name: str, ref_id: str, memory: dict, summaries, day: int, language: str = 'English',
-                stamp: dict | None = None) -> str:
+                stamp: dict | None = None, branch=None) -> str:
     """A follower's diary entry (follower diary setting, off by default): at most one per game day, written for the
     latest earlier day that has memories and no entry yet, in one extra summary call, and kept in the archive as a memory
-    of its own (type diary). memory['diary_day'] is moved on even if the call fails, so a day is never asked twice."""
+    of its own (type diary). memory['diary_day'] is moved on even if the call fails, so a day is never asked twice. With
+    branch (timeline.current) only memories of the loaded save's line are written about, and a day another line's diary
+    reached does not count."""
     if day < 0:
         return ''
-    last = _int(memory.get('diary_day'), -1)
-    past = [e for e in memory.get('recent', []) if last < _int(e.get('day')) < day and not e.get('hidden') and not e.get('reload')]
+    last = _last_diary_day(store, name, ref_id, memory, branch)
+    past = [e for e in memory.get('recent', []) if last < _int(e.get('day')) < day and not e.get('hidden') and not e.get('reload')
+            and timeline.usable(branch, e)]
     if not past:
         return ''
     target = max(e['day'] for e in past)
     lines = [_line(e, store) for e in past if e['day'] == target]
     memory['diary_day'] = target
+    for key in ('talk', 'seq'):
+        memory.pop(f'diary_{key}', None)
+        if stamp and key in stamp:
+            memory[f'diary_{key}'] = stamp[key]
     try:
         reply = summaries.summarize_conversation('\n'.join(lines), DIARY_PROMPT.format(name=name, game='Skyrim', language=language))
     except Exception as e:
@@ -2636,7 +2758,8 @@ def add_memory(store: MemoryStore, name: str, ref_id: str, text: str, source: st
     """Adds one memory to this NPC's memory (by name and ref id, as their memory file is named), in time order, and
     returns its id ('' when nothing was added). source: seen, told (told_by: who told them), rumour or own. day is dated
     like the memories (the game's day + 1); None takes today from conversation.json. key: an id of what it is about (a
-    world event): a key this NPC already has is never added again. Stamped with the running talk of the save's timeline
+    world event): a key this NPC already has is never added again; one they only have from a talk the loaded save never
+    had (timeline.py) does not count. Stamped with the running talk of the save's timeline
     when there is one. No model call and no folding (the next talk's save folds). Never raises."""
     text = ' '.join(str(text or '').split())[:MAX_ENTRY_CHARS]
     if not text or not name:
@@ -2651,7 +2774,9 @@ def add_memory(store: MemoryStore, name: str, ref_id: str, text: str, source: st
         except OSError:
             return ''
         key = str(key or '')[:120]
-        if key and (key in memory.get('keys', []) or any(e.get('key') == key for e in memory['recent'])):
+        branch = timeline.current(store)
+        having = [e for e in memory['recent'] if key and e.get('key') == key]
+        if any(timeline.usable(branch, e) for e in having) or (key and not having and key in memory.get('keys', [])):
             return ''
         entry = {'day': _int(day), 'hour': _int(hour), 'text': text, 'witnesses': [name], 'source': source,
                  'type': kind if kind in archive.TYPES and kind != 'diary' else 'knowledge'}
@@ -2667,11 +2792,11 @@ def add_memory(store: MemoryStore, name: str, ref_id: str, text: str, source: st
             entry['unrecognised'] = True  # names the player as a hooded stranger (connection_line)
         for flag in (f for f, on in (flags or {}).items() if on and f in archive.FLAG_FLOORS):
             archive.add_flag(entry, flag)  # a fixed "always important" flag (a death they saw or were told by family)
-        branch = timeline.current(store)
         entry.update(branch.stamp() if branch is not None else {})
         if key:
             entry['key'] = key
-            memory['keys'] = (memory.get('keys', []) + [key])[-MAX_KEYS:]
+            memory['keys'] = ([k for k in memory.get('keys', []) if k != key] + [key])[-MAX_KEYS:]
+        _replace_aside(store, name, ref_id, memory, entry, having)
         at = len(memory['recent'])
         while at > 0 and (memory['recent'][at - 1].get('day', -1), memory['recent'][at - 1].get('hour', -1)) > (entry['day'], entry['hour']):
             at -= 1
@@ -2684,6 +2809,22 @@ def add_memory(store: MemoryStore, name: str, ref_id: str, text: str, source: st
             logger.warning(f"Living World: could not add a memory for {name} ({e})")
             return ''
         return archive.entry_id(entry)
+
+
+def _replace_aside(store: MemoryStore, name: str, ref_id: str, memory: dict, entry: dict, aside: list[dict]) -> None:
+    """entry takes the place of a set-aside memory that is the same word for word and from the same hour: two memories with
+    one id would share one archive row, the set-aside one's, and the new one could never be recalled or forgotten."""
+    memory_id = archive.entry_id(entry)
+    copies = [e for e in aside if archive.entry_id(e) == memory_id]
+    if not copies:
+        return
+    memory['recent'] = [e for e in memory['recent'] if not any(e is c for c in copies)]
+    try:
+        store_db = store.archive_for(name, ref_id)
+        if store_db.exists():
+            store_db.delete([memory_id])  # stored again, with the running talk, when the memory is saved
+    except sqlite3.Error as e:
+        logger.warning(f"Living World: could not renew a memory of {name} in the archive ({e})")
 
 
 # Save-and-reload safety (timeline.py): memories of talks after the loaded save are set aside, and once the new

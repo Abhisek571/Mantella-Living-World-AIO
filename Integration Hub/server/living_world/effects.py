@@ -58,6 +58,7 @@ NOTES = {'unseen': "(Nobody else around noticed it: only the people in this conv
          'deal': "(Both sides agreed to it: the debt stands until it is paid.)"}
 SHOWN_NOTE = "(Everyone here was shown proof of it.)"
 PREFIX_ORDER = ('unseen', 'proof', 'deal')
+NO_DAY = -1  # for a deal edited or restored on the page: the last talk's day may be too old for the game by then
 
 
 # --- reading what was typed -------------------------------------------------------------------------------------------
@@ -347,7 +348,7 @@ def _debt_holders(store, deal: dict, row: dict) -> list[tuple[dict, bool]]:
 
 
 def _deal_of(row: dict) -> dict | None:
-    return parse_deal(row.get('text', ''), row.get('player') or '', deals.sole_npc(row.get('npcs')))
+    return parse_deal(row.get('text', ''), row.get('player') or '', deals.sole_npc(row.get('npcs')), deals.names_of(row.get('npcs')))
 
 
 def apply_deal(store, row: dict, state: dict) -> bool:
@@ -360,7 +361,7 @@ def apply_deal(store, row: dict, state: dict) -> bool:
             _add_debt(store, holder, deal, row, state, known)
     first = int(row.get('runs') or 0) <= 1  # an edit, maybe days later, agrees on it anew
     request = deals.from_event(store, row, f"{row['id']}-{int(row.get('runs') or 0)}",
-                               row.get('game_time') if first else lw_state.load_today())
+                               row.get('game_time') if first else NO_DAY)
     if request:
         state['request'] = request
     return bool(deal or request)
@@ -383,7 +384,7 @@ def restore_deal(store, row: dict, state: dict) -> None:
         state['restored'] = int(state.get('restored') or 0) + 1
         state.pop('answer', None)
         again = f"{state['request'].split('-r')[0]}-r{state['restored']}"
-        state['request'] = deals.from_event(store, row, again, lw_state.load_today())
+        state['request'] = deals.from_event(store, row, again, NO_DAY)
 
 
 def answer_deal(store, row: dict, results: dict) -> bool:

@@ -50,7 +50,7 @@ class Papyrus(ast.NodeTransformer):
     def visit_Compare(self, node):
         self.generic_visit(node)
         if isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
-            equal = call('same', node.left, node.comparators[0])
+            equal = call('same_text', node.left, node.comparators[0])
             return equal if isinstance(node.ops[0], ast.Eq) else ast.UnaryOp(ast.Not(), equal)
         return node
 
@@ -66,6 +66,7 @@ def expression(code):
         part = parts[i].replace('&&', ' and ').replace('||', ' or ')
         part = re.sub(r'!(?!=)', ' not ', part)
         part = re.sub(r'\bas (\w+)', r'** AS_\1', part)
+        part = re.sub(r'\bnew \w+\[(\w+)\]', r'[None] * \1', part)
         part = re.sub(r'\btrue\b', 'True', part)
         part = re.sub(r'\bfalse\b', 'False', part)
         parts[i] = re.sub(r'\bfrom\b', 'from_', part)
@@ -107,6 +108,7 @@ def translate(source):
         elif word == 'Return':
             body.append('    ' * depth + f'return {expression(line[6:])}')
         else:
+            line = re.sub(r'^[A-Za-z_]\w*(?:\[\])? (\w+)$', r'\1 = None', line)  # declared without a value
             declared = re.match(r'[A-Za-z_]\w*(?:\[\])? (\w+ = .*)$', line)
             body.append('    ' * depth + expression(declared[1] if declared else line))
     return '\n'.join(head + body)
@@ -213,6 +215,7 @@ class Files:
     def GetPathIntValue(self, file, path, missing=0): return int(v) if isinstance(v := self._at(file, path), (int, float)) else missing
     def GetPathFloatValue(self, file, path, missing=0.0): return float(v) if isinstance(v := self._at(file, path), (int, float)) else missing
     def PathCount(self, file, path): return len(v) if isinstance(v := self._at(file, path), list) else -1
+    def ClearPathIndex(self, file, path, index): self._at(file, path).pop(index)
     def SetRawPathValue(self, file, path, raw): self.files.setdefault(file, {})[path.strip('.')] = json.loads(raw)
 
 
@@ -230,13 +233,14 @@ class Game:
         self.player = Person(self, 'Kai', 0x14, gold=5000)
         quiet = Namespace(IsRunning=lambda: False)
         world = {
-            'StorageUtil': self.storage, 'JsonUtil': self.json, 'add': add, 'same': same, 'cast': cast, 'PlayerRef': self.player,
-            'Math': Namespace(Floor=math.floor, Ceiling=math.ceil, Abs=abs),
+            'StorageUtil': self.storage, 'JsonUtil': self.json, 'add': add, 'same_text': same, 'cast': cast, 'PlayerRef': self.player,
+            'Math': Namespace(Floor=math.floor, Ceiling=math.ceil, Abs=abs, LogicalAnd=lambda a, b: a & b, LogicalOr=lambda a, b: a | b,
+                              LeftShift=lambda a, by: a << by, RightShift=lambda a, by: a >> by),
             'Utility': Namespace(GetCurrentGameTime=lambda: self.day, GetCurrentRealTime=lambda: self.real, Wait=lambda s: None,
                                  IsInMenuMode=lambda: False),
             'Game': Namespace(GetPlayer=lambda: self.player, GetFormFromFile=lambda form, plugin: self.forms.get((form, plugin), quiet)),
             'Debug': Namespace(Notification=self.notes.append),
-            'StringUtil': Namespace(GetLength=len, Substring=lambda s, at, n=0: s[at:at + n] if n else s[at:],
+            'StringUtil': Namespace(GetLength=len, Substring=lambda s, at, n=0: s[at:at + n] if n else s[at:], GetNthChar=lambda s, at: s[at],
                                     Find=lambda s, what, at=0: s.lower().find(what.lower(), at)),
             'SkyMessage': Namespace(Show=self.show), 'RegisterForSingleUpdate': lambda s: None,
             'RegisterForSingleUpdateGameTime': lambda h: None, 'RegisterForModEvent': lambda event, name: None, **fakes}

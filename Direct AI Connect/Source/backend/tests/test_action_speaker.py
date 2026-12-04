@@ -132,8 +132,14 @@ check('argument-less action without speaker: as stock', out == [{'identifier': '
 out = parse([call('Trade', {'kind': 'ask_gold', 'amount': 50, 'speaker': 'Bjorlam'})], Characters(['Bjorlam']))
 check('one-to-one: a stray speaker is dropped, the game picks as before', out == [{'identifier': 'mantella_mlww_trade', 'arguments': {'kind': 'ask_gold', 'amount': 50}}], out)
 FM._last_tool_calls = [{'identifier': 'mantella_npc_follow', 'speaker': 'Bjorlam'}]
-check('duplicate filter ignores who does it (as stock: identifier and arguments)',
-      FM.parse_function_calls([call('Follow', {'speaker': 'Skulvar'})], GROUP, None) == [])
+check('the same action by another NPC is not a repeat', len(FM.parse_function_calls([call('Follow', {'speaker': 'Skulvar'})], GROUP, None)) == 1)
+check('the same action by the same NPC is a repeat', FM.parse_function_calls([call('Follow', {'speaker': 'Skulvar'})], GROUP, None) == [])
+check('a call that names nobody: compared as in stock', FM.parse_function_calls([call('Follow', None)], GROUP, None) == [])
+same_trade = {'kind': 'give_gold', 'amount': 5}
+FM._last_tool_calls = []
+first = FM.parse_function_calls([call('Trade', dict(same_trade, speaker='Bjorlam'))], GROUP, None)
+second = FM.parse_function_calls([call('Trade', dict(same_trade, speaker='Skulvar'))], GROUP, None)
+check('equal arguments by two NPCs: both go to the game', [c[0]['speaker'] for c in (first, second) if c] == ['Bjorlam', 'Skulvar'], (first, second))
 check('match_npc_name: empty text matches nobody', fm.match_npc_name('  ', ['A']) is None)
 
 # ---------- conversation.py helpers ----------

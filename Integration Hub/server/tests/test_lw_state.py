@@ -80,6 +80,20 @@ facts = lw_state.game_facts({'name': 'Lydia', 'fact_healed': '40|-1|3|You healed
                              'FACT_UPPER': '42|-1|2|Key case does not matter', 'other': '1|2|3|not a fact', 'fact_num': 5}, 42)
 check('expired, broken and other keys left out', [f['text'] for f in facts] == ['You healed Lydia', 'Key case does not matter', 'Ate stew'], facts)
 check('no expiry check without a day', len(lw_state.game_facts({'fact_old': '10|20|2|Gone by now'}, None)) == 1)
+later = {'fact_a': '43|-1|2|after midnight', 'fact_b': '44|-1|2|from a later save', 'fact_c': '-1|-1|2|no date'}
+check('a fact of a later save is left out, one from after midnight is kept',
+      [f['text'] for f in lw_state.game_facts(later, 42)] == ['no date', 'after midnight'], lw_state.game_facts(later, 42))
+check('no later-day check without a day', len(lw_state.game_facts(later, None)) == 3)
+with tempfile.TemporaryDirectory() as tmp:
+    lw_state.DATA_DIR = tmp
+    (Path(tmp) / 'npc').mkdir()
+    (Path(tmp) / 'conversation.json').write_text(json.dumps({'string': {'player': 'Vega'}}), encoding='utf-8')
+    for base, owner in (('000901', 'Inga'), ('000902', 'vega'), ('000903', '')):
+        (Path(tmp) / 'npc' / f'{base}.json').write_text(json.dumps({'int': {'minor': 0}, 'string': {
+            'name': 'Hulda', 'player': owner, 'fact_mlwf_party': "-1|-1|2|In Inga's party."}}), encoding='utf-8')
+    has_fact = {base: 'fact_mlwf_party' in lw_state.load_npc(base) for base in ('000901', '000902', '000903')}
+    check("another character's module facts are left out, the current one's and unknown ones kept",
+          has_fact == {'000901': False, '000902': True, '000903': True} and lw_state.load_npc('000901').get('minor') == 0, has_fact)
 check('a text may hold the separator', lw_state.game_facts({'fact_x': '1|-1|1|a|b'}, 5)[0]['text'] == 'a|b')
 check('no npc means no facts', lw_state.game_facts(None, 5) == [])
 

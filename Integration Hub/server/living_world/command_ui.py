@@ -45,7 +45,7 @@ SETTING_HELP = {
 
 # hover text of the Absolute commands buttons (ui_help.button_tips), by elem_id
 BUTTON_TIPS = {
-    'lw-b-commands-refresh': "Reads the absolute commands of the picked save again. Changes nothing.",
+    'lw-b-commands-refresh': "Reads the list of saves and the absolute commands of the picked save again. Changes nothing.",
     'lw-b-save-command-settings': "Saves the three command settings above. Used from the next command you give.",
 }
 
@@ -83,5 +83,6 @@ def build(gr, conversations_dir=memory_ui.DEFAULT_CONVERSATIONS, settings_path: 
         return ui_overrides._notify(gr, 'Saved. The next command uses these settings.')
 
     world.change(lambda w: commands_html(records(w)), inputs=[world], outputs=[listing])
-    refresh.click(lambda w: commands_html(records(w)), inputs=[world], outputs=[listing])
+    refresh.click(lambda w: memory_ui.saves_reread(gr, w, conversations_dir), inputs=[world], outputs=[world]).then(
+        lambda w: commands_html(records(w)), inputs=[world], outputs=[listing])
     save_btn.click(save, inputs=[hours, limit, check], outputs=[said])

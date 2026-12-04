@@ -19,8 +19,8 @@ REL = 'src/conversation/conversation.py'
 source = (BACKEND / REL).read_text(encoding='utf-8')
 tree = ast.parse(source)
 pattern = [n for n in tree.body if isinstance(n, ast.Assign) and any(getattr(t, 'id', '') == 'LOOK_REQUEST' for t in n.targets)]
-helper = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'image_reason']
-check('helpers present', len(pattern) == 1 and len(helper) == 1)
+helper = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('image_reason', 'reply_client', 'drop_image_requests')]
+check('helpers present', len(pattern) == 1 and len(helper) == 3)
 space = {'re': re}
 exec(compile(ast.Module(body=pattern + helper, type_ignores=[]), REL, 'exec'), space)
 image_reason = space['image_reason']
@@ -40,18 +40,30 @@ method = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_
 for m in method:
     m.decorator_list = []
 node = ast.ClassDef(name='Conversation', bases=[], keywords=[], body=method, decorator_list=[])
-ns = {'logger': log, 'image_reason': image_reason}
+ns = {'logger': log, 'image_reason': image_reason, 'reply_client': space['reply_client']}
 exec(compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), REL, 'exec'), ns)
 Conv = ns['Conversation']
 
 class Client:
     def __init__(self, mode): self._vision_mode, self.asked = NS(value=mode), 0
-    def enable_vision_for_next_call(self): self.asked += 1
+    def enable_vision_for_next_call(self):
+        self.asked += 1
+        self._enable_vision_next_call = True
 
-def talk_with(mode, location='Whiterun'):
+class ChatManager:
+    """Picks the reply's client as Mantella 0.14 does: its own, or the NPC's own in a one-on-one talk."""
+    def __init__(self, client, own=None):
+        self.__client, self.__per_character_clients = client, dict(own or {})
+    def _get_per_character_client(self, npc): return self.__per_character_clients.get(npc.name, self.__client)
+
+lydia = NS(name='Lydia')
+def people(group=False, npc=lydia): return NS(last_added_character=npc, contains_multiple_npcs=lambda: group)
+
+def talk_with(mode, location='Whiterun', manager=None, group=False):
     talk = Conv.__new__(Conv)
     talk._Conversation__llm_client = Client(mode)
-    talk._Conversation__context = NS(location=location)
+    talk._Conversation__output_manager = manager or ChatManager(talk._Conversation__llm_client)
+    talk._Conversation__context = NS(location=location, npcs_in_conversation=people(group))
     talk._Conversation__image_location = None
     return talk
 
@@ -72,6 +84,26 @@ for mode in ('always_on', 'disabled'):
 broken = talk_with('on_demand'); broken._Conversation__context = None
 broken._Conversation__request_image_when_useful('Look at this.')
 check('an error never stops the talk', True)
+
+# the image goes with the next reply whichever client answers it
+main, own = Client('on_demand'), Client('on_demand')
+talk = talk_with('on_demand', manager=ChatManager(main, {'Lydia': own}))
+talk._Conversation__request_image_when_useful('Look at this.')
+check('an NPC with a model of their own: their client gets the request', (own.asked, main.asked, talk._Conversation__llm_client.asked) == (1, 0, 0))
+talk = talk_with('on_demand', manager=ChatManager(main, {'Lydia': own}), group=True)
+talk._Conversation__request_image_when_useful('Look at this.')
+check('a group, or a model from the random pool: the chat manager\'s own client', (own.asked, main.asked, talk._Conversation__llm_client.asked) == (1, 1, 0))
+manager, talk_client = ChatManager(main, {'Lydia': own}), Client('on_demand')
+talk_client.enable_vision_for_next_call()
+space['drop_image_requests'](manager, talk_client)
+check('a request no reply took ends with the talk', not (main._enable_vision_next_call or own._enable_vision_next_call or talk_client._enable_vision_next_call))
+space['drop_image_requests'](NS(), None)
+check('nothing to take back: no error', True)
+end = source[source.index('    def end(self'):source.index('def __note_speaking_npcs')]
+check('taken back at the talk\'s end, once its reply has stopped',
+      end.index('self.__stop_generation()') < end.index('drop_image_requests(self.__output_manager, self.__llm_client)'))
+game_manager = (BACKEND / 'src/game_manager.py').read_text(encoding='utf-8')
+check('the Look keyword asks the same client', 'reply_client(self.__chat_manager, npcs_in_conversation, self.__client).enable_vision_for_next_call()' in game_manager)
 
 start = source[source.index('def start_conversation'):source.index('def continue_conversation')]
 player = source[source.index('def process_player_input'):source.index('def __request_image_when_useful')]

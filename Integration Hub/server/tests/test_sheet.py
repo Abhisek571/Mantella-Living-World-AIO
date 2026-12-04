@@ -561,6 +561,100 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         lw_state.DATA_DIR, C.PATH, C.DEFAULTS_PATH = real_dir, real_path, real_defaults
 
+# --- changes from talks follow the loaded save (sheet_talk.seen_by) ----------------------------------------------------
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+    real_dir, real_memo, real_path, real_defaults = lw_state.DATA_DIR, lw_state.READ_MEMO_SECONDS, C.PATH, C.DEFAULTS_PATH
+    lw_state.DATA_DIR = str(tmp / 'channel')
+    lw_state.READ_MEMO_SECONDS = 0
+    C.PATH, C.DEFAULTS_PATH = str(tmp / 'chars.json'), str(tmp / 'no_defaults.json')
+    try:
+        (tmp / 'channel').mkdir()
+        save = memory.MemoryStore(str(tmp / 'conv'), 'Inga1')
+
+        def loaded(seq, talk_id, parent, is_open=1, player='Inga'):
+            """The game writes the talk counter of the save now loaded."""
+            (tmp / 'channel' / 'conversation.json').write_text(json.dumps(
+                {'string': {'player': player, 'talk_id': talk_id, 'talk_parent': parent},
+                 'int': {'talk_seq': seq, 'talk_open': is_open, 'day': seq}}), encoding='utf-8')
+
+        def settles(updates, hour, name='Lydia'):
+            return C.apply_lasting(name, 'Nord', updates, {}, save, now=f'2026-12-01T{hour:02}:00:00+00:00')
+        seen = lambda: C.entry_for_save('Lydia', 'Nord', save) or {}
+        religion_prompt = lambda: [l for l in C.prompt_text([{'name': 'Lydia', 'race': 'Nord'}], 'Inga', store=save).splitlines()
+                                   if l.startswith('- Religion')]
+
+        settles({'religion': 'follows Kynareth'}, 1)  # no talk counter yet: an old row, kept without a talk
+        old_rows = json.loads(Path(sheet_talk.path(save)).read_text(encoding='utf-8'))['npcs']['lydia|nord']
+        check('line: without the talk counter nothing is stamped', not old_rows.get('slot_talks'), old_rows)
+        loaded(1, 'a', '')
+        settles({'religion': 'follows Talos', 'likes': 'mead', 'supports': {'Thalmor': 'dislikes'}}, 2)
+        loaded(2, 'b', 'a')
+        settles({'religion': 'follows Mara', 'standing': 'loves Inga', 'supports': {'Thalmor': 'hates'}}, 3)
+        loaded(3, '', 'b', 0)  # between talks: the summary of the talk that just ended
+        settles({'religion': 'follows Azura', 'likes': 'boots', 'partner': 'seeing Inga', 'met': 'Dragonsreach'}, 4)
+        latest = seen()
+        check('line: the newest save sees every change', (latest['religion'], latest['likes'], latest['met'], latest['stances'])
+              == ('follows Azura', 'boots, mead', 'Dragonsreach', {'Thalmor': 'hates'}) and latest['was']['religion'] == 'follows Mara'
+              and latest['talk'] == {'standing': 'loves Inga', 'partner': 'seeing Inga'}, latest)
+
+        loaded(2, 'b2', 'a')  # the save after talk a, loaded again
+        back = seen()
+        check('line: an older save shows what it had', (back.get('religion'), back.get('likes'), back.get('stances'))
+              == ('follows Talos', 'mead', {'Thalmor': 'dislikes'}) and back['was']['religion'] == 'follows Kynareth'
+              and back['at']['religion'].startswith('2026-12-01T02'), back)
+        check('line: ...and nothing that came only later', not back.get('met') and not back.get('talk')
+              and back.get('save_talk') == ['likes', 'religion'], back)
+        check('line: the prompt says the same', religion_prompt() == ['- Religion: follows Talos'], religion_prompt())
+        rows = {r['slot']: r for r in C.sheet_rows(back, {'name': 'Lydia'}, 'Inga', None)}
+        check('line: the page says the same', rows['religion']['value'] == 'follows Talos' and not rows['partner_talk']['value'])
+        check('line: a set-once slot of a later save can be set here', settles({'met': 'Riverwood', 'religion': 'follows Arkay'}, 5)
+              == ['met', 'religion'] and seen()['met'] == 'Riverwood' and seen()['was']['religion'] == 'follows Talos', seen())
+        loaded(1, 'a2', '')
+        check('line: before any of these talks only the old row is left', seen().get('religion') == 'follows Kynareth'
+              and not seen().get('likes') and not seen().get('stances'), seen())
+        loaded(4, 'c', 'b')
+        again = seen()
+        check('line: the newer save has its own back', (again['religion'], again['met'], again['likes'], again['stances'])
+              == ('follows Azura', 'Dragonsreach', 'boots, mead', {'Thalmor': 'hates'}), again)
+
+        # what the player typed carries no talk: it counts in every save, and a later talk's change goes over it only there
+        typed = C.clean({'name': 'Lydia', 'race': 'Nord'})
+        C.set_slot(typed, 'values', 'her oath', 'you', at='2026-12-01T06:00:00+00:00')
+        C.save_entry('Lydia', 'Nord', typed)
+        settles({'values': 'her freedom'}, 7)
+        check('line: a talk after the typed value wins in its save', seen()['values'] == 'her freedom')
+        loaded(2, 'b3', 'a')
+        check('line: the typed value shows in the save before that talk', seen()['values'] == 'her oath'
+              and seen()['source']['values'] == 'you', seen())
+
+        # an NPC whose only changes are set aside has no sheet of their own
+        loaded(5, 'd', 'c')
+        settles({'likes': 'gems'}, 8, 'Ysolda')
+        loaded(2, 'b4', 'a')
+        check('line: only set-aside changes: no entry', C.entry_for_save('Ysolda', 'Nord', save) is None)
+        check('line: a slot blanked on the page is gone in every save', C.clear_talk_slots('Lydia', 'Nord', save, ['religion'])
+              and not seen().get('religion') and seen().get('likes') == 'mead', seen())
+        loaded(6, 'e', 'd')
+        check('line: ...the newer save too', not seen().get('religion') and seen().get('likes') == 'boots, mead', seen())
+
+        loaded(1, 'x', '', player='Vega')  # another character is loaded while the page shows Inga's save
+        check("line: another character's talk counter sets nothing aside", seen().get('likes') == 'boots, mead', seen())
+
+        loaded(7, 'f', 'e')
+        for n in range(2 * sheet_talk.MAX_OLDER):
+            loaded(8 + n, f'g{n}', f'g{n - 1}' if n else 'f')
+            settles({'wrong': f'lie {n}'}, 9)
+        kept = sheet_talk.load(save)['npcs']['lydia|nord']['older_slots']['wrong']
+        check('line: the older changes kept are limited', len(kept) == sheet_talk.MAX_OLDER
+              and kept[-1]['value'] == f'lie {2 * sheet_talk.MAX_OLDER - 2}', len(kept))
+        broken = {'slots': {'likes': 'x'}, 'slot_talks': {'likes': 'no'}, 'stance_talks': 4,
+                  'older_slots': {'likes': ['no', {'value': 5}, {'value': 'y', 'talk': 'a'}], 'met': 'no'}}
+        check('line: hand-broken parts are left out', sheet_talk.clean_record(broken)['older_slots'] == {'likes': [{'value': 'y'}]}
+              and sheet_talk.clean_record(broken)['slot_talks'] == {}, sheet_talk.clean_record(broken))
+    finally:
+        lw_state.DATA_DIR, lw_state.READ_MEMO_SECONDS, C.PATH, C.DEFAULTS_PATH = real_dir, real_memo, real_path, real_defaults
+
 # --- the sheet in the prompt (fact_lines) ---------------------------------------------------------------------------
 
 
@@ -979,6 +1073,7 @@ routes = [
     ('fact_affection_together', '36|-1|2|Intimate with the player 6 times in all, the last time',
      '- Intimacy: Intimate with the player 6 times in all, the last time (4 days ago)'),
     ('fact_maras_standing', '-1|-1|1|You are engaged to Inga.', '- Partner: You are engaged to Inga.'),
+    ('fact_maras_kin_013bab', '38|-1|2|Ysolda, their daughter, married Inga', '- Ysolda, their daughter, married Inga (2 days ago)'),
     ('fact_mlwf_together', "-1|-1|2|You have traveled in Inga's party for 12 days.",
      "- Together: You have traveled in Inga's party for 12 days."),
     ('fact_mlwf_orders', '-1|-1|1|Standing orders from Inga: stay out of fights.', '- Standing orders from Inga: stay out of fights.'),
@@ -1018,6 +1113,8 @@ check("module facts: OStim Expansion's right-now affection does not replace the 
 no_world = sheet_of({'fact_saved': WORLD_SAVED, 'fact_fought': WORLD_FOUGHT}, rescued, installed=ALL_MODULES - {'World'})
 check('module facts: World not installed drops its lines, the memory life debt comes back',
       not any('With Inga' in l for l in no_world) and '- Life debt: Inga saved their life' in no_world, no_world)
+check('module facts: one dated by a later save is not told, a preference neither', sheet_of(
+    {'fact_fought': '52|-1|2|With Inga: 20 fights', 'fact_mlwt_prefs': '52|-1|2|Likes hugs.'}, installed=ALL_MODULES | {'Touch'}) == [])
 check('module facts: an expired fact is gone', sheet_of({'fact_surv_meal': '35|38|2|You and Inga shared a meal'}) == [])
 stale = sheet_of({'fact_surv_meal': '37|41|2|You and Inga shared a meal'})
 check("module facts: dated by the talk's day, not a stale day file", stale == ['- Habits: You and Inga shared a meal (3 days ago)'],

@@ -25,7 +25,7 @@ from src.llm.sentence_queue import SentenceQueue
 from src.llm.sentence import Sentence
 from src.remember.remembering import Remembering
 from src.output_manager import ChatManager
-from src.llm.messages import AssistantMessage, SystemMessage, UserMessage
+from src.llm.messages import AssistantMessage, SystemMessage, ToolMessage, UserMessage
 from src.conversation.context import Context
 from src.llm.message_thread import message_thread
 from src.conversation.conversation_type import conversation_type, multi_npc, pc_to_npc, radiant
@@ -35,7 +35,7 @@ from src.stt.stt import Transcriber
 from src.dual_input import capture_dual_input_once, dual_input_silence_timeout
 import src.utils as utils
 from src.actions.function_manager import FunctionManager, SPEAKER_ARGUMENT
-from src.conversation.earshot import hearing, parse_whisper, marker as earshot_marker
+from src.conversation.earshot import hearing, parse_whisper, told_words, whisper_reminder, marker as earshot_marker
 from src.conversation.annoyances import setting_on
 
 logger = utils.get_logger()
@@ -88,6 +88,12 @@ def _speaker_base_id(npc) -> str:
     if not value or any(c not in '0123456789ABCDEF' for c in value):
         return ''
     return value.rjust(6, '0')[-6:]
+
+
+def speaks_of_self_by_name(npc) -> bool:
+    """An NPC who may say "J'zargo is tired" of himself: a Khajiit, or one whose bio mentions the third person."""
+    return 'khajiit' in str(getattr(npc, 'race', '')).lower() or \
+        re.search(r'\bthird[- ]person\b', str(getattr(npc, 'bio', '')), re.IGNORECASE) is not None
 
 
 def _system_tokens(client, messages) -> int:
@@ -145,6 +151,26 @@ def image_reason(location: str, image_location: str | None, player_text: str) ->
     return ''
 
 
+def reply_client(output_manager, npcs, default):
+    """The client ChatManager answers the next reply with, picked as its process_response does: a group gets its main
+    client, one NPC their own when "Allow per-character LLM overrides" gives them one. The talk's own client (default)
+    can be another one, from the random LLM pool."""
+    main = getattr(output_manager, '_ChatManager__client', default)
+    npc = npcs.last_added_character
+    if npc is None or npcs.contains_multiple_npcs():
+        return main
+    return output_manager._get_per_character_client(npc)
+
+
+def drop_image_requests(output_manager, talk_client) -> None:
+    """Takes back an image asked for and not sent (the reply never came), so it does not go with another talk's reply."""
+    clients = [talk_client, getattr(output_manager, '_ChatManager__client', None),
+               *(getattr(output_manager, '_ChatManager__per_character_clients', None) or {}).values()]
+    for client in clients:
+        if getattr(client, '_enable_vision_next_call', False):
+            client._enable_vision_next_call = False
+
+
 BUSY_SENTENCE_CAP = 2  # in a fight each NPC says at most this many sentences per reply
 COMBAT_SETTING = 'combat_short_replies'  # the "Fights: Short Replies" setting (or its annoyances.json override)
 
@@ -181,17 +207,18 @@ def _hearing_facts(npc) -> dict | None:
 
 
 def hear_player(text: str, npcs: list, multiple_npcs: bool, earshot_on: bool) -> dict:
-    """The player's line in a talk: {'words': what the NPCs are told was said, 'addressee': the NPC named or
+    """The player's line in a talk: {'words': what was said, 'told': what the model is given of it, 'addressee': the NPC named or
     whispered to (or None), 'marker': the earshot event for the stored message ('' for none), 'hearing': the
     earshot.hearing result (None outside group talks or with the setting off)}."""
     named = named_addressee(text, npcs)
-    heard = {'words': text, 'addressee': named.name if named else None, 'marker': '', 'hearing': None}
+    heard = {'words': text, 'told': text, 'addressee': named.name if named else None, 'marker': '', 'hearing': None}
     if not multiple_npcs or not earshot_on:
         return heard
     whisper = parse_whisper(text, [npc.name for npc in npcs])
     if whisper:
         heard['addressee'], heard['words'] = whisper
     heard['hearing'] = hearing({npc.name: _hearing_facts(npc) for npc in npcs}, heard['addressee'], whisper is not None)
+    heard['told'] = told_words(heard['words'], heard['hearing'])
     heard['marker'] = earshot_marker(heard['hearing'])
     return heard
 
@@ -237,43 +264,84 @@ def checked_actions(actions: list[dict], default_speaker: str | None) -> list[di
 # once the talk is saved); the first talk start after the next launch saves a leftover one (save_recovered_talk).
 JOURNAL_FILE = 'unfinished_talk.json'
 JOURNAL_ARCHIVE_FILE = 'unfinished_talk.archive.json'
-RECOVERING_FILE = 'unfinished_talk.recovering.json'  # talks taken at a launch, kept until their save finishes
+RECOVERING_FILE = 'unfinished_talk.recovering.json'  # talks taken at a launch or whose save failed, until they are saved
 ARCHIVE_LIMIT = 20  # talks kept in unfinished_talk.archive.json
 RECOVERY_TRIES = 3  # failed saves of a cut-off talk before it is archived instead of tried again
 CUT_OFF_EVENT = 'The conversation was cut off.'  # the last line of a recovered talk, so its summary reads naturally
 PLAYER_REF_ID = '000014'  # the player's ids in Skyrim (a recovered talk keeps only the player's name)
 PLAYER_BASE_ID = '000007'
 _journal_lock = Lock()
+_recovering_lock = Lock()  # held while unfinished_talk.recovering.json is read and written back
 
 
 def journal_path(conversation_folder: str, name: str = JOURNAL_FILE) -> str:
     return os.path.join(conversation_folder, name)
 
 
+def _is_journal_message(message) -> bool:
+    """A player line or reply the journal keeps: not the system prompt, a system-made line or one without text."""
+    return isinstance(message, (UserMessage, AssistantMessage)) and not message.is_system_generated_message \
+        and bool(message.get_formatted_content())
+
+
 def journal_messages(thread, player_name: str | None, npc_names: list[str]) -> list[dict]:
     """The talk's player lines and replies as [{role, speaker, text}], as the summary reads them (system prompt and
-    system-made lines left out). A reply in a group talk names its speakers in its text; speaker is then empty."""
+    system-made lines left out). A reply in a group talk names its speakers in its text; speaker is then empty.
+    A player line also has its parts, for rebuild_talk: said (the words alone), events (its in-game events, with who
+    heard it) and group (said in a group talk)."""
     reply_speaker = npc_names[0] if len(npc_names) == 1 else ''
     lines = []
     for index in range(len(thread)):
         message = thread[index]
-        if not isinstance(message, (UserMessage, AssistantMessage)) or message.is_system_generated_message:
+        if not _is_journal_message(message):
             continue
         text = message.get_formatted_content()
-        if not text:
-            continue
         is_player = isinstance(message, UserMessage)
-        lines.append({'role': 'user' if is_player else 'assistant', 'speaker': (player_name or '') if is_player else reply_speaker,
-                      'text': text})
+        line = {'role': 'user' if is_player else 'assistant', 'speaker': (player_name or '') if is_player else reply_speaker,
+                'text': text}
+        events = getattr(message, '_UserMessage__ingame_events', None)  # Mantella only gives them out as one text
+        if is_player and isinstance(events, list):
+            line.update(said=message.text, events=list(events), group=message.is_multi_npc_message)
+        lines.append(line)
     return lines
 
 
-def talk_journal(world_id: str, player_name: str | None, npcs: list, thread, started: str, game_days: float | None = None) -> dict:
-    """The unfinished_talk.json content for a running talk."""
+def _journal_player_line(line: dict, config, player_name: str) -> UserMessage:
+    """A kept player line as a message; a line from an earlier version has only its text, with the events in it."""
+    events = line.get('events')
+    if not isinstance(events, list):
+        return UserMessage(config, str(line.get('text') or ''), player_name)
+    message = UserMessage(config, str(line.get('said') or ''), player_name)
+    message.is_multi_npc_message = bool(line.get('group'))
+    message.add_event([str(event) for event in events])
+    return message
+
+
+def joined_lines(participation_log: list[tuple[str, str, int]], thread) -> dict[str, int]:
+    """{NPC name: how many of the journal's lines were said before they (last) joined}."""
+    joined = {name: index for event, name, index in participation_log if event == 'join'}
+    kept = [_is_journal_message(thread[index]) for index in range(len(thread))] if any(joined.values()) else []
+    return {name: sum(kept[:index]) for name, index in joined.items()}
+
+
+def talk_messages_from(thread, index: int) -> int:
+    """How many messages from index on stay when the thread is trimmed or changes its type (Mantella keeps the last of
+    these, after a new system prompt)."""
+    return sum(isinstance(thread[i], ToolMessage)
+               or (isinstance(thread[i], (UserMessage, AssistantMessage)) and not thread[i].is_system_generated_message)
+               for i in range(index, len(thread)))
+
+
+def talk_journal(world_id: str, player_name: str | None, npcs: list, thread, started: str, game_days: float | None = None,
+                 is_radiant: bool = False, participation_log: list[tuple[str, str, int]] = ()) -> dict:
+    """The unfinished_talk.json content for a running talk. An NPC who joined late has 'joined', the first of 'messages'
+    they heard; who leaves is saved at once, with the talk up to then, so there is no line they left at."""
+    joined = {name: {'joined': line} for name, line in joined_lines(participation_log, thread).items() if line}
     return {'world_id': world_id, 'player': player_name or '',
-            'npcs': [{'name': npc.name, 'ref_id': npc.ref_id, 'base_id': _speaker_base_id(npc)} for npc in npcs],
+            'npcs': [{'name': npc.name, 'ref_id': npc.ref_id, 'base_id': _speaker_base_id(npc), **joined.get(npc.name, {})}
+                     for npc in npcs],
             'messages': journal_messages(thread, player_name, [npc.name for npc in npcs]),
-            'started': started, 'game_days': game_days}
+            'started': started, 'game_days': game_days, 'radiant': is_radiant}
 
 
 def _write_json_file(conversation_folder: str, name: str, data) -> None:
@@ -428,6 +496,24 @@ def take_unfinished_talk(conversation_folder: str) -> list[dict]:
     return list(talks.values())
 
 
+def keep_unsaved_talk(conversation_folder: str, talk: dict) -> bool:
+    """Adds a talk whose memory was not saved to unfinished_talk.recovering.json, so the next launch tries again.
+    Returns False (logged) when it cannot be written."""
+    names = ', '.join(npc['name'] for npc in talk['npcs'])
+    if not conversation_folder:
+        logger.error(f"The talk with {names} was not saved: the summary request failed or a memory file was locked")
+        return False
+    try:
+        with _recovering_lock:
+            _set_recovering(conversation_folder, _load_journal_file(conversation_folder, RECOVERING_FILE) + [talk])
+    except OSError as e:
+        logger.error(f"The talk with {names} was not saved: the summary request failed or a memory file was locked, and it could not be kept in {RECOVERING_FILE} ({e})")
+        return False
+    logger.error(f"The talk with {names} was not saved yet: the summary request failed or a memory file was locked. Tried again at the next launch "
+                 f"({journal_path(conversation_folder, RECOVERING_FILE)})")
+    return True
+
+
 def _journal_character(name: str, ref_id: str, base_id: str, is_player: bool):
     """A Character with what a recovered talk kept: name and ids (the summary needs no voice, bio or equipment)."""
     character = Character(base_id, ref_id, name, 0, '', is_player, '', False, False, 0, False, '', '', '', '', '', Equipment({}), {})
@@ -435,9 +521,17 @@ def _journal_character(name: str, ref_id: str, base_id: str, is_player: bool):
     return character
 
 
+def _joined_at(entry: dict, line_count: int) -> int:
+    """The line a kept NPC joined at; 0 when the file does not say (there from the start, or an earlier version)."""
+    joined = entry.get('joined')
+    if not isinstance(joined, int) or isinstance(joined, bool):
+        return 0
+    return min(max(joined, 0), line_count)
+
+
 def rebuild_talk(journal: dict, config) -> tuple[Any, Any]:
     """The message thread and characters of a recovered talk, ending on a line that says it was cut off.
-    Every NPC heard the whole talk (they join at its first message)."""
+    Each NPC heard it from the line they joined at (the thread has the journal's lines only, in their order)."""
     player_name = str(journal.get('player') or '')
     npcs = Characters()
     if player_name:
@@ -446,14 +540,14 @@ def rebuild_talk(journal: dict, config) -> tuple[Any, Any]:
     for entry in journal['npcs']:
         npc = _journal_character(str(entry['name']), str(entry.get('ref_id') or ''), str(entry.get('base_id') or ''), False)
         by_name[npc.name] = npc
-        npcs.add_or_update_character(npc, 0)
+        npcs.add_or_update_character(npc, _joined_at(entry, len(journal['messages'])))
     first_npc = next(iter(by_name.values()))
     thread = message_thread(config, None)
     for line in journal['messages']:
-        text = str(line.get('text') or '')
         if line.get('role') == 'user':
-            thread.add_message(UserMessage(config, text, player_name))
+            thread.add_message(_journal_player_line(line, config, player_name))
             continue
+        text = str(line.get('text') or '')
         reply = AssistantMessage(config)
         speaker = by_name.get(line.get('speaker'), first_npc)
         reply.add_sentence(SimpleNamespace(content=SentenceContent(speaker, text, SentenceTypeEnum.SPEECH)))
@@ -465,27 +559,32 @@ def rebuild_talk(journal: dict, config) -> tuple[Any, Any]:
 
 
 def store_talk(rememberer, thread, npcs_to_summarize: list, npcs, world_id: str, is_reload: bool, pending_shares,
-               end_timestamp: float | None, is_radiant: bool, departed: bool, stock_summary: bool) -> None:
+               end_timestamp: float | None, is_radiant: bool, departed: bool, stock_summary: bool) -> list[str]:
     """The save path of a talk: each NPC's conversation log, then the memory (the summarize extensions, then the stock
-    summary unless stock_summary is off)."""
+    summary unless stock_summary is off). Returns the names of the NPCs whose memory was not saved (a failed request, a locked file)."""
     for npc in npcs_to_summarize:
         conversation_log.save_conversation_log(npc, thread.transform_to_openai_messages(thread.get_talk_only()), world_id)
-    rememberer.save_conversation_state(thread, npcs_to_summarize, npcs, world_id, is_reload, pending_shares, end_timestamp, is_radiant,
-                                       departed=departed, stock_summary=stock_summary)
+    return rememberer.save_conversation_state(thread, npcs_to_summarize, npcs, world_id, is_reload, pending_shares, end_timestamp, is_radiant,
+                                              departed=departed, stock_summary=stock_summary) or []
 
 
 def save_recovered_talk(journal: dict, rememberer, config) -> bool:
     """Saves one talk left from the last game through the normal save path. It is saved as the NPCs' last save of a
     talk that goes on (departed), so the memory extensions save it as finished for them without resetting the new
-    talk's state. Returns False (logged) when the save fails."""
+    talk's state. Returns False (logged) when the save fails; the journal then holds only the NPCs still to save."""
     names = ', '.join(str(entry.get('name')) for entry in journal['npcs'])
     try:
         thread, npcs = rebuild_talk(journal, config)
-        store_talk(rememberer, thread, npcs.get_non_player_characters(), npcs, journal['world_id'], is_reload=True,
-                   pending_shares=None, end_timestamp=journal.get('game_days'), is_radiant=False, departed=True,
-                   stock_summary=config.conversation_summary_enabled)
+        failed = store_talk(rememberer, thread, npcs.get_non_player_characters(), npcs, journal['world_id'], is_reload=True,
+                            pending_shares=None, end_timestamp=journal.get('game_days'),
+                            is_radiant=bool(journal.get('radiant')), departed=True,
+                            stock_summary=config.conversation_summary_enabled)
     except Exception as e:
         logger.error(f"The talk with {names} that was cut off when the game closed could not be saved ({type(e).__name__}: {e})")
+        return False
+    if failed:
+        logger.error(f"The talk with {', '.join(failed)} left from the last game could not be saved: the summary request failed or a memory file was locked")
+        journal['npcs'] = [entry for entry in journal['npcs'] if str(entry['name']) in failed] or journal['npcs']
         return False
     logger.log(23, f"Saved the talk with {names} that was cut off when the game closed")
     return True
@@ -505,10 +604,13 @@ def _kept_for_retry(conversation_folder: str, talk: dict) -> bool:
 def save_recovered_talks(talks: list[dict], rememberer, config, conversation_folder: str) -> None:
     """Saves the talks take_unfinished_talk returned, once each; those that fail stay in unfinished_talk.recovering.json
     for the next launch, up to RECOVERY_TRIES failed saves each, then they are archived."""
+    taken = {_talk_key(talk) for talk in talks}
     failed = [talk for talk in talks if not save_recovered_talk(talk, rememberer, config)]
     failed = [talk for talk in failed if _kept_for_retry(conversation_folder, talk)]
     try:
-        _set_recovering(conversation_folder, failed)
+        with _recovering_lock:  # a talk that ended meanwhile may have been added (keep_unsaved_talk)
+            added = [talk for talk in _load_journal_file(conversation_folder, RECOVERING_FILE) if _talk_key(talk) not in taken]
+            _set_recovering(conversation_folder, failed + added)
     except OSError as e:
         logger.error(f"Could not update {RECOVERING_FILE} after saving the cut-off talks ({e})")
         return
@@ -575,6 +677,7 @@ class Conversation:
         self.__addressee: str | None = None  # the NPC the player's last line named
         self.__reply_first_speaker: str | None = None  # the first NPC who spoke in the current reply
         self.__image_location: str | None = None  # vision on request: the place the last image was sent for
+        self.__whispered_to: list[str] = []  # the NPCs who heard a whisper in this talk (whisper_reminder)
         self.__reply_sentence_counts: dict[str, int] = {}  # spoken sentences per NPC in the current reply
         self.__busy_cap_on: bool = True  # short replies in a fight, read when each reply starts
         self.__journal_started: str = datetime.now(timezone.utc).isoformat(timespec='seconds')  # for unfinished_talk.json
@@ -828,17 +931,18 @@ class Conversation:
             npcs = self.__context.npcs_in_conversation
             heard = hear_player(player_text, npcs.get_non_player_characters(), npcs.contains_multiple_npcs(),
                                 earshot_enabled(self.__context.config))
-            new_message: UserMessage = UserMessage(self.__context.config, heard['words'], player_character.name, False)
+            new_message: UserMessage = UserMessage(self.__context.config, heard['told'], player_character.name, False)
             new_message.is_multi_npc_message = npcs.contains_multiple_npcs()
             new_message = self.update_game_events(new_message)
             if heard['marker']:
                 new_message.add_event([heard['marker']])
                 logger.log(23, f"Earshot: {heard['marker']}")
+            self.__add_whisper_reminder(new_message, heard)
             self.__messages.add_message(new_message)
             self.__write_journal()
             player_voiceline = self.__get_player_voiceline(player_character, heard['words'])
-            text = new_message.text
-            logger.log(23, f"Text passed to NPC: {text}")
+            text = heard['words']
+            logger.log(23, f"Text passed to NPC: {new_message.text}")
             self.__addressee = heard['addressee']
             _publish_hearing(heard['hearing'])
 
@@ -856,11 +960,21 @@ class Conversation:
 
         return player_text, events_need_updating, player_voiceline
 
+    def __add_whisper_reminder(self, message: UserMessage, heard: dict):
+        """Group talks, from a whisper somebody heard on: says with each line, the whisper too, who alone knows its words."""
+        hearing_now = heard['hearing']
+        if not hearing_now:
+            return
+        if hearing_now['whisper']:
+            self.__whispered_to += [name for name in hearing_now['heard_by'] if name not in self.__whispered_to]
+        if self.__whispered_to:
+            message.add_event([whisper_reminder(self.__whispered_to)])
+
     def __request_image_when_useful(self, player_text: str):
         """Vision on request (Mantella's on-demand mode, with the Look action enabled): asks for an image on the next
         reply when image_reason gives one. Other vision modes are left as they are."""
         try:
-            client = self.__llm_client
+            client = reply_client(self.__output_manager, self.__context.npcs_in_conversation, self.__llm_client)
             if getattr(getattr(client, '_vision_mode', None), 'value', '') != 'on_demand':
                 return
             location = self.__context.location
@@ -936,8 +1050,22 @@ class Conversation:
             if len(self.__messages) == 0:
                 self.__messages: message_thread = message_thread(self.__context.config, new_prompt)
             else:
+                points = self.__participation_points()
                 self.__conversation_type.adjust_existing_message_thread(new_prompt, self.__messages)
                 self.__messages.reload_message_thread(new_prompt, self.__llm_client.is_too_long, self.TOKEN_LIMIT_RELOAD_MESSAGES)
+                self.__move_participation(points)
+
+    def __participation_points(self) -> list[tuple[str, str, int]]:
+        """The NPCs' join and leave points as (event, name, talk messages after it), before the thread loses messages."""
+        return [(event, name, talk_messages_from(self.__messages, index))
+                for event, name, index in self.__context.npcs_in_conversation.get_participation_log()]
+
+    def __move_participation(self, points: list[tuple[str, str, int]]):
+        """Puts the join and leave points where they belong in the shortened thread. Mantella leaves them at the old
+        message numbers, so whoever joined late lost what was said to them next: the greeting goes when the talk becomes
+        a group's, and most of the talk when it is trimmed."""
+        self.__context.npcs_in_conversation._Characters__participation_log = [
+            (event, name, max(1, len(self.__messages) - following)) for event, name, following in points]
 
     @utils.time_it
     def update_game_events(self, message: UserMessage) -> UserMessage:
@@ -1048,7 +1176,9 @@ class Conversation:
             if not others:
                 return
             write_journal(conversation_log.game_path, talk_journal(self.__context.world_id, npcs.get_player_name(), others,
-                                                                   self.__messages, self.__journal_started, self.__context.game_days))
+                                                                   self.__messages, self.__journal_started, self.__context.game_days,
+                                                                   isinstance(self.__conversation_type, radiant),
+                                                                   npcs.get_participation_log()))
         except Exception as e:
             logger.warning(f"Could not write {JOURNAL_FILE} ({e}); a crash now would lose this talk's memory")
    
@@ -1094,6 +1224,7 @@ class Conversation:
         """
         self.__has_already_ended = True
         self.__stop_generation()
+        drop_image_requests(self.__output_manager, self.__llm_client)
         self.__sentences.clear()
         self.__save_conversation(is_reload=False, end_timestamp=end_timestamp)
     
@@ -1106,6 +1237,7 @@ class Conversation:
             npcs = self.__context.npcs_in_conversation.get_non_player_characters()
             registry.speaking = ', '.join(npc.name for npc in npcs)
             registry.speaking_ids = [i for i in (_speaker_base_id(npc) for npc in npcs) if i]
+            registry.speaking_self_named = [npc.name for npc in npcs if speaks_of_self_by_name(npc)]
         except Exception as e:
             logger.debug(f"Could not note the NPCs for the usage log: {e}")
 
@@ -1204,9 +1336,16 @@ class Conversation:
             end_timestamp = self.__context.game_days
 
         is_radiant = isinstance(self.__conversation_type, radiant)
-        store_talk(self.__rememberer, self.__messages, npcs_to_summarize, npcs, self.__context.world_id, is_reload, pending_shares,
-                   end_timestamp, is_radiant, departed=departed_npcs is not None, stock_summary=stock_summary)
-        remove_journal(conversation_log.game_path)  # saved: the next message writes the talk anew
+        failed = store_talk(self.__rememberer, self.__messages, npcs_to_summarize, npcs, self.__context.world_id, is_reload, pending_shares,
+                            end_timestamp, is_radiant, departed=departed_npcs is not None, stock_summary=stock_summary)
+        unsaved = [npc for npc in npcs_to_summarize if npc.name in failed]
+        if unsaved:
+            talk = talk_journal(self.__context.world_id, npcs.get_player_name(), unsaved, self.__messages, self.__journal_started, end_timestamp,
+                                is_radiant, npcs.get_participation_log())
+            if not keep_unsaved_talk(conversation_log.game_path, talk):
+                return  # unfinished_talk.json stays, for the next launch
+            self.__journal_started = datetime.now(timezone.utc).isoformat()  # what follows is told apart from the kept part
+        remove_journal(conversation_log.game_path)  # saved or kept: the next message writes the talk anew
 
     @utils.time_it
     def __initiate_reload_conversation(self):
@@ -1231,7 +1370,9 @@ class Conversation:
         # Reload
         new_prompt = self.__conversation_type.generate_prompt(self.__context)
         limits = trim_limits(_conversation_limit(), getattr(self.__llm_client, 'token_limit', 0))
+        points = self.__participation_points()
         self.__messages.reload_message_thread(new_prompt, self.__llm_client.is_too_long, limits[1] if limits else self.TOKEN_LIMIT_RELOAD_MESSAGES)
+        self.__move_participation(points)
 
     @utils.time_it
     def __has_conversation_ended(self, last_user_text: str) -> bool:

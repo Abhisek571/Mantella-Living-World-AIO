@@ -379,8 +379,8 @@ def entry_for(name, race='', path=None, data=None) -> dict | None:
 
 
 def entry_for_save(name, race='', store=None, path=None, data=None, talk=None) -> dict | None:
-    """This NPC's sheet as one save sees it: the shared entry (entry_for) with this save's talk rows (sheet_talk.py)
-    laid over it, then the shipped defaults in the slots still empty. A locked slot keeps the shared value; a slot the
+    """This NPC's sheet as one save sees it: the shared entry (entry_for) with this save's talk rows (sheet_talk.py; those
+    of talks the loaded save never had are set aside) laid over it, then the shipped defaults in the slots still empty. A locked slot keeps the shared value; a slot the
     user typed keeps it unless the talk row is newer. Talk-set stances go over every stance the user did not pin. A
     slot or stance from this save's talks is listed under 'save_talk' / 'save_stances' (the page marks those rows).
     Without a store, or with nothing for this NPC in it, the same as entry_for. talk: sheet_talk.load(store) already
@@ -389,7 +389,8 @@ def entry_for_save(name, race='', store=None, path=None, data=None, talk=None) -
         return entry_for(name, race, path, data)
     found = _find_entry(name, race, path, data)
     record = _talk_record(name, race, found, talk if talk is not None else sheet_talk.load(store))
-    if record is None:
+    record = sheet_talk.seen_by(record, sheet_talk.branch(store)) if record is not None else {}
+    if not record.get('slots') and not record.get('stances'):
         return entry_for(name, race, path, data)
     base = found if found is not None else clean({'name': name, 'race': race})
     return with_defaults(merged_entry(base, record), name, race)
@@ -522,40 +523,39 @@ def _merge_supports(entry: dict, supports) -> bool:
     return changed
 
 
-def _talk_supports(entry: dict, record: dict, supports) -> bool:
+def _talk_supports(entry: dict, record: dict, supports, talk: dict) -> bool:
     """A talk's feelings toward groups into the save's record (changed in place): _merge_supports on the merged entry
     (a stance the user pinned stays), and each stance it changed kept in the record. True when any changed."""
     before = dict(_dict(entry.get('stances')))
     if not _merge_supports(entry, supports):
         return False
-    record['stances'].update({f: s for f, s in entry['stances'].items() if before.get(f) != s})
+    for faction, stance in entry['stances'].items():
+        if before.get(faction) != stance:
+            sheet_talk.change(record, 'stances', faction, {'value': stance}, talk)
     return True
 
 
-def _talk_slot(entry: dict, record: dict, slot: str, value: str, at: str) -> bool:
+def _talk_slot(entry: dict, record: dict, slot: str, value: str, at: str, talk: dict) -> bool:
     """One talk change of a sheet slot into the save's record (changed in place), checked by set_slot on the merged
     entry (locks, set-once met, same value), which is changed too so later changes of the same talk see it."""
     current = slot_value(entry, slot)
     if not set_slot(entry, slot, value, 'talk'):
         return False
-    record['slots'][slot] = slot_value(entry, slot)
-    record['was'].pop(slot, None)
-    record['was'].update({slot: current} if current else {})
-    record['at'][slot] = at
+    sheet_talk.change(record, 'slots', slot, {'value': slot_value(entry, slot), 'was': current, 'at': at}, talk)
     return True
 
 
-def _apply_one(entry: dict, record: dict, slot: str, value, members: list[str], live: dict, at: str) -> bool:
-    """One lasting change into the save's record. False when refused or nothing changed."""
+def _apply_one(entry: dict, record: dict, slot: str, value, members: list[str], live: dict, at: str, talk: dict) -> bool:
+    """One lasting change into the save's record, with the talk it was made in. False when refused or nothing changed."""
     if slot in TALK_SLOTS or LASTING_REFUSED.get(slot, lambda m, l: False)(members, live):
         return False
     if slot == 'supports':
-        return _talk_supports(entry, record, value)
+        return _talk_supports(entry, record, value, talk)
     if not isinstance(value, str) or not value.strip():
         return False  # a talk never blanks a slot
     if slot in LIST_SLOTS:
         value = joined_list(value, slot_value(entry, slot))
-    return _talk_slot(entry, record, LASTING_TO_SLOT.get(slot, slot), value, at)
+    return _talk_slot(entry, record, LASTING_TO_SLOT.get(slot, slot), value, at, talk)
 
 
 def joined_list(new: str, known: str) -> str:
@@ -575,7 +575,8 @@ def apply_lasting(name: str, race: str, updates: dict, live: dict, store=None, p
     none, religion not for a temple member, war side not for a Stormcloak or a Legionnaire, supports into the stances
     the user did not pin; every slot checked by set_slot as a talk against the sheet as this save sees it (locks and
     set-once kept), never the shipped defaults. Without a store (no save known) nothing is kept. One save of the file;
-    a file that could not be read is not saved over. now: the wall-clock time kept with each change (utc_now). Returns
+    a file that could not be read is not saved over. Each change carries the talk it was made in, so a save from before
+    it does not show it (sheet_talk.seen_by). now: the wall-clock time kept with each change (utc_now). Returns
     the changed lasting slots."""
     name, live = (name or '').strip(), _dict(live)
     if not name or not _dict(updates) or store is None:
@@ -586,10 +587,11 @@ def apply_lasting(name: str, race: str, updates: dict, live: dict, store=None, p
         talk = sheet_talk.load(store)
         npc_key, record = _talk_found(name, race, found, talk)
         record = sheet_talk.clean_record(record or {})
-        entry = merged_entry(shared, record)
+        entry = merged_entry(shared, sheet_talk.seen_by(record, sheet_talk.branch(store)))
         members = _lasting_members(shared, live)
-        at = now or utc_now()
-        changed = [slot for slot, value in updates.items() if _apply_one(entry, record, slot, value, members, live, at)]
+        at, made_in = now or utc_now(), sheet_talk.talk_now(store)
+        changed = [slot for slot, value in updates.items()
+                   if _apply_one(entry, record, slot, value, members, live, at, made_in)]
         if not changed:
             return []
         record.update(name=shared.get('name') or name, race=shared.get('race', '') if found is not None else (race or '').strip())
@@ -612,8 +614,7 @@ def clear_talk_slots(name: str, race: str, store, slots: list[str], path=None) -
         if record is None or not set(slots) & set(record.get('slots') or {}):
             return False
         record = sheet_talk.clean_record(record)
-        for part in ('slots', 'was', 'at'):
-            record[part] = {slot: value for slot, value in record[part].items() if slot not in slots}
+        sheet_talk.forget_slots(record, slots)
         talk['npcs'][npc_key] = record
         try:
             sheet_talk.save(store, talk)
@@ -927,6 +928,11 @@ def _installed_modules(sheet: dict):
     return ui_tab.installed_modules()
 
 
+def _sheet_day(sheet: dict) -> int | None:
+    """The game day a sheet is read on: the talk's, else the game's day file."""
+    return sheet['today'] if sheet.get('today') is not None else lw_state.load_today()
+
+
 def module_preferences(sheet: dict) -> list[tuple[str, str, str]]:
     """(fact key, module, text) of each module preference fact in the npc file, in PREFERENCE_FACTS order; a module
     not installed gives none (lw_state.game_facts' owner check)."""
@@ -936,7 +942,7 @@ def module_preferences(sheet: dict) -> list[tuple[str, str, str]]:
         keys = sorted(k for k in sheet['npc'] if str(k).lower().startswith(prefix))
         for key in keys:
             out += [(key, lw_state.fact_owner(key) or '', r['text'])
-                    for r in lw_state.game_facts({key: sheet['npc'][key]}, None, installed, prefix)]
+                    for r in lw_state.game_facts({key: sheet['npc'][key]}, _sheet_day(sheet), installed, prefix)]
     return out
 
 
@@ -956,7 +962,8 @@ MODULE_FACT_ROUTES = {
     'fact_affection': 'intimate', 'fact_affection_together': 'intimate',
     'fact_mlwf_together': 'together', 'fact_mlwf_grown': 'together', 'fact_mlwf_waited': 'together',
     'fact_mlwf_back': 'together', 'fact_mlwf_loyalty': 'orders', 'fact_mlwf_orders': 'orders', 'fact_mlwf_party': 'party', 'fact_mlwf_habits': 'habits'}
-MODULE_FACT_PREFIXES = (('fact_maras_', 'partner'), ('fact_surv_', 'habits'))
+MODULE_FACT_PREFIXES = (('fact_maras_kin_', 'custom'),  # a relative's marriage to the player, not their own
+                        ('fact_maras_', 'partner'), ('fact_surv_', 'habits'))
 # World merged these into fact_saved and fact_fought and clears them on its next write; a copy left in an old file is
 # already counted in the merged line, so it is skipped
 RETIRED_FACTS = ('fact_healed', 'fact_defended', 'fact_friendly_fire', 'fact_dungeons', 'fact_kills', 'fact_strongest',
@@ -1039,7 +1046,7 @@ def _ranked(rows: list[dict]) -> list[dict]:
 
 def _module_facts(sheet: dict) -> list[dict]:
     from . import memory  # not at the top: memory.py uses this module
-    today = sheet['today'] if sheet.get('today') is not None else lw_state.load_today()
+    today = _sheet_day(sheet)
     out, taken, used, budget = [], {}, 0, _module_budget(sheet)
     for row in _ranked(lw_state.game_facts(sheet['npc'], today, _installed_modules(sheet))):
         slot = _module_slot(row)

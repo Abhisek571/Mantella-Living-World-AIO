@@ -8,7 +8,7 @@ from types import SimpleNamespace
 SERVER = Path(sys.argv[1])
 sys.path.insert(0, str(SERVER))
 import living_world
-from living_world import bio_evolve as B, embed, lw_state, memory
+from living_world import bio_evolve as B, embed, lw_state, memory, timeline
 memory.SUMMARY_RETRY_SECONDS = 0
 embed.use(None)
 
@@ -222,6 +222,62 @@ with tempfile.TemporaryDirectory() as tmp:
     check('without custom events the input has no such block', s5.calls and 'Custom events that really happened' not in s5.calls[0][0])
     check('the memory writer is told a custom event stays true', 'Already happened, and complete:' in memory.SUMMARY_PROMPT
           and 'never write that it did not happen' in memory.SUMMARY_PROMPT)
+
+
+def game_talk(talk_id, parent, seq, days, is_open=1):
+    """The talk counter the game writes (MLW_Timeline.psc)."""
+    os.makedirs(lw_state.DATA_DIR, exist_ok=True)
+    Path(lw_state.DATA_DIR, 'conversation.json').write_text(json.dumps(
+        {'string': {'player': 'Dax', 'talk_id': talk_id if is_open else '', 'talk_parent': parent},
+         'int': {'day': int(days), 'talk_seq': seq, 'talk_open': is_open}, 'float': {'talk_time': days}}), encoding='utf-8')
+
+
+# an older save is loaded after a Now was written: nothing of the talk it never had reaches the writer or others
+with tempfile.TemporaryDirectory() as tmp:
+    lw_state.DATA_DIR = str(Path(tmp) / 'data')
+    old = memory.MemoryStore(str(Path(tmp) / 'conversations'), 'Dax')
+    game_talk('T1', '', 1, 10.0)
+    timeline.current(old)
+    game_talk('T2', 'T1', 2, 20.0)
+    later = timeline.current(old).stamp()
+    mem = memory.empty()
+    mem['recent'] = [{'day': 21, 'hour': 1, 'text': 'Dax murdered Alvor before my eyes.', 'importance': 0.9, **later}]
+    mem['talks'] = 2
+    old.save('Lydia', '0A2C94', mem)
+    B.write(old, 'Lydia', '0A2C94', 'bio', lambda t, p: 'Lydia grieves for Alvor.\nOTHERS: Lydia calls Dax a murderer.', force=True)
+    people = [('Lydia', '0A2C94'), ('Ysolda', '01A69F')]
+    check('reload: in the save it was written in, the others read the note', 'murderer' in B.others_text(old, people))
+    game_talk('T2b', 'T1', 2, 11.0)
+    here = timeline.current(old).stamp()
+    check('reload: the note for others is left out of a save that never had the talk', B.others_text(old, people) == '', B.others_text(old, people))
+    mem = old.load('Lydia', '0A2C94')
+    mem['recent'] += [{'day': 12, 'hour': h, 'text': f'Dax and I cleared a bandit camp, number {h}.', 'importance': 1.0, **here} for h in (1, 2)]
+    mem['talks'] = 4
+    old.save('Lydia', '0A2C94', mem)
+    check('reload: new memories of the loaded save make it due', B.due(B.load(old, 'Lydia', '0A2C94'), mem, 5, old))
+    asked = []
+    def nothing_new(text, prompt):
+        asked.append(text)
+        return 'NONE'
+    B._check(old, lydia, nothing_new, 'English', 5)
+    check('reload: the writer reads neither the paragraph nor the note of the other line', asked and 'grieves' not in asked[0]
+          and 'murderer' not in asked[0] and 'bandit camp' in asked[0], asked)
+    state = B.load(old, 'Lydia', '0A2C94')
+    check('reload: an answer that changes nothing is not asked again for the same memories', not B.due(state, mem, 5, old), state)
+    B.write(old, 'Lydia', '0A2C94', 'bio', lambda t, p: 'Lydia is proud of the bandit camp.', force=True)
+    check('reload: the loaded save has its own paragraph', 'proud' in B.now_text(old, 'Lydia', '0A2C94'))
+    game_talk('T3', 'T2', 3, 21.0)
+    check('reload: the newer save loaded again has its paragraph and note back', 'grieves' in B.now_text(old, 'Lydia', '0A2C94')
+          and 'murderer' in B.others_text(old, people), (B.now_text(old, 'Lydia', '0A2C94'), B.others_text(old, people)))
+    B.edit(old, 'Lydia', '0A2C94', others='Lydia looks like a Jarl.')
+    game_talk('T2b', 'T1', 2, 11.0)
+    check("reload: the player's own note counts in every save", 'Jarl' in B.others_text(old, people))
+    # a file of a released version has no stamp for the note and for the newest memory
+    path = B._path(old, 'Lydia', '0A2C94')
+    data = {k: v for k, v in json.loads(Path(path).read_text(encoding='utf-8')).items() if not k.startswith(('after_', 'others_'))}
+    Path(path).write_text(json.dumps(dict(data, others='Old note.', talk='', seq=None, after=[99, 1])), encoding='utf-8')
+    check('a file without the new fields works as before', 'Old note.' in B.others_text(old, people)
+          and B.new_memories(mem, B.load(old, 'Lydia', '0A2C94'), old) == [])
 
 
 print(f"\n{len(FAILS)} failure(s)" if FAILS else '\nall passed')

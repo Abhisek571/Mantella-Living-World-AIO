@@ -2,6 +2,23 @@
 
 Every change to Mantella - Direct AI Connect. The Nexus page lists only the main changes for each version.
 
+## 1.6.1 (2026-12-04)
+
+### Fixed
+- NPCs no longer lose ordinary lines, or whole replies, to the filter that keeps the model's planning text out of speech. Khajiit and others who speak of themselves by name ("J'zargo has many wares") were often silent, and lines such as "I'll answer as best I can" were left out.
+- A talk that ends while the summary model is rate limited, overloaded or out of credit is no longer forgotten: it is kept and saved at the next launch (three tries, then unfinished_talk.archive.json). The log no longer says such a talk was saved.
+- In a long talk with actions, trimming could leave an action's result behind without its action, and every later reply failed until the talk ended. Such a result is no longer sent.
+- When the model answers only with an action it was not offered, it is asked again instead of the NPC staying silent.
+- Group talks: a second NPC doing the same action as the one before is no longer taken for a repeat and dropped.
+- "Group Talks: Followers Join": the start key's followers were forgotten when the talk started, so they never joined. Needs this version's MantellaConversation and MantellaRepository scripts.
+- A talk saved only at the next launch (after a crash or a failed summary) keeps who heard each of your lines, so a whisper stays out of the others' memories, and a short talk between NPCs is no longer left out for its length.
+- Group talks: when planning text was left out, the next line could be spoken by the wrong NPC. Each line now keeps its speaker.
+- Someone who joins a running talk now remembers it from the first line said after they joined. Before, that line was missing from their memory, and more after a long talk was shortened. This also holds for a talk saved only at the next launch.
+- A talk that could not be written because an NPC's memory file was locked is kept and saved at the next launch too. Needs Mantella Living World's Integration Hub of the same date for its memories.
+- Group talks: words you whisper that nobody is close enough to hear are no longer given to the model, so others cannot repeat them. After a whisper someone did hear, the model is reminded that the others do not know it.
+- The planning filter also catches a model thinking aloud about who heard a whisper, and no longer leaves out lines such as "The image is burned into my mind" or "I'll answer as Jarl".
+- Vision on request: with one model per character or random models, the image now goes to the model that answers, and an image nobody used is not sent in a later talk.
+
 ## 1.6.0
 
 ### New

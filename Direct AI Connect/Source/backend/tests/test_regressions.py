@@ -150,6 +150,32 @@ trim = hook_ctx(is_reload=True)
 check('trim mid-talk: still a reload, not departed', trim['is_reload'] is True and trim['departed'] is False, trim)
 end = hook_ctx(is_reload=False)
 check('end of talk: neither', end['is_reload'] is False and end['departed'] is False, end)
+check('the extension gets an empty list for failed summaries, a new one per save',
+      all(c['failed'] == [] for c in (left, trim, end)) and left['failed'] is not trim['failed'], end)
+REG.collect = lambda hook, ctx: (ctx['failed'].append('Lydia'), [True])[1]
+failed_names = summ.save_conversation_state(None, [], None, 'w')
+REG.collect = lambda hook, ctx: [True]
+check('the names an extension adds are returned; none for a saved talk', failed_names == ['Lydia'] and summ.save_conversation_state(None, [], None, 'w') == [], failed_names)
+del REG.collect
+# the stock summary: a request that gives nothing is a failed save, a talk too short for a summary is not
+Stock = load_methods('src/remember/summaries.py', 'Summaries', {'save_conversation_state', '__create_new_conversation_summary'},
+                     {'src_extensions': NS(registry=lambda: NS(has=lambda hook: False)), 'Dict': dict, 'List': list, 'message_thread': object,
+                      'Character': object, 'Characters': object, 'CharacterSummaryParameters': object, 'GameEnum': NS(FALLOUT4='fo4'),
+                      'logger': log, 'time': None, 'MIN_TEXT_LENGTH': 5})
+def stock_save(answer, lines):
+    stock, saved = Stock.__new__(Stock), []
+    thread = type('T', (), {'__len__': lambda self: lines, 'get_talk_only': lambda self: [], 'transform_to_dict_representation': lambda self, talk: 'x' * lines * 10})()
+    for name, value in {'__config': NS(game=NS(base_game='sse'), memory_prompt_datetime_prefix=False), '__memory_prompt': '', '__language_name': 'en',
+                        '__append_new_conversation_summary': lambda *a: saved.append(a[:2]), '__client': None}.items():
+        setattr(stock, '_Summaries' + name, value)
+    stock.get_prompt_text = lambda *a: ''
+    stock.get_threads_for_summarization = lambda *a: {'Lydia': NS(messages=thread, characters=[])}
+    stock.group_shared_threads = lambda threads: [['Lydia']]
+    stock.summarize_conversation = lambda said, prompt: answer
+    return stock.save_conversation_state(None, [NS(name='Lydia', ref_id='1')], NS(get_player_name=lambda: 'Dovah'), 'w'), saved
+check('stock summary: a failed request is reported, nothing written', stock_save('', 10) == (['Lydia'], []), stock_save('', 10))
+check('stock summary: saved', stock_save('They met.', 10) == ([], [('They met.', 'Lydia')]), stock_save('They met.', 10))
+check('stock summary: too short to summarize is not a failure', stock_save('', 2) == ([], []), stock_save('', 2))
 conv_src = (BACKEND / 'src/conversation/conversation.py').read_text(encoding='utf-8')
 check('departures pass departed to the save', 'departed=departed_npcs is not None' in conv_src)
 

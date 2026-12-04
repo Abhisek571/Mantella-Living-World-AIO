@@ -37,6 +37,10 @@ int property MantellaRadiantHotkey auto
 bool property dualInputEnabled auto
 int property mdiSettingsSchemaVersion auto
 
+; The start key began the group talk now starting: MantellaConversation adds teammates once the start is confirmed.
+; Kept here because starting the conversation quest resets that script's own variables.
+bool property teammatesJoinOnStart = false auto hidden
+
 bool property showDialogueItems auto Conditional
 
 bool property radiantEnabled auto
@@ -344,11 +348,11 @@ Event OnKeyDown(int KeyCode)
                 if groupTalk && !wasRunning
                     ; followers the picker skipped (sneaking, talking, in a scene) join once Mantella.exe confirms
                     ; the start and its "Group Talks: Followers Join" setting is on; set first, the reply can be quick
-                    groupTalk.SetTeammatesJoinOnStart(true)
+                    teammatesJoinOnStart = true
                 endIf
                 ListenerScript.StartGroupConversation()
                 if groupTalk && !wasRunning && !groupTalk.IsRunning()
-                    groupTalk.SetTeammatesJoinOnStart(false) ; no talk started
+                    teammatesJoinOnStart = false ; no talk started
                 endIf
             endIf
         elseIf KeyCode == MantellaVoiceInputHotkey

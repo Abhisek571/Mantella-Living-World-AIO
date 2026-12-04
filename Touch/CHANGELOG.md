@@ -2,6 +2,17 @@
 
 Every change to Mantella Living World - Touch. The Nexus page lists only the main changes for each version.
 
+## 1.0.1 (2026-12-04)
+
+### Fixed
+- Awwww - Interactive Touch: a session with only a hug, sitting together, feet up, a thigh touch, a cheek caress or ear scratches is told and remembered like any other. Before, it was forgotten.
+- Without Awwww 2.2.1 or later the rules on who may touch whom do nothing at all; before, every look at an NPC filled the Papyrus log with errors.
+- Someone eating is no longer listed as busy: that refusal never worked, and the game cannot tell eating from an evening at the inn.
+- A dog, horse or chicken in sight no longer makes a shy NPC refuse a kiss: only people count as watching.
+- What an NPC likes or dislikes about touches is now the same save's: another character's touches are no longer theirs.
+- Someone just across an outdoor cell border now counts as watching.
+- Two NPCs from different mods whose ids end in the same digits no longer get each other's touch preferences.
+
 ## 1.0.0
 
 ### New
@@ -21,7 +32,7 @@ Every change to Mantella Living World - Touch. The Nexus page lists only the mai
 - Your spouse or lover who sees you kiss someone else (or let them lie in your lap) brings it up at your next talk, at most once a game day per partner, however many kisses they saw. Switch: the global MLWT_PartnerSees (1 on, 0 off), ready for an Integration Hub MCM switch; the console command set MLWT_PartnerSees to 0 works too.
 - NPCs say no before you try (Awwww 2.2.1 or later): when you look at someone close by, or a touch starts, the game decides what they allow. A stranger allows head pats, cheek pokes, boops and ear scratches; a friend also caresses, pinches, flicks and hugs; kisses, chin touches, the lap, sitting together, feet up and the thigh are for a spouse or lover. A spouse or fiance in a marriage crisis (Relationships with M.A.R.A.S) only allows what a friend does. Awwww shows the reason when you try.
 - Children only ever allow head pats, hugs and boops; everything else is refused before it starts.
-- Busy NPCs refuse every touch: fighting, bleeding out, in a scene, working at a forge, anvil, tanning rack, chopping block or mine, eating, or a guard on duty. A touch that starts anyway ends at once.
+- Busy NPCs refuse every touch: fighting, bleeding out, in a scene, working at a forge, anvil, tanning rack, chopping block or mine, or a guard on duty. A touch that starts anyway ends at once.
 - People watching: kisses, the lap, the thigh and feet up need privacy unless the NPC is your spouse or lover. Every NPC is shy, ordinary or bold: a shy one wants privacy even with you, a bold one never minds.
 - Too much of one touch: around the 5th poke a friend gets annoyed (an NPC in your conversation says so at once), around the 10th they end it and refuse every touch for two minutes. Strangers bear half as much, a spouse or lover twice as much.
 - StopTouch: an NPC in your conversation can tell you to stop, and the touch really ends (two minutes of no touches after). Offered only while you are touching that NPC.

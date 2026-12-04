@@ -22,6 +22,7 @@ string Property PO3_PLUGIN = "powerofthree's Papyrus Extender" AutoReadOnly
 int Property MAX_TIES = 128 AutoReadOnly  ; per NPC in ties.json
 string Property DIR = "MantellaLivingWorld/npc/" AutoReadOnly
 string Property FACT_ADOPTED = "fact_maras_adopted" AutoReadOnly  ; fact_maras_ is this module's prefix in the Hub
+string Property FACT_KIN = "fact_maras_kin_" AutoReadOnly  ; + the base id of the relative whose status changed
 
 Event OnInit()
 	Register()
@@ -52,10 +53,9 @@ Event OnNpcAdded(Form akActor)
 	If finder && PlayerInTalk()
 		SendTies(npc)
 	EndIf
-	WriteTies(npc, finder)  ; after the lines, so they are never held up
-	If PlayerInTalk()
-		WriteAdoptedFact(npc)
-	EndIf
+	WriteAdoptedFact(npc)  ; also in a talk between NPCs: the file may hold another save's facts
+	WriteKinFacts(npc)
+	WriteTies(npc, finder)  ; last, so nothing is held up by it
 	If StorageUtil.GetIntValue(None, "MLW_TimingOn", 0) == 1  ; speed testing (off by default): one stage-time row
 		MiscUtil.WriteToFile("Data/SKSE/Plugins/StorageUtilData/MantellaLivingWorld/timing_game.csv", StorageUtil.GetIntValue(None, "MLW_TimingTalk", 0) + "," + Utility.GetCurrentRealTime() + ",MRB_Family,OnNpcAdded_end,\n", true, false)
 	EndIf
@@ -70,7 +70,7 @@ Function SendTies(Actor npc)
 	; spouse stays their husband or wife (no divorce between them ever happened), whom they left for the player.
 	Actor[] spouses = TTRF_RelationsFinder.GetNpcRelationships(npc, "Spouse")
 	string after = ""
-	If Game.GetModByName("TT_MARAS.esp") != 255 || Game.GetLightModByName("TT_MARAS.esp") != 65535
+	If MarasLoaded()
 		If MARAS.IsNPCStatus(npc, "married")
 			after = ", whom " + npc.GetDisplayName() + " left to marry the player"
 		ElseIf MARAS.IsNPCStatus(npc, "engaged")
@@ -126,6 +126,10 @@ string Function SpouseWord(Actor[] akSpouses)
 		i += 1
 	EndWhile
 	Return "spouse"
+EndFunction
+
+bool Function MarasLoaded()
+	Return Game.GetModByName("TT_MARAS.esp") != 255 || Game.GetLightModByName("TT_MARAS.esp") != 65535
 EndFunction
 
 ; Mantella also sends NPC_Added for radiant talks between NPCs; those get no lines.
@@ -531,7 +535,8 @@ EndFunction
 ; When an NPC's M.A.R.A.S status with the player changes to engaged, married, divorced or jilted, their parents,
 ; children and siblings get one fact in their own file (fact_maras_kin_<that NPC's base id>), replaced on the next
 ; change, so a mother knows her daughter married the player. From powerofthree's Papyrus Extender (base records:
-; relatives need not be loaded), else Relations Finder (loaded relatives).
+; relatives need not be loaded), else Relations Finder (loaded relatives). WriteKinFacts writes them anew as the
+; relative joins a talk.
 Event OnMarasStatusChanged(string asEventName, string asStatus, float afStatusEnum, Form akNpc)
 	Actor npc = akNpc as Actor
 	string news = KinNews(asStatus)
@@ -540,7 +545,7 @@ Event OnMarasStatusChanged(string asEventName, string asStatus, float afStatusEn
 	EndIf
 	ActorBase base = npc.GetActorBase()
 	int today = Utility.GetCurrentGameTime() as int
-	string factKey = "fact_maras_kin_" + MRB_Text.Id6(base.GetFormID())
+	string factKey = FACT_KIN + MRB_Text.Id6(base.GetFormID())
 	ActorBase[] kin = new ActorBase[12]
 	string[] kinds = new string[12]
 	int n = KinOf(npc, kin, kinds)
@@ -548,26 +553,147 @@ Event OnMarasStatusChanged(string asEventName, string asStatus, float afStatusEn
 	While i < n
 		If kin[i] && kin[i].IsUnique() && kin[i] != PlayerRef.GetActorBase()
 			string path = DIR + MRB_Text.Id6(kin[i].GetFormID()) + ".json"
-			JsonUtil.SetStringValue(path, factKey, today + "|-1|2|" + npc.GetDisplayName() + ", their " + KinWord(kinds[i], base) + ", " + news + " the player")
-			JsonUtil.Save(path)
+			If !MRB_Text.FileIsOthers(kin[i], path)
+				JsonUtil.SetStringValue(path, factKey, today + "|-1|2|" + KinText(npc, kinds[i], news))
+				JsonUtil.Save(path)
+			EndIf
 		EndIf
 		i += 1
 	EndWhile
 EndEvent
 
+; asKind: what akPartner is to the relative who hears it.
+string Function KinText(Actor akPartner, string asKind, string asNews)
+	Return akPartner.GetDisplayName() + ", their " + KinWord(asKind, akPartner.GetActorBase()) + ", " + asNews + " the player"
+EndFunction
+
+; The file is shared by every save: akNpc's kin facts are made what M.A.R.A.S knows in this one (its few partners and
+; exes of the player), and any other (another character's marriage, or one from after this save) is removed.
+Function WriteKinFacts(Actor akNpc)
+	string path = DIR + MRB_Text.Id6(akNpc.GetActorBase().GetFormID()) + ".json"
+	If !akNpc.GetActorBase().IsUnique() || MRB_Text.FileIsOthers(akNpc.GetActorBase(), path)
+		Return
+	EndIf
+	string[] factKeys = new string[12]
+	string[] facts = new string[12]
+	int count = 0
+	If MarasLoaded()
+		count = KinFacts(akNpc, path, factKeys, facts)
+	EndIf
+	bool changed = false
+	string[] inFile = JsonUtil.PathMembers(path, ".string")  ; where JsonUtil keeps string values
+	int i = 0
+	While inFile && i < inFile.Length
+		If StringUtil.Find(inFile[i], FACT_KIN) == 0 && factKeys.Find(inFile[i]) < 0
+			JsonUtil.UnsetStringValue(path, inFile[i])
+			changed = true
+		EndIf
+		i += 1
+	EndWhile
+	i = 0
+	While i < count
+		If JsonUtil.GetStringValue(path, factKeys[i]) != facts[i]
+			JsonUtil.SetStringValue(path, factKeys[i], facts[i])
+			changed = true
+		EndIf
+		i += 1
+	EndWhile
+	If changed
+		JsonUtil.Save(path)
+	EndIf
+EndFunction
+
+; Fills in the kin facts that are true for akNpc in this save; returns how many.
+int Function KinFacts(Actor akNpc, string asPath, string[] akKeys, string[] akFacts)
+	string[] statuses = KinStatuses()
+	ActorBase[] kin = new ActorBase[12]
+	string[] kinds = new string[12]
+	bool looked = false
+	int n = 0
+	int s = 0
+	While s < statuses.Length
+		Actor[] partners = MARAS.GetNPCsByStatus(statuses[s])
+		int i = 0
+		While partners && i < partners.Length && n < akKeys.Length
+			Actor partner = partners[i]
+			If partner && partner != akNpc && partner != PlayerRef
+				If !looked  ; most saves have no partner, or only a few: the relatives are looked up only then, once
+					looked = true
+					KinOf(akNpc, kin, kinds)
+				EndIf
+				string factKey = FACT_KIN + MRB_Text.Id6(partner.GetActorBase().GetFormID())
+				string fact = KinFact(partner, statuses[s], kin, kinds, JsonUtil.GetStringValue(asPath, factKey))
+				If fact != ""
+					akKeys[n] = factKey
+					akFacts[n] = fact
+					n += 1
+				EndIf
+			EndIf
+			i += 1
+		EndWhile
+		s += 1
+	EndWhile
+	Return n
+EndFunction
+
+; The fact about one partner for the NPC whose relatives are akKin (akKinds: what that NPC is to each), "" for none.
+; asInFile: what the file says now; it stands for a relative that cannot be looked up here (Relations Finder finds only
+; loaded ones), when it names the status of this save. A change nothing dated (from before this module) is not told,
+; unless the file has it.
+string Function KinFact(Actor akPartner, string asStatus, ActorBase[] akKin, string[] akKinds, string asInFile)
+	string text = ""
+	int bar = StringUtil.Find(asInFile, "|-1|2|")
+	If bar >= 0
+		text = StringUtil.Substring(asInFile, bar + 6)
+	EndIf
+	bool told = text != "" && StringUtil.Find(text, ", " + KinNews(asStatus) + " the player") >= 0
+	int at = akKin.Find(akPartner.GetActorBase())
+	If at >= 0
+		text = KinText(akPartner, Inverse(akKinds[at]), KinNews(asStatus))
+	ElseIf !told
+		Return ""
+	EndIf
+	int day = StatusDay(akPartner, asStatus)
+	If day < 0 && told
+		day = StringUtil.Substring(asInFile, 0, bar) as int
+		If day > Utility.GetCurrentGameTime() as int
+			day = -1  ; another save's day
+		EndIf
+	ElseIf day < 0
+		Return ""
+	EndIf
+	Return day + "|-1|2|" + text
+EndFunction
+
+; The game day akPartner's status with the player began, -1 when not known: MRB_MARAS keeps the wedding and engagement
+; day, M.A.R.A.S the break-up time.
+int Function StatusDay(Actor akPartner, string asStatus)
+	If asStatus == "married"
+		Return StorageUtil.GetIntValue(akPartner, "MRB_WeddingDay", -1)
+	ElseIf asStatus == "engaged"
+		Return StorageUtil.GetIntValue(akPartner, "MRB_EngagedDay", -1)
+	EndIf
+	Return StorageUtil.GetFloatValue(akPartner, "BrokeupTime", -1.0) as int
+EndFunction
+
+; The status changes a family is told of (KinNews has their words).
+string[] Function KinStatuses()
+	string[] statuses = new string[4]
+	statuses[0] = "engaged"
+	statuses[1] = "married"
+	statuses[2] = "divorced"
+	statuses[3] = "jilted"
+	Return statuses
+EndFunction
+
 ; The words for each status change, "" for a change their family is not told of.
 string Function KinNews(string asStatus)
-	string[] statuses = new string[4]
 	string[] words = new string[4]
-	statuses[0] = "engaged"
 	words[0] = "became engaged to"
-	statuses[1] = "married"
 	words[1] = "married"
-	statuses[2] = "divorced"
 	words[2] = "divorced"
-	statuses[3] = "jilted"
 	words[3] = "had the engagement called off with"
-	int i = statuses.Find(asStatus)
+	int i = KinStatuses().Find(asStatus)
 	If i < 0
 		Return ""
 	EndIf
@@ -619,12 +745,14 @@ int Function AddKin(ActorBase[] akKin, string[] akKinds, int aiCount, Actor[] ak
 	Return n
 EndFunction
 
-; What the NPC is to a relative who is their parent ("child") or child ("parent").
+; What the NPC is to a relative who is their parent ("child"), child ("parent") or sibling.
 string Function Inverse(string asKind)
 	If asKind == "parent"
 		Return "child"
 	ElseIf asKind == "child"
 		Return "parent"
+	ElseIf asKind == "sibling"
+		Return "sibling"
 	EndIf
 	Return ""
 EndFunction

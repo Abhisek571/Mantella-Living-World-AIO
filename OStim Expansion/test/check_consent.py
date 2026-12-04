@@ -553,8 +553,8 @@ def audit_2026_11():
         check(0 <= empty < body.find('DropChildScene(threadID)') < body.find('Return', empty) < body.find('SendLine(')
               and 'BeginScene(' not in body[:body.find('Return', empty)], f'{ev}: a scene with a child sends nothing and is not tracked')
     drop = function(live, 'DropChildScene')
-    check('MAE_Text.ChildInThread(aiThreadID)' in drop and 'sceneThread = -1' in drop and 'scenePartners = ""' in drop,
-          'a child added to the tracked scene drops it (no pace, excitement or summary line)')
+    check('MAE_Text.ChildInThread(aiThreadID)' in drop and 'EndForChild()' in drop,
+          'a child added to the tracked scene ends it (no pace, excitement or summary line)')
     text = code(os.path.join(SCRIPTS, 'MAE_Text.psc'))
     check('akActor.IsOnMount()' in function(text, 'CannotConsent'), 'CannotConsent: someone riding cannot agree')
     check('player.IsOnMount()' in function(text, 'PlayerCanConsent'), 'PlayerCanConsent: not while the player rides')
