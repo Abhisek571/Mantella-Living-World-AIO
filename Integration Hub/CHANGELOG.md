@@ -2,6 +2,11 @@
 
 Every change to Mantella Living World - Integration Hub. The Nexus page lists only the main changes for each version.
 
+## Unreleased
+
+### Fixed
+- Ten steps that failed without a word, such as a deleted memory left in a locked archive or an NPC skipped by a memory wipe, now say so in Mantella's log.
+
 ## 1.4.1 (2026-12-04)
 
 ### Fixed

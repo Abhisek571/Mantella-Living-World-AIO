@@ -139,14 +139,24 @@ def check_python_version(version=None):
                          'Nothing changed.' % version[:3])
 
 
-def check_base(base_hash, contract, base):
-    """The input must be a supported stock Mantella.exe, not a build of this patch."""
-    if any(b.get('patched_sha256') == base_hash for b in contract['bases'].values()):
+# Added by every release of this patch and never in stock Mantella; module names are stored uncompressed in the exe
+PATCH_MARKER = b'src.llm.anthropic_native'
+
+
+def check_base(raw, base_hash, contract, base):
+    """Stops with a ValueError unless the input is a supported stock Mantella.exe. Takes the exe's bytes, their SHA-256,
+    the build contract and the exe's path (for the message). A build of this patch, from any release, is named as one."""
+    if base_hash in contract['bases']:
+        return
+
+    if PATCH_MARKER in raw:
         raise ValueError(f'{base} is already a Direct AI Connect build, not the original Mantella.exe. Point to the '
                          'Mantella.exe inside the Mantella mod itself (with Vortex: in its staging folder, not in Data). '
+                         'If that is the file you chose, reinstall Mantella 0.14 to get the original back. '
                          'Nothing changed.')
-    if base_hash not in contract['bases']:
-        raise ValueError('Unsupported Mantella executable. Supported: Mantella 0.14 (the Mantella.exe from the Mantella mod itself). Nothing changed.')
+
+    raise ValueError(f'Unsupported Mantella executable: {base}. Supported: Mantella 0.14 (the Mantella.exe from the '
+                     'Mantella mod itself). Nothing changed.')
 
 
 def compile_checked(root, modules, contract, module_hashes, write_contract):
@@ -190,7 +200,7 @@ def build(base, output, root=ROOT, write_contract=False):
     raw = base.read_bytes()
     base_hash = sha256(raw)
     if not write_contract:
-        check_base(base_hash, contract, base)
+        check_base(raw, base_hash, contract, base)
 
     module_hashes = {}
     replacements = compile_checked(root, MODULES, contract, module_hashes, write_contract)

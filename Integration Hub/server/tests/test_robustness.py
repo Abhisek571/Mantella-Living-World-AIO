@@ -423,7 +423,7 @@ def warn_many(k):
     for j in range(40):
         try:
             log.warning(f'Living World: warning {k}-{j} ' + 'x' * (j % 2 * 5000))
-            log.warning('Living World %s %s', 'one arg only')  # a broken record: the handler must not care
+            log.warning('Living World %s %s', 'one arg only')  # noqa: PLE1206 a broken record: the handler must not care
         except Exception as e:
             errors.append(e)
 logging.raiseExceptions, raise_before = False, logging.raiseExceptions  # the broken record is the handler's to swallow

@@ -1080,7 +1080,7 @@ def optimise_detail(bio: str, background_lines, name: str, ask) -> dict:
     prompt = PROMPT.format(name=name, chars=target_chars(rest), lines=lines)
     text = (f"Background facts already sent about {name}:\n{covered.strip() or '(none)'}\n\n"
             f"Character sheet of {name}:\n{rest}")
-    why = ''
+    why, why_list = '', []
     for attempt in (1, 2):
         try:
             reply = clean_reply(ask(prompt if attempt == 1 else prompt + RETRY.format(problems='; '.join(why_list)), text))
@@ -1517,7 +1517,7 @@ def optimise_overrides(overrides_dir, ask_for, background_for=None, progress=Non
             try:
                 progress(i, len(rows), name)
             except Exception:
-                pass
+                pass  # only the page's progress bar; the bios are written without it
         if uses_original(name, path):
             result['opted_out'] += 1
             continue
@@ -1562,7 +1562,7 @@ def optimise_overrides(overrides_dir, ask_for, background_for=None, progress=Non
         try:
             progress(len(rows), len(rows), '')
         except Exception:
-            pass
+            pass  # only the page's progress bar; the bios are written without it
     return result
 
 

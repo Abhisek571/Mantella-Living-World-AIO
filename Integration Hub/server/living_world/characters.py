@@ -23,6 +23,7 @@ runs after these and wins. The game side reads the flags from npc_flags.json and
 intimacy_settings.json, both channel files next to the npc files."""
 import datetime
 import json
+import logging
 import os
 import re
 import threading
@@ -1376,8 +1377,8 @@ def write_game_flags(path=None) -> None:
         current = lw_state._read(FLAGS_FILE, retry=False).get('int')
         if current != values and (values or current):
             lw_state.write_json(FLAGS_FILE, {'int': values})
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger('Mantella').warning(f"Living World: could not write the character flags for the game ({e})")
 
 
 # ---------------------------------------------------------------------------
