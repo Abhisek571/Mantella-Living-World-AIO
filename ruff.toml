@@ -1,0 +1,16 @@
+# Only rules that find likely bugs; no style rules.
+target-version = "py311"
+extend-exclude = [
+    "Direct AI Connect/Source/backend/vendor",  # third-party packages, unchanged
+    "Direct AI Connect/Source/upstream",        # stock Mantella, unchanged
+]
+
+[lint]
+select = [
+    "E9",    # files that do not parse
+    "F6",    # comparisons and literals that cannot work (repeated keys, "is" with text)
+    "F7",    # return, break or yield in the wrong place
+    "F82",   # undefined names
+    "F811",  # a function or class silently replaced by a second one
+    "PLE",   # wrong logging arguments and other certain errors
+]

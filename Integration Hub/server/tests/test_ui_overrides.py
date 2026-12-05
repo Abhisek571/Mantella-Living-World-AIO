@@ -269,7 +269,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
 
 # test_player_description: read and written through Mantella's own setting, so config.ini and the reload follow
-class Value:
+class CountedValue:
     def __init__(self):
         self.sets = 0
         self._v = 'A tall Nord.'
@@ -280,17 +280,17 @@ class Value:
     def value(self, v):
         self.sets += 1
         self._v = v
-class Defs:
+class PlayerDefs:
     def __init__(self):
-        self.v = Value()
+        self.v = CountedValue()
     def get_config_value_definition(self, identifier):
         if identifier != 'player_character_description':
             raise Exception('unknown ' + identifier)
         return self.v
-class Config:
+class PlayerConfig:
     def __init__(self):
-        self.definitions = Defs()
-cfg = Config()
+        self.definitions = PlayerDefs()
+cfg = PlayerConfig()
 check('player description read', U.player_description(cfg) == 'A tall Nord.')
 check('player description saved', U.save_player_description(cfg, '  A short Breton.\n') and cfg.definitions.v.value == 'A short Breton.')
 sets = cfg.definitions.v.sets
