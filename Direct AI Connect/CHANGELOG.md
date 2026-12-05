@@ -2,6 +2,11 @@
 
 Every change to Mantella - Direct AI Connect. The Nexus page lists only the main changes for each version.
 
+## Unreleased
+
+### Fixed
+- Setup Backend.cmd: choosing a Mantella.exe that an earlier version of the setup had built gave "Unsupported Mantella executable". It now says that the file is already patched and where to find the original.
+
 ## 1.6.1 (2026-12-04)
 
 ### Fixed

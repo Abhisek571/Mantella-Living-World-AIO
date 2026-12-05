@@ -57,6 +57,8 @@ INSTALL WITH VORTEX
 6. Then follow steps 5 and 6 of the MO2 section (API key file, LLM Service).
 
 If setup says "unsupported", STOP. Do not edit the hash check or overwrite the original.
+If setup says the file is "already a Direct AI Connect build", you chose a patched copy. Choose the
+Mantella.exe inside the Mantella mod itself. If that one is patched too, reinstall Mantella 0.14.
 If Python is missing or older than 3.11.9, install Python 3.11.9 and rerun Setup Backend.cmd.
 Advanced setup: py -3.11 setup_backend.py --base "C:\path\to\Mantella.exe"
 
