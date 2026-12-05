@@ -65,7 +65,7 @@ def mark(stage: str, detail: str = '') -> None:
             with open(os.path.join(lw_state.DATA_DIR, BACKEND_FILE), 'a', encoding='utf-8') as f:
                 f.write(f"{stamp},{talk_id()},{stage},{detail}\n")
     except Exception:
-        pass
+        pass  # also runs inside the log handler below, so logging here could loop; the cost is one missing row
 
 
 def stage_of(message: str) -> tuple[str, str] | None:
@@ -87,7 +87,7 @@ class _Handler(logging.Handler):
             if found:
                 mark(*found)
         except Exception:
-            pass
+            pass  # a log handler that logs its own error would call itself again
 
 
 _inside = threading.local()
@@ -155,5 +155,5 @@ def apply(on: bool) -> None:
             _patch_voice()
         elif _state['handler'] in root.handlers:
             root.removeHandler(_state['handler'])
-    except Exception:
-        pass
+    except Exception as e:
+        logging.getLogger('Mantella').warning(f"Living World: the speed test timers could not be switched ({e})")

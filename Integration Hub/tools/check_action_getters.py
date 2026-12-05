@@ -32,7 +32,8 @@ def declared_types(repo):
         try:
             with open(path, encoding='utf-8') as f:
                 data = json.load(f)
-        except Exception:
+        except (OSError, ValueError) as e:
+            print(f'{path} could not be read, its arguments are not checked: {e}', file=sys.stderr)
             continue
         for name, spec in (data.get('parameters') or {}).items():
             kind = spec.get('type', '')

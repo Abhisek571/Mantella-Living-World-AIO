@@ -279,10 +279,8 @@ def _filter_tools(tools, ctx):
     # a command given or released just now changes the actions on this same request, with the prompt (one cache miss)
     with _logged("absolute commands could not be read before the actions"):
         _commands(newest=False)
-    try:
+    with _logged("could not wait for the NPC files before the actions"):
         _await_npc_files(ctx)
-    except Exception:
-        pass
     try:
         values = settings.load()
         gates = _gates()
@@ -501,8 +499,8 @@ def _knows_player(name: str, ref, speaker: dict | None = None, store=None) -> bo
             talks = memory._player_talks({'recent': usable})
             if any('intimacy' in (e.get('flags') or []) for e in usable) or menu_dialogue.intimate(memory.file_name(name)):
                 commanded = True  # someone who has been intimate with the player knows him under a hood (live test 14)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.getLogger('Mantella').warning(f"Living World: could not read how well {name} knows the player ({e})")
     return npc_block.knows_player(speaker, commanded, talks)
 
 
@@ -595,14 +593,12 @@ def _hooded_in_thread(thread) -> set:
     """The names World's event in this talk says do not recognise the player under a hood (lines not turned into
     "knows ... well" for someone who knows them), from the events or the text of the player's messages."""
     names = set()
-    try:
+    with _logged("could not read who does not recognise the player under a hood"):
         for i in range(len(thread)):
             for line in _event_lines(thread[i]):
                 found = npc_block.UNRECOGNISED.match(line.strip().strip('*'))
                 if found:
                     names.add(found.group(1).strip())
-    except Exception:
-        pass
     return names
 
 
@@ -744,7 +740,7 @@ def _commands(newest: bool) -> str:
         command.write_game_settings(values)
         command.poll(store, _last_store['people'], values, ask, _ref, lw_state.load_today(), player, speakers)
         release.poll_game(store, player, lw_state.load_today(), speakers, ask, in_talk=speakers)  # the in-game hotkey menu
-        events.settle_deals(store)  # what the player answered to World's box about a typed deal
+        custom_events.settle_deals(store)  # what the player answered to World's box about a typed deal
     if newest:  # a release acts at once: one line for each NPC here just released
         return '\n'.join(t for t in (release.newest_text(speakers), command.newest_text(store, speakers, player or 'the player', _ref)) if t)
     return command.system_text(store, speakers, player or 'the player', _ref)
@@ -999,10 +995,8 @@ def _summarize(ctx):
     cache_watch.check()  # the talk's last reply
     recovered = _recovered_talk(ctx)  # saved after a crash: the talk going on now keeps its own state
     if not recovered:
-        try:
+        with _logged("could not note the player's name for this talk"):
             lw_state.note_live_player(ctx['npcs_in_conversation'].get_player_name())
-        except Exception:
-            pass
     store = _store(ctx, keep=False) if recovered else _store(ctx)
     if store is None:
         return False  # Mantella saves its own summaries

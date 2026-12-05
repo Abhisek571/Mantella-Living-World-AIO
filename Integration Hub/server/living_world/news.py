@@ -504,8 +504,8 @@ def _clock(today, game_days=None) -> tuple[float, float]:
         clock = command.current_time(int(now))
         if clock is not None:
             now = float(clock)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Living World: could not read the game's clock for the news; the whole day is used ({e})")
     return now, max(now, int(W._float(today, 0.0)) + 0.999)
 
 
@@ -923,7 +923,8 @@ def _hide_days(store, memory, members, day_from, day_to, by, note, player) -> li
                 db = store.archive_for(m['name'], m['ref'])
                 rows = [r for r in (db.rows() if db.exists() else [])
                         if first <= W._int(r.get('day'), -9) <= last and not r.get('radiant') and not r.get('hidden')]
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Living World: {m['name']}'s memories could not be read, so none were wiped ({e})")
             continue
         for r in rows:
             found = memory.hide_matching(store, m['name'], m['ref'], r.get('text') or player or 'x', limit=1, by=by,

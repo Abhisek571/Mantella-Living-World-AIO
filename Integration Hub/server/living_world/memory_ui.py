@@ -5,6 +5,7 @@ the files to a dated backup folder, never erases them."""
 import collections
 import html
 import json
+import logging
 import os
 import re
 import shutil
@@ -288,8 +289,8 @@ def forget_in_archive(store, name, ref_id, entries) -> None:
     try:
         if entries and store.archive_path(name, ref_id).exists():
             store.archive_for(name, ref_id).delete([archive.entry_id(e) for e in entries])
-    except Exception:
-        pass  # the archive is extra; the memory file is already saved
+    except Exception as e:  # goes no further: the memory file is already saved
+        logging.getLogger('Mantella').warning(f"Living World: {name}'s deleted memories are still in the archive ({e})")
 
 
 def archive_counts(store, name, ref_id) -> tuple[int | None, int]:
