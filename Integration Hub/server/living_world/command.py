@@ -471,7 +471,8 @@ def _bio_snapshot(mem_store, npcs: list[dict]) -> list[dict]:
     for npc in npcs:
         try:
             state = bio_evolve.load(mem_store, npc['name'], npc['ref_id'])
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Living World: {npc.get('name')}'s note could not be kept for after the command ({e})")
             continue
         out.append({'name': npc['name'], 'ref_id': npc['ref_id'], 'text': state['text'], 'version': state['version'],
                     'after': state['after'], 'day': state['day'], 'talks': state['talks']})

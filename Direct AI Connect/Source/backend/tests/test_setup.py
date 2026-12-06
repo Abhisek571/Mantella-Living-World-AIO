@@ -201,18 +201,25 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             os.environ['APPDATA'] = old_appdata
 
+import marshal as _marshal
+sys.path.insert(0, str(BACKEND))
+from frozen_patch import sha256 as _sha256, build_pyz, parse_pyz, PYZ_ITEM_MODULE, PYZ_ITEM_PKG, MAGIC
+# a player pointed the setup at an exe that an earlier release had built, and was told it was "Unsupported"
+ADDED_MODULE = {'src.llm.anthropic_native': (PYZ_ITEM_MODULE, _marshal.dumps(compile('', 'native', 'exec')))}
+STOCK_MODULE = {'src.llm.client_base': (PYZ_ITEM_MODULE, _marshal.dumps(compile('', 'base', 'exec')))}
+earlier_build = b'MZ' + build_pyz({**STOCK_MODULE, **ADDED_MODULE}, python_magic=MAGIC)
+other_mantella = b'MZ' + build_pyz(STOCK_MODULE, python_magic=MAGIC)
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
-    patched = b'MZ an exe this setup built (test)'
     (tmp / 'Source/backend').mkdir(parents=True)
     (tmp / 'Source/backend/build-contract.json').write_text(json.dumps({'bases': {'f' * 64: {
-        'name': 'Mantella 0.14', 'patched_sha256': hashlib.sha256(patched).hexdigest()}}}), encoding='utf-8')
-    (tmp / 'Mantella.exe').write_bytes(patched)
+        'name': 'Mantella 0.14', 'patched_sha256': 'e' * 64}}}), encoding='utf-8')
+    (tmp / 'Mantella.exe').write_bytes(earlier_build)
     try:
         S.build(tmp / 'Mantella.exe', tmp / 'out' / 'Mantella.exe', root=tmp)
-        check('an already patched exe as the base: refused', False, 'no error')
+        check('an exe an earlier release built as the base: refused', False, 'no error')
     except ValueError as e:
-        check('an already patched exe as the base: named as a Direct AI Connect build, not "Unsupported"',
+        check('an exe an earlier release built as the base: named as a Direct AI Connect build, not "Unsupported"',
               'already a Direct AI Connect build' in str(e) and 'Unsupported' not in str(e), str(e))
     check('...nothing written', not (tmp / 'out').exists())
 
@@ -228,12 +235,11 @@ check('python 3.12 refused', 'Use Python 3.11' in (refused(S.check_python_versio
 check('python 3.11.8 refused, names the version', 'Python 3.11.8 is too old' in (refused(S.check_python_version, (3, 11, 8)) or ''))
 check('python 3.11.9 and newer 3.11 accepted', refused(S.check_python_version, (3, 11, 9)) is None and refused(S.check_python_version, (3, 11, 16)) is None)
 step_contract = {'bases': {'a' * 64: {'name': 'Mantella 0.14', 'patched_sha256': 'b' * 64}}}
-check('stock base accepted', refused(S.check_base, 'a' * 64, step_contract, 'x.exe') is None)
-check('patched base named as a build', 'already a Direct AI Connect build' in (refused(S.check_base, 'b' * 64, step_contract, 'x.exe') or ''))
-check('unknown base unsupported', 'Unsupported' in (refused(S.check_base, 'c' * 64, step_contract, 'x.exe') or ''))
+check('stock base accepted', refused(S.check_base, b'MZ stock', 'a' * 64, step_contract, 'x.exe') is None)
+check('patched base named as a build', 'already a Direct AI Connect build' in (refused(S.check_base, earlier_build, 'b' * 64, step_contract, 'x.exe') or ''))
+check('another Mantella version unsupported', 'Unsupported' in (refused(S.check_base, other_mantella, 'c' * 64, step_contract, 'x.exe') or ''))
+check('...and the message names the file', 'x.exe' in (refused(S.check_base, other_mantella, 'c' * 64, step_contract, 'x.exe') or ''))
 
-sys.path.insert(0, str(BACKEND))
-from frozen_patch import sha256 as _sha256, build_pyz, parse_pyz, PYZ_ITEM_MODULE, PYZ_ITEM_PKG, MAGIC
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     (tmp / 'Source/backend/src').mkdir(parents=True)
@@ -253,7 +259,6 @@ with tempfile.TemporaryDirectory() as tmp:
     check('writing the contract records the hash instead of checking it', hashes == good['modules'])
 
 # test_build_pyz: modules packed in order, read back by parse_pyz
-import marshal as _marshal
 packed = parse_pyz(build_pyz({'a': (PYZ_ITEM_MODULE, _marshal.dumps(compile('X = 2', 'a', 'exec'))),
                               'pkg': (PYZ_ITEM_PKG, _marshal.dumps(compile('', 'pkg', 'exec')))}, python_magic=MAGIC))
 namespace = {}

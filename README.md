@@ -23,7 +23,7 @@ This repository holds the source of every Living World mod in one place and repl
 
 Each folder has the mod's own README, CHANGELOG and LICENSE.
 
-`python tools/run_tests.py` runs every offline test (Python 3.11 and the packages in `tools/test-requirements.txt`); GitHub runs it on every pull request.
+`python tools/run_tests.py` runs every offline test (Python 3.11 and the packages in `tools/test-requirements.txt`); `python -m ruff check .` looks for likely bugs, such as undefined names (`ruff.toml`). GitHub runs both on every pull request.
 
 `tools/build_aio.py` builds the All in One installer from the separate release archives.
 

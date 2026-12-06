@@ -57,6 +57,8 @@ INSTALL WITH VORTEX
 6. Then follow steps 5 and 6 of the MO2 section (API key file, LLM Service).
 
 If setup says "unsupported", STOP. Do not edit the hash check or overwrite the original.
+If setup says the file is "already a Direct AI Connect build", you chose a patched copy. Choose the
+Mantella.exe inside the Mantella mod itself. If that one is patched too, reinstall Mantella 0.14.
 If Python is missing or older than 3.11.9, install Python 3.11.9 and rerun Setup Backend.cmd.
 Advanced setup: py -3.11 setup_backend.py --base "C:\path\to\Mantella.exe"
 
@@ -125,7 +127,8 @@ NPC and the conversation never ended.
 
 CLEAR VOICES
 With Mantella - Direct AI Connect.esp enabled, Mantella's voices play equally in both ears and
-only get quieter with distance (full volume up to about 1.4 m, silent from about 43 m), instead of
+get quieter with distance exactly as vanilla dialogue does (full volume up to about 1 m, silent
+from about 43 m), instead of
 Skyrim's headphone direction model that drops a speaker beside or behind you to almost one ear.
 Only Mantella's lines change; vanilla dialogue and narrator lines are untouched. On by default.
 Mantella Living World's Settings page can turn it off; without Mantella Living World it stays on.

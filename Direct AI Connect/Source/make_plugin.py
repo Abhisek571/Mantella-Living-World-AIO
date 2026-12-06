@@ -4,7 +4,8 @@ dialogue lines start with (Sound/Voice/Mantella - Direct AI Connect.esp/Mantella
 The plugin (light, masters Skyrim.esm and Mantella.esp) holds "clear" copies of Mantella's two dialogue topics. They
 match Mantella's own (same quest, category, subtype, one line each with no conditions) except that each line's Audio
 Output Override is MDAC_SOMDialogueClear: a fixed speaker mix (the same as vanilla SOMDialogue2D, equal in both ears)
-that only fades with distance (the range of vanilla SOMDialogue3DDefault). Mantella's own lines use the headphone
+that only fades with distance (the range and volume curve of vanilla SOMDialogue3DDefault, so only the direction
+changes, never the loudness). Mantella's own lines use the headphone
 direction model, which drops a voice beside or behind the player to almost one ear.
 
 Build the .esp afterwards with the Spriggit wrapper, from the Mod Organizer 2 instance folder:
@@ -38,9 +39,11 @@ OUTPUT_CHANNELS = {
 }
 ATTENUATION = {
     'Unknown': 16091112,  # as in SOMDialogue3DDefault
-    'MinDistance': 100,   # full volume up to here (SOMDialogue3DDefault: 70)
-    'MaxDistance': 3000,  # silent from here (SOMDialogue3DDefault: 3000)
-    'Curve': (100, 80, 60, 35, 0),  # volume in percent across the range; gentler than vanilla's 100, 50, 20, 5, 0
+    'MinDistance': 70,    # full volume up to here, as in SOMDialogue3DDefault
+    'MaxDistance': 3000,  # silent from here, as in SOMDialogue3DDefault
+    # volume in percent across the range, as in SOMDialogue3DDefault: a gentler curve (100, 80, 60, 35) made Mantella
+    # voices up to 3x louder than vanilla dialogue at the same distance
+    'Curve': (100, 50, 20, 5, 0),
 }
 REVERB_SEND = 20 / 255  # SOMDialogue3DDefault's reverb send
 PLACEHOLDER_SECONDS = 0.5

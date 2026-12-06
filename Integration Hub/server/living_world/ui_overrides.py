@@ -695,7 +695,7 @@ def _notify(gr, text):
     try:
         gr.Info(text)
     except Exception:
-        pass
+        pass  # only the pop-up is lost: the returned text is shown on the page
     return text
 
 

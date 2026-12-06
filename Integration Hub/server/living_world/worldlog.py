@@ -474,8 +474,8 @@ def load_ties() -> dict:
     try:
         from . import contracts
         return contracts.load_ties()
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Living World: contracts could not read the ties; ties.json is read directly ({e})")
     try:  # the same shape read directly (spec 12a), for when contracts.py is not there
         from . import lw_state
         data = lw_state._read('ties.json')

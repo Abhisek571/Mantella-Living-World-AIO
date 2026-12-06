@@ -232,8 +232,9 @@ check('FormIDs in the light range 0x800-0xFFF', all(0x800 <= v <= 0xFFF for t in
 model_yaml = P.sound_model_yaml()
 check('sound model: fixed speakers that fade with distance', 'Type: DefinedSpeakerOutput' in model_yaml and '- AttenuatesWithDistance' in model_yaml)
 check('sound model: a mono voice equally loud left and right', P.OUTPUT_CHANNELS['Channel0']['L'] == P.OUTPUT_CHANNELS['Channel0']['R'] > 0)
-check('sound model: dialogue range, fuller near than far', P.ATTENUATION['MaxDistance'] == 3000 and 70 <= P.ATTENUATION['MinDistance'] <= 100
-      and list(P.ATTENUATION['Curve']) == sorted(P.ATTENUATION['Curve'], reverse=True) and P.ATTENUATION['Curve'][-1] == 0)
+# bug report 2026-12-06: voices 3x louder than the game's; the clear model had a gentler curve (100, 80, 60, 35, 0)
+check('sound model: same range and loudness as vanilla SOMDialogue3DDefault', P.ATTENUATION['MaxDistance'] == 3000
+      and P.ATTENUATION['MinDistance'] == 70 and tuple(P.ATTENUATION['Curve']) == (100, 50, 20, 5, 0))
 for topic in P.CLEAR_TOPICS:
     line = P.line_yaml(topic)
     check(f"{topic['editorid']}: Mantella's quest, no conditions, override set",

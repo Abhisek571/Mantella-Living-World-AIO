@@ -658,8 +658,8 @@ def _memory_entry(store, name: str, ref_id: str, memory_id: str) -> tuple[dict |
         for row in db.rows() if db.exists() else []:
             if row.get('id') == memory_id:
                 return row, row.get('text') or '', False
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"Living World: could not look for a memory in {name}'s archive ({e})")
     return None, '', False
 
 
@@ -724,8 +724,8 @@ def _fix_memory(store, row: dict, place: dict, old: str, new: str | None, ask) -
         try:  # stamped with the running talk, so it rolls back with the save like any memory
             branch = timeline.current(store)
             added.update(branch.stamp() if branch is not None else {})
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Living World: {name}'s rewritten memory will not roll back with an older save ({e})")
         new_id = archive.entry_id(added)
         with store.lock(name, ref_id):
             mem = store.load(name, ref_id)
