@@ -2,10 +2,11 @@
 
 Every change to Mantella - Direct AI Connect. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.6.2 (2026-12-06)
 
 ### Fixed
 - Setup Backend.cmd: choosing a Mantella.exe that an earlier version of the setup had built gave "Unsupported Mantella executable". It now says that the file is already patched and where to find the original.
+- Clear Mantella voices were up to three times louder than the game's own dialogue at the same distance. They now fade with distance exactly as vanilla dialogue does, so only the direction differs. Mantella - Direct AI Connect.esp changed.
 
 ## 1.6.1 (2026-12-04)
 

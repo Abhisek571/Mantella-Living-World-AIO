@@ -34,8 +34,8 @@ OutputChannels:
     BR: 255
 Attenuation:
   Unknown: 16091112
-  MinDistance: 100
+  MinDistance: 70
   MaxDistance: 3000
-  Curve: 0x64503C2300
+  Curve: 0x6432140500
   Unknown2: 0x000000
 Type: DefinedSpeakerOutput

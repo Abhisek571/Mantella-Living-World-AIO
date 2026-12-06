@@ -2,9 +2,11 @@
 
 Every change to Mantella Living World - Integration Hub. The Nexus page lists only the main changes for each version.
 
-## Unreleased
+## 1.4.2 (2026-12-06)
 
 ### Fixed
+- Answers to World's Yes or No box about a deal you typed were never settled; the deal now goes through or is dropped as you answered.
+- Shortening a long character bio stopped with an error when the first try needed a second one.
 - Ten steps that failed without a word, such as a deleted memory left in a locked archive or an NPC skipped by a memory wipe, now say so in Mantella's log.
 
 ## 1.4.1 (2026-12-04)

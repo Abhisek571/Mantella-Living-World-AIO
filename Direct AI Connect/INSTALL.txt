@@ -127,7 +127,8 @@ NPC and the conversation never ended.
 
 CLEAR VOICES
 With Mantella - Direct AI Connect.esp enabled, Mantella's voices play equally in both ears and
-only get quieter with distance (full volume up to about 1.4 m, silent from about 43 m), instead of
+get quieter with distance exactly as vanilla dialogue does (full volume up to about 1 m, silent
+from about 43 m), instead of
 Skyrim's headphone direction model that drops a speaker beside or behind you to almost one ear.
 Only Mantella's lines change; vanilla dialogue and narrator lines are untouched. On by default.
 Mantella Living World's Settings page can turn it off; without Mantella Living World it stays on.
