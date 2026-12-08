@@ -58,7 +58,9 @@ PROJECTS = {
                     deps=['skse', 'papyrusutil', 'osl', 'maras', 'mantella', 'jcontainers', 'po3'],
                     data=['SKSE'], prebuilt=[]),
     'relationships': dict(dir='Relationships', name='Mantella Living World - Relationships',
-                          deps=['skse', 'papyrusutil', 'skymessage', 'maras', 'mantella', 'jcontainers', 'po3',
+                          # M.A.R.A.S comes from build/stubs/maras011, so the build works whichever M.A.R.A.S is installed
+                          imports=[os.path.join(CODING, 'Relationships', 'build', 'stubs', 'maras011')],
+                          deps=['skse', 'papyrusutil', 'skymessage', 'mantella', 'jcontainers', 'po3',
                                 'relationsfinder'],  # no SkyUI: no script here uses it (like the Hub, only what is called)
                           data=['SKSE'], prebuilt=[],  # Lover's Ledger ships no sources: build/stubs has the five functions MRB_Ledger calls
                           after=['tools/compile_maras2x.py']),  # the M.A.R.A.S 2.x calls need their own MARAS.psc

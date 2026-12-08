@@ -36,6 +36,7 @@ string Property KEY_SCORE_AT = "MRB_ScoreAt_" AutoReadOnly  ; + kind: game time 
 string Property PROFILES = "MantellaLivingWorld/profiles.json" AutoReadOnly  ; the Hub's "what wins them over" ratings
 int Property LIMIT_REACHED = 1000 AutoReadOnly
 float Property BREAKUP_DAYS = 7.0 AutoReadOnly  ; no proposal this long after a divorce or a called-off engagement
+float Property NO_CHANCE = -1.0 AutoReadOnly  ; MarriageChance on M.A.R.A.S 2.x: no number, the talk decides
 ; Files shared with the Integration Hub's server (game channel): status changes, its requests and their results.
 string Property MARRIAGES_FILE = "MantellaLivingWorld/marriages.json" AutoReadOnly
 string Property REQUESTS_FILE = "MantellaLivingWorld/requests.json" AutoReadOnly
@@ -464,6 +465,9 @@ string Function OddsLine(Actor akNpc, string asName)
 		Return "If the player proposes, " + asName + " would be puzzled: the player is already committed to someone."
 	EndIf
 	float chance = MarriageChance(akNpc)
+	If chance == NO_CHANCE
+		Return "If the player proposes marriage, " + asName + " decides from their history with the player and what the player says now. A refusal is hesitation, not a final answer: asked again on another day, with heartfelt words that fit " + asName + "'s values, " + asName + " may say yes. If " + asName + " accepts, say yes clearly."
+	EndIf
 	string odds = "would almost certainly refuse, though nothing is impossible"
 	If chance >= 0.9
 		odds = "would accept at once"
@@ -483,20 +487,19 @@ string Function OddsLine(Actor akNpc, string asName)
 	Return line + " If " + asName + " accepts, say yes clearly."
 EndFunction
 
-; MARAS's native chance is 0.0-1.0 on every version; its script wrapper changed its return type in 2.x. No intimacy
-; adjustment. "Player killer" is a StorageUtil key on both versions; 2.x moved "always success" into its own settings
-; and leaves the old key as it was when it took it over.
+; MARAS's proposal chance, 0.0-1.0, or NO_CHANCE on 2.x: 2.8 dropped the chance from Papyrus and, like its own AI mode,
+; leaves the answer to the talk. 2.x moved "always success" into its own settings and leaves the old key as it was when
+; it took it over.
 float Function MarriageChance(Actor akNpc)
 	If maras2x
 		If MRB_MarasCalls2x.AlwaysSuccess()
 			Return 1.0
 		EndIf
+		Return NO_CHANCE
 	ElseIf StorageUtil.GetIntValue(None, "AlwaysSuccessMarriage") == 1
 		Return 1.0
 	EndIf
-	Return MARAS.CalculateMarriageSuccessChance(akNpc, 0.0, Game.QueryStat("Most Gold Carried"), Game.QueryStat("Houses Owned"), \
-		Game.QueryStat("Horses Owned"), Game.QueryStat("Quests Completed"), Game.QueryStat("Dungeons Cleared"), \
-		Game.QueryStat("Dragon Souls Collected"), StorageUtil.GetIntValue(None, "PlayerKiller") == 1)
+	Return MRB_MarasCalls011.Chance(akNpc)
 EndFunction
 
 string Function CrisisLine(Actor akNpc, string asName)
@@ -1802,14 +1805,15 @@ Function Accept(Actor akNpc)
 		NothingChanged(akNpc)
 		Return
 	EndIf
-	; M.A.R.A.S's own chance decides, once a game day per NPC: asking again the same day gets the same answer.
+	; M.A.R.A.S's own chance decides, once a game day per NPC: asking again the same day gets the same answer. With no
+	; chance (2.x) the NPC already said yes in the talk, so there is nothing to roll.
+	float chance = MarriageChance(akNpc)
 	int today = Utility.GetCurrentGameTime() as int
-	If StorageUtil.GetIntValue(akNpc, "MRB_ProposalDay", -1) != today
-		float chance = MarriageChance(akNpc)
+	If chance != NO_CHANCE && StorageUtil.GetIntValue(akNpc, "MRB_ProposalDay", -1) != today
 		StorageUtil.SetIntValue(akNpc, "MRB_ProposalDay", today)
 		StorageUtil.SetIntValue(akNpc, "MRB_ProposalRoll", (chance >= 1.0 || Utility.RandomFloat() < chance) as int)
 	EndIf
-	If StorageUtil.GetIntValue(akNpc, "MRB_ProposalRoll") == 0
+	If chance != NO_CHANCE && StorageUtil.GetIntValue(akNpc, "MRB_ProposalRoll") == 0
 		AddMantellaEvent(akNpc.GetDisplayName() + " is not ready to say yes to a proposal today.")
 		Return
 	ElseIf !Confirm("accept", akNpc, "Engagement (M.A.R.A.S): " + akNpc.GetDisplayName() + " accepted your proposal. Get engaged?")

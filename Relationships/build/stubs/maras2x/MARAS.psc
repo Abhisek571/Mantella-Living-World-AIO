@@ -4,3 +4,4 @@ bool Function PromoteNPCToStatus(Actor npc, string statusType, bool sendEvent = 
 Function SetPermanentAffection(Actor npc, int amount, bool sendEvent = true) global native
 bool Function IsAvailableForStatus(Actor npc, string status) global native
 bool Function GetSettingBool(string key) global native
+Function AddAffection(Actor npc, float amount, string type) global native

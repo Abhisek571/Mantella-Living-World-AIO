@@ -1,8 +1,8 @@
 """Offline tests for tools/check_papyrus.py: it passes on a copy of this repository and catches each planted mistake.
 
 Each test copies the scripts, stubs, action files and the checker into a temporary folder with no other Living World
-repository next to it, changes one thing and runs the checker there. A made-up MO2 folder stands in for M.A.R.A.S
-0.11.1: it declares only the M.A.R.A.S natives the adapters care about, as 0.11.1 declares them.
+repository next to it, changes one thing and runs the checker there. A made-up MO2 folder stands in for the installed
+M.A.R.A.S; the 0.11.1 declarations come from the copied build/stubs/maras011.
 
 usage: py -3 test/test_check_papyrus.py
 """
@@ -13,6 +13,7 @@ COPIED = ('Source', 'build', 'SKSE', 'tools', os.path.join('test', 'Scripts'))
 MARAS = os.path.join('Source', 'Scripts', 'MRB_MARAS.psc')
 LEDGER = os.path.join('Source', 'Scripts', 'MRB_Ledger.psc')
 FAMILY = os.path.join('Source', 'Scripts', 'MRB_Family.psc')
+ADAPTER2X = os.path.join('Source', 'Scripts2x', 'MRB_MarasCalls2x.psc')
 ACTIONS = os.path.join('SKSE', 'Plugins', 'MantellaSoftware', 'data', 'actions')
 MARAS011 = {
     'MARAS.psc': ['Scriptname MARAS Hidden',
@@ -62,7 +63,18 @@ class CheckPapyrus(unittest.TestCase):
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
         self.assertIn('RESULT: pass', out)
-        self.assertIn('M.A.R.A.S 2.x-only: 2, changed: 2', out)
+        self.assertIn('M.A.R.A.S 2.x-only: 3, changed: 2', out)
+
+    def test_removed_chance_on_the_2x_path(self):
+        # The bug: the main script asked 2.8 for a proposal chance it no longer has, so every proposal read as refused.
+        self.edit(MARAS, 'Return MRB_MarasCalls011.Chance(akNpc)', 'Return MARAS.CalculateMarriageSuccessChance(akNpc)')
+        self.assert_error('MARAS.CalculateMarriageSuccessChance is gone from M.A.R.A.S 2.x; call it through MRB_MarasCalls011')
+
+    def test_removed_script_in_the_2x_adapter(self):
+        # The bug: the 2.x adapter counted a talk through a script 2.8 no longer ships.
+        self.edit(ADAPTER2X, 'MARAS.AddAffection(akNpc, 1.0, "DialogueStarted")',
+                  'TTM_ServiceAffection.AddDialogueStartedAffection(akNpc)')
+        self.assert_error('TTM_ServiceAffection.AddDialogueStartedAffection is gone from M.A.R.A.S 2.x')
 
     def test_changed_native_outside_the_adapters(self):
         self.edit(LEDGER, 'Utility.Wait(1.0)', 'MARAS.SetPermanentAffection(None, 1)\n\t\tUtility.Wait(1.0)')

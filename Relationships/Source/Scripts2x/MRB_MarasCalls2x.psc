@@ -22,6 +22,7 @@ bool Function AsksBeforeCrisisDivorce() global
 	Return MARAS.GetSettingBool("confirmDivorceDuringLowAffectionQuest") && MARAS.GetSettingBool("enableConfirmationModal")
 EndFunction
 
+; The daily talk point M.A.R.A.S gives for its own dialogue (1, capped at 5 a day by its "DialogueStarted" type).
 Function CountTalk(Actor akNpc) global
-	TTM_ServiceAffection.AddDialogueStartedAffection(akNpc)
+	MARAS.AddAffection(akNpc, 1.0, "DialogueStarted")
 EndFunction
