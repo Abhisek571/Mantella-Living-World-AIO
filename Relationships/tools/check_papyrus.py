@@ -36,8 +36,9 @@ def read_text(path):
 
 
 MODS = mo2_mods()
-MARAS011 = os.path.join(MODS, '[NoDelete] M.A.R.A.S - Marry Anyone Rule All Skyrim', 'Scripts', 'Source')
-EXTERNAL = [os.path.join(MODS, '[NoDelete] Mantella - Bring NPCs to Life with AI', 'Scripts', 'Source'), MARAS011,
+MARAS011 = os.path.join(ROOT, 'build', 'stubs', 'maras011')  # what the main build compiles against
+MARAS_INSTALLED = os.path.join(MODS, '[NoDelete] M.A.R.A.S - Marry Anyone Rule All Skyrim', 'Scripts', 'Source')
+EXTERNAL = [os.path.join(MODS, '[NoDelete] Mantella - Bring NPCs to Life with AI', 'Scripts', 'Source'), MARAS_INSTALLED,
             os.path.join(MODS, "Lover's Ledger", 'scripts', 'source')]
 SIBLINGS = [d for d in glob.glob(os.path.join(CODING, '*', 'Source', 'Scripts'))
             if not d.startswith(ROOT)]
@@ -427,6 +428,9 @@ def check_completed(actions, handlers, byname):
 
 # ---- 4. M.A.R.A.S 2.x-only natives -----------------------------------------------------------------------------------
 
+# 0.11.1 calls M.A.R.A.S 2.8 no longer has: only MRB_MarasCalls011 may make them. A whole script is named by '*'.
+GONE_IN_2X = {('maras', 'calculatemarriagesuccesschance'), ('ttm_serviceaffection', '*')}
+
 def check_maras_versions(own):
     """Check 4. Returns (2.x-only functions, functions whose argument count changed) as (script, function) pairs."""
     old = {}
@@ -443,7 +447,7 @@ def check_maras_versions(own):
             elif old[k] != len(f['types']):
                 changed.add(k)
     if not old:
-        warn('M.A.R.A.S 0.11.1 sources not found: 2.x-only list is every function in build/stubs/maras2x')
+        warn('build/stubs/maras011 not found: 2.x-only list is every function in build/stubs/maras2x')
         only2x = {(s.name.lower(), f['name'].lower()) for s in new for f in s.funcs.values()}
     for s in own:
         if s.path.startswith(os.path.join(ROOT, 'test')):
@@ -451,6 +455,8 @@ def check_maras_versions(own):
         for n, l in s.lines:
             for m in re.finditer(r'\b(\w+)\.(\w+)\(', l):
                 k = (m.group(1).lower(), m.group(2).lower())
+                if (k in GONE_IN_2X or (k[0], '*') in GONE_IN_2X) and s.name != 'MRB_MarasCalls011':
+                    err(f'{s.name}.psc:{n}: {m.group(1)}.{m.group(2)} is gone from M.A.R.A.S 2.x; call it through MRB_MarasCalls011 on 0.11.1 only')
                 if k in only2x and s.name != 'MRB_MarasCalls2x':
                     err(f'{s.name}.psc:{n}: {m.group(1)}.{m.group(2)} exists only in M.A.R.A.S 2.x; call it through MRB_MarasCalls2x')
                 if k in changed and s.name not in ('MRB_MarasCalls2x', 'MRB_MarasCalls011'):

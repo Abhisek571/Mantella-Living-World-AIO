@@ -2,6 +2,12 @@
 
 Every change to Mantella Living World - Relationships. The Nexus page lists only the main changes for each version.
 
+## 1.3.2 (2026-12-08)
+
+### Fixed
+- M.A.R.A.S 2.8: proposals made in a Mantella talk no longer always fail. 2.8 dropped its proposal chance, so the NPC now decides in the talk, as in M.A.R.A.S's own AI mode.
+- M.A.R.A.S 2.8: talking with a partner counts toward their daily affection again.
+
 ## 1.3.1 (2026-12-04)
 
 ### Fixed
